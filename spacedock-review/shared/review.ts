@@ -48,9 +48,20 @@ const LINK_REFUSALS: Array<[string, LinkRefusal]> = [
   ["briefing not found", NOT_FOUND],
 ];
 
-/** The refusal a service error names, or null. */
-export function linkRefusalIn(text: string): LinkRefusal | null {
-  const lower = text.toLowerCase();
+/**
+ * The refusal a failed answer names, or null. As Review Web does, a 5xx is never a refusal, and only
+ * the JSON body's `error` field is read; anything else stays a generic error that may be retried.
+ */
+export function linkRefusalIn(status: number, body: string): LinkRefusal | null {
+  if (status >= 500) return null;
+  let error: unknown;
+  try {
+    error = (JSON.parse(body) as { error?: unknown } | null)?.error;
+  } catch {
+    return null;
+  }
+  if (typeof error !== "string") return null;
+  const lower = error.toLowerCase();
   return LINK_REFUSALS.find(([wording]) => lower.includes(wording.toLowerCase()))?.[1] ?? null;
 }
 

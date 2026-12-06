@@ -153,10 +153,11 @@ describe("schemas", () => {
 describe("link refusals", () => {
   it("round-trips a refusal through its error message", async () => {
     const { linkRefusalIn, refusalMessage, refusalOfMessage } = await import("../shared/review");
-    const refusal = linkRefusalIn('{"error":"Briefing has expired"}');
+    const refusal = linkRefusalIn(410, '{"error":"Briefing has expired"}');
     expect(refusal?.label).toBe("Link expired");
     expect(refusal && refusalOfMessage(refusalMessage(refusal))).toEqual(refusal);
     expect(refusalOfMessage("Could not open the review: boom")).toBeNull();
-    expect(linkRefusalIn("session has expired")).toBeNull();
+    expect(linkRefusalIn(401, '{"error":"session has expired"}')).toBeNull();
+    expect(linkRefusalIn(410, "briefing has expired")).toBeNull();
   });
 });

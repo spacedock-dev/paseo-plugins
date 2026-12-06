@@ -149,7 +149,7 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: stri
       body: JSON.stringify({ action: "enter" }),
     });
     if (!response.ok) {
-      const refusal = linkRefusalIn(await response.clone().text().catch(() => ""));
+      const refusal = linkRefusalIn(response.status, await response.clone().text().catch(() => ""));
       if (refusal) throw new ReviewError(refusalMessage(refusal));
     }
     if (response.status === 429) {

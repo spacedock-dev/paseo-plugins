@@ -105,6 +105,22 @@ describe("openReview (Room side)", () => {
     await expect(openReview(SHARE)).rejects.toThrow(message);
   });
 
+  it("keeps a 5xx retryable even when another field names a refusal", async () => {
+    const { openReview } = await load();
+    mockFetch(() => json({ error: "temporarily unavailable", context: "room not found" }, { status: 503 }));
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(/^Could not open the review: /);
+    expect(error.message).not.toContain("Link not found");
+  });
+
+  it("reads a refusal only from the error field", async () => {
+    const { openReview } = await load();
+    mockFetch(() => json({ detail: "room is disabled" }, { status: 403 }));
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(/^Could not open the review: /);
+    expect(error.message).not.toContain("Reviews closed");
+  });
+
   it("returns the document's SHA-256 for the Rev fact", async () => {
     const { openReview } = await load();
     mockFetch(() => entered());
