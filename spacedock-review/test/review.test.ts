@@ -177,11 +177,18 @@ describe("sentAgo", () => {
 
   it("rounds down minutes, hours and days as Review Web does", async () => {
     const { sentAgo } = await import("../client/sent");
-    expect(sentAgo(before(30_000), now)).toBe("just now");
     expect(sentAgo(before(59 * MIN + 59_000), now)).toBe("59 min ago");
     expect(sentAgo(before(90 * MIN), now)).toBe("1 h ago");
     expect(sentAgo(before(47 * 60 * MIN), now)).toBe("1 d ago");
     expect(sentAgo(before(29 * 24 * 60 * MIN + 23 * 60 * MIN), now)).toBe("29 d ago");
+  });
+
+  it("reads Sent now under a minute, as Review Web's facts row does", async () => {
+    const { sentAgo } = await import("../client/sent");
+    expect(`Sent ${sentAgo(before(0), now)}`).toBe("Sent now");
+    expect(`Sent ${sentAgo(before(30_000), now)}`).toBe("Sent now");
+    expect(`Sent ${sentAgo(before(59_999), now)}`).toBe("Sent now");
+    expect(`Sent ${sentAgo(before(MIN), now)}`).toBe("Sent 1 min ago");
   });
 
   it("shows the short date from 30 days on", async () => {
