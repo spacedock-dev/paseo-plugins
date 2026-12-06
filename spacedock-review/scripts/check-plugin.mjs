@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// Package check: paseo-plugin.json is well formed, the entry files compile and their imports
+// resolve (bundled with esbuild, host-provided modules left external), and the client bundle pulls
+// in only modules the Paseo app provides, never Node built-ins or server code.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const problems = [];
+const fail = (message) => problems.push(message);
+const readJson = (file) => JSON.parse(readFileSync(join(root, file), "utf8"));
+
+// ------------------------------------------------------------------ manifest
+const manifest = readJson("paseo-plugin.json");
+const pkg = readJson("package.json");
+if (typeof manifest.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(manifest.id)) {
+  fail(`paseo-plugin.json: id must be lowercase letters, digits and dashes, got ${JSON.stringify(manifest.id)}`);
+} else if (manifest.id !== pkg.name) {
+  fail(`paseo-plugin.json: id ${manifest.id} differs from package.json name ${pkg.name}`);
+}
+if (typeof manifest.name !== "string" || !manifest.name.trim()) fail("paseo-plugin.json: name must be a non-empty string");
+const range = manifest.requirements?.paseo;
+const rangeMatch = typeof range === "string" ? /^(>=|\^|~)?\s*(\d+)\.(\d+)\.(\d+)$/.exec(range.trim()) : null;
+if (!rangeMatch) {
+  fail(`paseo-plugin.json: requirements.paseo must be a version range like ">=0.19.1", got ${JSON.stringify(range)}`);
+} else {
+  // The SDK this plugin builds against must itself satisfy the declared minimum.
+  const sdk = readJson("node_modules/@getpaseo/plugin/package.json").version.split(".").map(Number);
+  const min = rangeMatch.slice(2, 5).map(Number);
+  const cmp = sdk[0] - min[0] || sdk[1] - min[1] || sdk[2] - min[2];
+  if (cmp < 0) fail(`paseo-plugin.json: requirements.paseo ${range} is newer than @getpaseo/plugin ${sdk.join(".")}`);
+}
+if (manifest.media !== undefined && !Array.isArray(manifest.media)) fail("paseo-plugin.json: media must be an array");
+
+// ------------------------------------------------------------------ entries
+const entries = {
+  client: ["index.client.tsx", "index.client.ts"].find((f) => existsSync(join(root, f))),
+  server: ["index.server.ts", "index.server.tsx"].find((f) => existsSync(join(root, f))),
+};
+if (!entries.client && !entries.server) fail("no index.client.ts(x) or index.server.ts(x) entry");
+for (const entry of Object.values(entries)) {
+  if (entry && !pkg.files?.includes(entry)) fail(`package.json files does not ship ${entry}`);
+}
+for (const dir of ["client", "server", "shared"]) {
+  if (existsSync(join(root, dir)) && !pkg.files?.includes(`${dir}/`)) fail(`package.json files does not ship ${dir}/`);
+}
+
+// Modules the Paseo app hands to plugins at runtime.
+const HOST = ["react", "react-native", "@tanstack/react-query", "zod"];
+const isHost = (path) =>
+  HOST.some((m) => path === m || path.startsWith(`${m}/`)) ||
+  path === "@getpaseo/plugin" ||
+  path.startsWith("@getpaseo/plugin/");
+const external = [...HOST, ...HOST.map((m) => `${m}/*`), "@getpaseo/plugin", "@getpaseo/plugin/*"];
+
+async function bundle(entry, platform) {
+  const result = await build({
+    absWorkingDir: root,
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    metafile: true,
+    format: "esm",
+    platform,
+    jsx: "automatic",
+    logLevel: "silent",
+    // Node built-ins stay external on the client too, so the import check below can name them.
+    external: platform === "node" ? external : [...external, "node:*"],
+  });
+  return result.metafile;
+}
+
+async function check(kind, entry, platform) {
+  let metafile;
+  try {
+    metafile = await bundle(entry, platform);
+  } catch (error) {
+    for (const e of error.errors ?? [error]) {
+      const where = e.location ? `${e.location.file}:${e.location.line}: ` : "";
+      fail(`${kind} bundle: ${where}${e.text ?? e.message}`);
+    }
+    return;
+  }
+  const inputs = Object.keys(metafile.inputs);
+  const externals = new Set();
+  for (const input of Object.values(metafile.inputs)) {
+    for (const imp of input.imports) if (imp.external) externals.add(imp.path);
+  }
+  if (kind === "client") {
+    for (const path of externals) {
+      if (!isHost(path)) fail(`client bundle imports ${path}, which the Paseo app does not provide`);
+    }
+    for (const input of inputs) {
+      if (input.startsWith("server/") || input.startsWith("index.server")) {
+        fail(`client bundle includes server code: ${input}`);
+      }
+      if (input.startsWith("node_modules/")) fail(`client bundle inlines a dependency: ${input}`);
+    }
+  } else {
+    for (const input of inputs) {
+      if (input.startsWith("client/") || input.startsWith("index.client")) {
+        fail(`server bundle includes client code: ${input}`);
+      }
+    }
+  }
+  const local = inputs.filter((i) => !i.startsWith("node_modules/"));
+  console.log(`${kind}: ${entry} bundled, ${local.length} files, imports ${[...externals].sort().join(", ") || "nothing"}`);
+}
+
+if (entries.client) await check("client", entries.client, "neutral");
+if (entries.server) await check("server", entries.server, "node");
+
+if (problems.length) {
+  console.error(`\ncheck-plugin: ${problems.length} problem(s) in ${relative(process.cwd(), root) || "."}`);
+  for (const p of problems) console.error(`  - ${p}`);
+  process.exit(1);
+}
+console.log(`check-plugin: ${manifest.id} ok`);

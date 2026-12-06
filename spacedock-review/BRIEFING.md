@@ -1,0 +1,107 @@
+# Spacedock Review in Paseo
+
+> **Question for reviewers:** Is this the right next step for the Spacedock Review plugin?
+>
+> This is a living briefing. It describes the plugin as it is today and is revised at this same address after every merged change, so earlier comments stay with the version they were written on. Source: `spacedock-review/BRIEFING.md` in [spacedock-dev/paseo-plugins](https://github.com/spacedock-dev/paseo-plugins). Screenshots live in [`spacedock-review/design/`](https://github.com/spacedock-dev/paseo-plugins/tree/main/spacedock-review/design); Review Web does not load images yet and shows each one as a labelled box.
+
+## 1. What it is and for whom
+
+Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. It is for people who run coding agents in Paseo and get their plans and reports back as Spacedock Review briefings: you read, comment and follow the decision in the same window as the agent that asked.
+
+It works on Paseo desktop, web and phones, and follows Paseo's light or dark theme with Spacedock Review's yellow and mark.
+
+## 2. What works today
+
+- **Home.** The Review tab opens on Reviews: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; a pasted share link opens it.
+
+  ![Home, light, narrow](design/v0.2/home-light-narrow.png)
+
+- **One shared tab.** Every card, link and `/review` opens in the same Review tab, with **Back**, **Home** and **Refresh**. A second tab is one press away for reading side by side.
+- **Reading.** The document, its question, version and the owner's decision state. Mermaid diagrams, tables and code render with Paseo's own Markdown.
+
+  ![Review, light, narrow](design/v0.2/review-light-narrow.png)
+
+- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified).
+
+  ![Comment, light, narrow](design/v0.2/comment-light-narrow.png)
+
+- **Seeing comments.** Your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
+- **Agent card.** An agent calls `spacedock_review_show` with a share link or a Markdown path (published first). A Review card appears under the reply with **Open in panel** and **Open in browser**.
+
+  ![Card, light, narrow](design/v0.2/card-light-narrow.png)
+  ![Card, light, wide](design/v0.2/card-light-wide.png)
+
+- **Links and commands.** A share link in any chat message opens in the panel instead of the browser. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
+- **Deciding** is not inline yet. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link, and the tab shows the decision once it is made.
+
+Limits today: Home lists only this computer's reviews; comments on a diagram or code block quote the heading above it; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
+
+## 3. Architecture
+
+**Front end.** React Native, built on `@getpaseo/plugin`. Documents render through Paseo's host Markdown, which also draws Mermaid. No Review Web code or UI library is reused. Colours and the mark come from Spacedock's brand tokens, the same ones Review Web uses.
+
+**Server half.** Node, running inside Paseo's daemon. Credentials never leave the daemon and are never logged.
+
+- **Reading and commenting** use the Room protocol as a guest, the same way a browser does: `POST /r/{s}` with `enter`, then submissions, each with `Origin`, the Room cookie and the CSRF header. Room sessions are kept in `~/.local/state/paseo-spacedock-review/sessions.json` (mode 600), so reopening a review resumes the same reviewer.
+- **The publisher's view** (every comment, the owner's decision) reads with the `rr` device credential: `GET /api/briefing/{b}/results`, then each `result.json`. Only a Resolution whose envelope says `owner: true` counts as the owner's decision.
+- **Home** combines `GET /api/briefings` (this device's reviews) with `rr`'s local publish records for titles and `opened.json` for reviews opened in Paseo. Listing opens no Room.
+- **Publishing** runs `rr publish`.
+
+**What it does not use:** no signed-in session, no `/_home/published`, no decision route, no Ably change feed.
+
+```mermaid
+flowchart LR
+  subgraph Paseo
+    UI["Review tab<br/>(React Native, host Markdown + Mermaid)"]
+    subgraph Daemon["Paseo daemon"]
+      S["Plugin server (Node)"]
+      ST[("sessions.json<br/>opened.json<br/>mode 600")]
+    end
+  end
+  RR["rr<br/>device credential<br/>+ publish records"]
+  subgraph Relay["review.spacedock.md"]
+    ROOM["POST /r/{s}<br/>enter, read, submit<br/>(guest: Origin + cookie + CSRF)"]
+    RES["GET /api/briefing/{b}/results<br/>+ result.json"]
+    LIST["GET /api/briefings"]
+  end
+  Browser["Signed-in browser<br/>(decide)"]
+  UI <--> S
+  S <--> ST
+  S --> ROOM
+  S -- device credential --> RES
+  S -- device credential --> LIST
+  S -- runs rr publish --> RR
+  S -. reads titles .-> RR
+  UI -. Decide in browser .-> Browser
+  Browser --> ROOM
+```
+
+## 4. Design per version
+
+Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>-<narrow|wide>.png`, for the screens home, review, comment and card.
+
+- **v0.0, pre-brand.** Paseo's own look, before any Spacedock Review styling. Its screenshots were not kept.
+- **v0.1, brand base.** Spacedock Review's accent and mark on top of Paseo's light and dark themes; amber headings, a thin top bar with the mark, status pills. Screens: [`design/v0.1/`](design/v0.1/).
+- **v0.2, roomier.** One spacing scale; wider margins, a 720 reading column, taller rows and bars, more room between passages. Screens: [`design/v0.2/`](design/v0.2/).
+
+## 5. Open decisions
+
+- **Account list rows.** When Spacedock Review offers paired devices an account list, whether its rows carry the share path (so a row opens directly) or only the title and time.
+- **Pairing in the plugin.** Who sets `agent_name` and `controller` when the plugin pairs the computer itself. The plugin does not invent them.
+
+## 6. What's next
+
+1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, and CI (lint, 132 unit tests including a credential-leak test, a package check).
+2. **Reading parity with Review Web.** A full facts row (version, rev, sent time, status), a file switcher for packages with several files, and expiry shown in the tab.
+3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
+4. **Pairing in the plugin.** Pair this computer from the Review tab (link and code shown together), sharing `rr`'s credential file. Works on today's Review service, with the account email until the service drops that requirement.
+5. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
+
+## 7. Changelog
+
+- **2026-12-06** First prototype: reading and commenting in a Review panel.
+- **2026-12-06** Agent card: agents show a Review card with `spacedock_review_show`.
+- **2026-12-06** Home lists this computer's reviews and the ones opened in Paseo.
+- **2026-12-06** One shared Review tab with Back, Home and Refresh.
+- **2026-12-06** Brand base (v0.1): Spacedock Review's look on Paseo's theme, with its mark and colours.
+- **2026-12-06** Roomier layout (v0.2). CI runs typecheck, lint, unit tests and a package check; error messages no longer echo credentials a server sends back.

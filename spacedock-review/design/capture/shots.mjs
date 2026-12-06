@@ -1,0 +1,43 @@
+// Usage: SCHEME=light|dark WIDTH=narrow|wide OUT=dir node shots.mjs
+import { openApp, settle } from "./app.mjs";
+import { installDemo } from "./demo.mjs";
+import fs from "node:fs";
+const scheme = process.env.SCHEME, width = process.env.WIDTH, out = process.env.OUT;
+fs.mkdirSync(out, { recursive: true });
+const vw = width === "wide" ? 2400 : 1240;
+const agentUrl = process.env.PASEO_AGENT_URL;
+if (!agentUrl) throw new Error("Set PASEO_AGENT_URL to an agent page whose chat holds a Spacedock Review card.");
+const { b, p } = await openApp({ width: vw, height: 1000, colorScheme: scheme });
+await installDemo(b);
+await p.addInitScript((theme) => {
+  const k = "@paseo:app-settings"; const s = JSON.parse(localStorage.getItem(k) || "{}"); s.theme = theme; localStorage.setItem(k, JSON.stringify(s));
+}, scheme);
+// Every plugin RPC is answered with demo data (demo.mjs); only the plugin's own UI is captured.
+// A fresh profile learns the host on its first load; only then does an agent link open.
+await p.goto(new URL(agentUrl).origin); await p.waitForTimeout(8000); await settle(p);
+await p.goto(agentUrl); await p.waitForTimeout(9000); await settle(p);
+const name = (screen) => `${out}/${screen}-${scheme}-${width}.png`;
+const card = p.locator('[aria-label="Open in panel"]:visible').last();
+await card.scrollIntoViewIfNeeded(); await p.waitForTimeout(600);
+// The card alone: walk up from its button to the card's bordered box.
+const cardBox = await card.evaluate((el) => {
+  for (let n = el; n; n = n.parentElement) {
+    if (getComputedStyle(n).borderLeftWidth === "3px") { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }
+  }
+  return null;
+});
+if (cardBox) await p.screenshot({ path: name("card"), clip: { x: cardBox.x - 12, y: cardBox.y - 12, width: cardBox.width + 24, height: cardBox.height + 24 } });
+await card.click(); await p.waitForTimeout(11000); await settle(p);
+const panelClip = async () => {
+  const back = await p.locator('[aria-label="Back"]:visible').last().boundingBox();
+  const x = Math.max(0, back.x - 8);
+  return { x, y: back.y - 10, width: vw - x, height: 1000 - (back.y - 10) };
+};
+await p.screenshot({ path: name("review"), clip: await panelClip() });
+const g = p.locator('[aria-label$="comments on this passage"]:visible').first();
+if (await g.count()) { await g.click(); await p.waitForTimeout(1500); await p.screenshot({ path: name("comment"), clip: await panelClip() }); }
+await p.locator('[aria-label="Cancel"]:visible').last().click().catch(() => {});
+await p.locator('[aria-label="Reviews home"]:visible').last().click(); await p.waitForTimeout(5000);
+await p.screenshot({ path: name("home"), clip: await panelClip() });
+await b.close();
+console.log("ok", scheme, width);

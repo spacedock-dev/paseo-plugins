@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import {
+  commentRpc,
+  findShareUrls,
+  homeRpc,
+  isShareUrl,
+  openReviewRpc,
+  publishRpc,
+  reviewCardSchema,
+  reviewSnapshot,
+} from "../shared/review";
+
+describe("isShareUrl", () => {
+  it.each([
+    "https://review.spacedock.md/r/abc",
+    "https://review.spacedock.md/r/A-b_9",
+    "https://localhost:8443/r/x",
+    `https://review.spacedock.md/r/${"a".repeat(128)}`,
+  ])("accepts %s", (url) => expect(isShareUrl(url)).toBe(true));
+
+  it.each([
+    "http://review.spacedock.md/r/abc",
+    "https://review.spacedock.md/r/abc#c1",
+    "https://review.spacedock.md/r/abc/",
+    "https://review.spacedock.md/r/abc.",
+    "https://review.spacedock.md/r/",
+    "https://review.spacedock.md/s/abc",
+    "https://user@evil.example/r/abc",
+    "https://evil_host.example/r/abc",
+    "https://review.spacedock.md:port/r/abc",
+    `https://review.spacedock.md/r/${"a".repeat(129)}`,
+    " https://review.spacedock.md/r/abc",
+    "",
+  ])("rejects %j", (url) => expect(isShareUrl(url)).toBe(false));
+});
+
+describe("findShareUrls", () => {
+  it("finds links in prose and drops trailing punctuation", () => {
+    expect(
+      findShareUrls("See https://review.spacedock.md/r/abc. Also (https://review.spacedock.md/r/def), ok?"),
+    ).toEqual(["https://review.spacedock.md/r/abc", "https://review.spacedock.md/r/def"]);
+  });
+
+  it("keeps ports and stops at a fragment", () => {
+    expect(findShareUrls("at https://localhost:8443/r/x_1#comment-2!")).toEqual(["https://localhost:8443/r/x_1"]);
+  });
+
+  it("dedupes and keeps first-seen order", () => {
+    const a = "https://review.spacedock.md/r/a";
+    const b = "https://review.spacedock.md/r/b";
+    expect(findShareUrls(`${b} ${a} ${b} ${a}`)).toEqual([b, a]);
+  });
+
+  it("ignores http links, other paths and bad hosts", () => {
+    expect(
+      findShareUrls("http://review.spacedock.md/r/abc https://review.spacedock.md/x/abc https://bad_host/r/abc"),
+    ).toEqual([]);
+  });
+
+  it("is stable across calls (global regex state does not leak)", () => {
+    const text = "https://review.spacedock.md/r/abc";
+    expect(findShareUrls(text)).toEqual([text]);
+    expect(findShareUrls(text)).toEqual([text]);
+  });
+
+  it("returns an empty list for text without links", () => {
+    expect(findShareUrls("nothing here")).toEqual([]);
+  });
+});
+
+describe("schemas", () => {
+  const snapshot = {
+    shareUrl: "https://review.spacedock.md/r/abc",
+    briefingId: "briefing:abc",
+    version: 1,
+    question: null,
+    publishedAt: null,
+    documentName: "plan.md",
+    mediaType: "text/markdown",
+    document: "# Plan",
+    reviewerName: "Guest",
+    publisherAccess: false,
+    commentSource: "session",
+    comments: [
+      {
+        id: null,
+        author: "Ann",
+        authorKind: "person",
+        body: "Looks good",
+        quote: "Plan",
+        receivedAt: null,
+        earlierVersion: false,
+        mine: true,
+      },
+    ],
+    decision: { decision: "approved", reason: null, by: "Ann", at: null },
+    fetchedAt: "2026-12-01T00:00:00Z",
+  };
+
+  it("parses a review snapshot", () => {
+    expect(reviewSnapshot.parse(snapshot)).toEqual(snapshot);
+    expect(openReviewRpc.output.parse(snapshot)).toEqual(snapshot);
+  });
+
+  it("rejects an unknown author kind or comment source", () => {
+    expect(
+      reviewSnapshot.safeParse({ ...snapshot, comments: [{ ...snapshot.comments[0], authorKind: "bot" }] }).success,
+    ).toBe(false);
+    expect(reviewSnapshot.safeParse({ ...snapshot, commentSource: "web" }).success).toBe(false);
+  });
+
+  it("names the RPCs and checks their inputs", () => {
+    expect([openReviewRpc.name, commentRpc.name, publishRpc.name, homeRpc.name]).toEqual([
+      "review.open",
+      "review.comment",
+      "review.publish",
+      "review.home",
+    ]);
+    expect(publishRpc.input.parse({ path: "/a.md" })).toEqual({ path: "/a.md" });
+    expect(commentRpc.input.safeParse({ shareUrl: "x", briefingId: "y", quote: "q", body: "b" }).success).toBe(false);
+  });
+
+  it("parses a Home list and a card", () => {
+    const row = {
+      shareUrl: "https://review.spacedock.md/r/abc",
+      title: "Ship?",
+      documentName: null,
+      localPath: null,
+      source: "opened",
+      createdAt: null,
+      expiresAt: null,
+      revokedAt: null,
+      openedAt: "2026-12-01T00:00:00Z",
+      state: "active",
+    };
+    const list = { rows: [row], paired: [], listError: null, fetchedAt: "2026-12-01T00:00:00Z" };
+    expect(homeRpc.output.parse(list)).toEqual(list);
+    expect(homeRpc.output.safeParse({ ...list, rows: [{ ...row, state: "gone" }] }).success).toBe(false);
+    const card = {
+      shareUrl: row.shareUrl,
+      title: null,
+      question: null,
+      documentName: null,
+      version: null,
+      commentCount: null,
+      decision: null,
+    };
+    expect(reviewCardSchema.parse(card)).toEqual(card);
+  });
+});

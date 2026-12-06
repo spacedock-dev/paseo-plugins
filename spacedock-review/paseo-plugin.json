@@ -1,0 +1,8 @@
+{
+  "id": "spacedock-review",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.1"
+  },
+  "name": "Spacedock Review"
+}

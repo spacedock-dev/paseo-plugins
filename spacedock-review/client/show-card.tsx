@@ -1,0 +1,95 @@
+// The card the `spacedock_review_show` agent tool puts in a chat.
+import { openExternalUrl, type PluginTimelineItemProps, useAgent } from "@getpaseo/plugin/client";
+import { useMemo } from "react";
+import { Text, View } from "react-native";
+import type { z } from "zod";
+import type { reviewCardSchema } from "../shared/review";
+import { useOpenReview } from "./review-card";
+import { Button, lookOf, Mark, Pill, SPACE } from "./ui";
+
+const DECISION_LABEL: Record<string, string> = {
+  approve: "Decided · Approve",
+  revise: "Decided · Request changes",
+  hold: "Decided · Hold decision",
+};
+
+export function ReviewCard({
+  agentId,
+  item,
+  theme,
+  layout,
+}: PluginTimelineItemProps<z.output<typeof reviewCardSchema>>) {
+  const workspaceId = useAgent(agentId, (agent) => agent.workspaceId);
+  const open = useOpenReview(workspaceId);
+  const look = useMemo(() => lookOf(theme), [theme]);
+  const c = theme.colors;
+  const d = item.data;
+  const title = d.title ?? d.question ?? d.documentName ?? "Spacedock Review";
+  const facts = [
+    d.documentName,
+    d.version ? `v${d.version}` : null,
+    d.commentCount !== null ? `${d.commentCount} comment${d.commentCount === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  return (
+    <View
+      style={{
+        borderWidth: 1,
+        borderColor: c.border,
+        borderLeftWidth: 3,
+        borderLeftColor: look.brand.accent,
+        backgroundColor: c.surface1,
+        borderRadius: 12,
+        paddingHorizontal: layout.compact ? SPACE.lg : SPACE.xl,
+        paddingVertical: SPACE.lg,
+        gap: SPACE.md,
+        marginVertical: SPACE.sm,
+        maxWidth: 640,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+        <Mark look={look} size={16} />
+        <Text
+          style={{
+            color: look.brand.ink,
+            fontSize: 11,
+            fontWeight: "700",
+            letterSpacing: 0.8,
+            fontFamily: look.brand.mono,
+          }}
+        >
+          SPACEDOCK REVIEW
+        </Text>
+      </View>
+      <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "700", lineHeight: 24, letterSpacing: -0.1 }}>
+        {title}
+      </Text>
+      {d.question && d.question !== title ? (
+        <Text style={{ color: c.foreground, fontSize: 14, lineHeight: 21, marginTop: -SPACE.xs }}>{d.question}</Text>
+      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}>
+        <Pill
+          look={look}
+          dot
+          text={
+            d.decision
+              ? (DECISION_LABEL[d.decision] ?? `Decided: ${d.decision}`)
+              : "Open · awaiting the owner's decision"
+          }
+          tone={d.decision ? (d.decision === "approve" ? "good" : "bad") : "brand"}
+        />
+        <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontFamily: look.brand.mono }}>
+          {facts.join(" · ")}
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", gap: SPACE.sm, flexWrap: "wrap", marginTop: SPACE.xs }}>
+        <Button look={look} label="Open in panel" icon="PanelRightOpen" primary onPress={() => open(d.shareUrl)} />
+        <Button
+          look={look}
+          label="Open in browser"
+          icon="ExternalLink"
+          onPress={() => void openExternalUrl(d.shareUrl)}
+        />
+      </View>
+    </View>
+  );
+}

@@ -1,0 +1,41 @@
+{
+  "name": "spacedock-review",
+  "private": true,
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "check": "node scripts/check-plugin.mjs",
+    "ci": "npm run typecheck && npm run lint && npm run test && npm run check"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@getpaseo/plugin": "0.19.1",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^22.20.7",
+    "@types/react": "~19.2.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2",
+    "zod": "^4.4.3"
+  }
+}

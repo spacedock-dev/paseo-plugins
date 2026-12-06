@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { defaultQuote, type DocBlock, plainText, splitBlocks } from "../client/blocks";
+
+describe("splitBlocks", () => {
+  it("splits headings, paragraphs and lists and tracks the heading above", () => {
+    const blocks = splitBlocks(
+      "# Title\nIntro line one\nline two\n\n## Steps\n- one\n- two\n\n\n\nAfter the list.",
+    );
+    expect(blocks.map((b) => [b.key, b.kind, b.heading, b.source])).toEqual([
+      ["b0", "heading", "Title", "# Title"],
+      ["b1", "text", "Title", "Intro line one\nline two"],
+      ["b2", "heading", "Steps", "## Steps"],
+      ["b3", "text", "Steps", "- one\n- two"],
+      ["b4", "text", "Steps", "After the list."],
+    ]);
+  });
+
+  it("keeps a fence whole, blank lines and headings inside it included", () => {
+    const md = "Before\n```ts\nconst a = 1;\n\n# not a heading\n```\nAfter";
+    const blocks = splitBlocks(md);
+    expect(blocks.map((b) => b.kind)).toEqual(["text", "code", "text"]);
+    expect(blocks[1].source).toBe("```ts\nconst a = 1;\n\n# not a heading\n```");
+    expect(blocks[1].heading).toBeNull();
+  });
+
+  it("recognises mermaid fences with ``` and ~~~, case-insensitively", () => {
+    const blocks = splitBlocks("## Flow\n```mermaid\ngraph TD\nA-->B\n```\n~~~ Mermaid\nx\n~~~");
+    expect(blocks.map((b) => b.kind)).toEqual(["heading", "mermaid", "mermaid"]);
+    expect(blocks[1].heading).toBe("Flow");
+  });
+
+  it("closes a fence only with a matching marker", () => {
+    const blocks = splitBlocks("````\n```\ninner\n```\n````\ntail");
+    expect(blocks.map((b) => b.kind)).toEqual(["code", "text"]);
+    expect(blocks[0].source.split("\n")).toHaveLength(5);
+  });
+
+  it("keeps an unclosed fence to the end", () => {
+    const blocks = splitBlocks("```\ncode\n\nmore");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].kind).toBe("code");
+  });
+
+  it("normalises CRLF and ignores empty input", () => {
+    expect(splitBlocks("a\r\nb\r\n\r\nc").map((b) => b.source)).toEqual(["a\nb", "c"]);
+    expect(splitBlocks("")).toEqual([]);
+    expect(splitBlocks("\n\n  \n")).toEqual([]);
+  });
+
+  it("needs a space after # for a heading", () => {
+    expect(splitBlocks("#hashtag")[0].kind).toBe("text");
+  });
+});
+
+describe("plainText", () => {
+  it("strips inline markdown", () => {
+    expect(plainText("## A **bold** _move_ with `code` and [a link](http://x) ![pic](p.png)")).toBe(
+      "A bold move with code and a link pic",
+    );
+  });
+
+  it("strips list markers, task boxes and quotes", () => {
+    expect(plainText("- [x] done\n2. second\n> quoted")).toBe("done\nsecond\nquoted");
+  });
+
+  it("flattens tables", () => {
+    // Cells become words; the separator row goes. Lines keep the space a removed edge pipe leaves.
+    expect(plainText("| a | b |\n|---|---|\n| 1 | 2 |").split("\n").map((l) => l.trim())).toEqual(["a b", "1 2"]);
+  });
+});
+
+describe("defaultQuote", () => {
+  const block = (source: string, kind: DocBlock["kind"] = "text", heading: string | null = "Head"): DocBlock => ({
+    key: "b0",
+    source,
+    kind,
+    heading,
+  });
+
+  it("cuts at the first sentence of at least 20 characters", () => {
+    expect(defaultQuote(block("Short. This is the rest of a longer sentence. And more."))).toBe(
+      "Short. This is the rest of a longer sentence.",
+    );
+    expect(defaultQuote(block("A first sentence long enough! Second."))).toBe("A first sentence long enough!");
+  });
+
+  it("uses only the first line and caps at 160 characters", () => {
+    expect(defaultQuote(block("first line without end\nsecond line."))).toBe("first line without end");
+    expect(defaultQuote(block("x".repeat(300)))).toHaveLength(160);
+  });
+
+  it("quotes visible text, not markdown", () => {
+    expect(defaultQuote(block("**Bold** words in a sentence here."))).toBe("Bold words in a sentence here.");
+  });
+
+  it("quotes the heading for mermaid and code blocks", () => {
+    expect(defaultQuote(block("```mermaid\ngraph TD\n```", "mermaid", "Flow"))).toBe("Flow");
+    expect(defaultQuote(block("```\ncode\n```", "code", "Setup"))).toBe("Setup");
+    expect(defaultQuote(block("```\ncode\n```", "code", null))).toBe("");
+  });
+
+  it("quotes a heading block's own text", () => {
+    expect(defaultQuote(block("## Steps", "heading", "Steps"))).toBe("Steps");
+  });
+});

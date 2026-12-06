@@ -1,0 +1,167 @@
+// Review Home for this computer: the reviews its rr device published and the ones opened in Paseo.
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { type HomeRow, homeRpc, isShareUrl } from "../shared/review";
+import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, until } from "./ui";
+
+export const HOME_QUERY_KEY = ["spacedock-review", "home"] as const;
+
+/** Case-insensitive match on title and file name, folded like Review Web's Home search. */
+function matches(row: HomeRow, keyword: string): boolean {
+  const k = keyword.normalize("NFKC").toLowerCase().trim();
+  if (!k) return true;
+  return [row.title, row.documentName].some((v) => v?.normalize("NFKC").toLowerCase().includes(k));
+}
+
+function Row({ look, row, onOpen }: { look: Look; row: HomeRow; onOpen(shareUrl: string): void }) {
+  const c = look.theme.colors;
+  const shareId = row.shareUrl.split("/r/")[1] ?? row.shareUrl;
+  const facts = [
+    row.documentName,
+    row.source === "published" ? ago(row.createdAt) : row.openedAt ? `opened ${ago(row.openedAt)}` : null,
+    row.state === "revoked" ? "revoked" : row.state === "expired" ? "expired" : until(row.expiresAt),
+  ].filter(Boolean);
+  const published = row.source === "published";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${row.title ?? shareId}`}
+      onPress={() => onOpen(row.shareUrl)}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+        flexDirection: "row",
+        gap: SPACE.md,
+        alignItems: "flex-start",
+        paddingHorizontal: SPACE.md,
+        paddingVertical: SPACE.md,
+        borderRadius: 10,
+        opacity: row.state === "active" ? 1 : 0.5,
+        backgroundColor: pressed || hovered ? c.surface1 : "transparent",
+      })}
+    >
+      <View
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 9,
+          backgroundColor: published ? look.brand.tint : c.surface2,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon
+          name={published ? "FileText" : "ExternalLink"}
+          size={17}
+          color={published ? look.brand.ink : c.foregroundMuted}
+        />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: SPACE.xs }}>
+        <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "600", lineHeight: 20 }} numberOfLines={2}>
+          {row.title ?? `Untitled review · ${shareId}`}
+        </Text>
+        <Text style={{ color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono }} numberOfLines={1}>
+          {facts.join(" · ")}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+export function HomeView({ look, compact, onOpen }: { look: Look; compact: boolean; onOpen(shareUrl: string): void }) {
+  const c = look.theme.colors;
+  const listHome = useRpc(homeRpc);
+  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
+  const [keyword, setKeyword] = useState("");
+  const typedLink = keyword.trim().replace(/#.*$/, "");
+  const rows = useMemo(() => (home.data?.rows ?? []).filter((r) => matches(r, keyword)), [home.data, keyword]);
+  const published = rows.filter((r) => r.source === "published");
+  const opened = rows.filter((r) => r.source === "opened");
+  const pad = gutterFor(compact);
+  const column = {
+    paddingHorizontal: pad,
+    maxWidth: READING_WIDTH + pad * 2,
+    width: "100%" as const,
+    alignSelf: "center" as const,
+  };
+
+  const section = (title: string, list: HomeRow[]) =>
+    list.length === 0 ? null : (
+      <View style={[column, { marginTop: SPACE.xxl }]}>
+        <View style={{ marginBottom: SPACE.sm }}>
+          <SectionLabel look={look}>{title}</SectionLabel>
+        </View>
+        <View style={{ marginHorizontal: -SPACE.md, gap: 2 }}>
+          {list.map((row) => (
+            <Row key={row.shareUrl} look={look} row={row} onOpen={onOpen} />
+          ))}
+        </View>
+      </View>
+    );
+
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: SPACE.xxxl }}>
+      <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.xs }]}>
+        <Text style={{ color: c.foreground, fontSize: 22, fontWeight: "700", letterSpacing: -0.2 }}>Reviews</Text>
+        <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>
+          {home.data
+            ? home.data.paired.length > 0
+              ? `This computer · paired with ${home.data.paired.map((o) => new URL(o).host).join(", ")}`
+              : "This computer is not paired yet · showing reviews opened in Paseo"
+            : "This computer"}
+        </Text>
+      </View>
+      <View style={[column, { marginTop: SPACE.xl, flexDirection: "row", gap: SPACE.sm, alignItems: "center" }]}>
+        <View
+          style={{
+            flex: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE.sm,
+            borderWidth: 1,
+            borderColor: c.border,
+            borderRadius: 10,
+            paddingHorizontal: SPACE.md,
+            backgroundColor: c.surface1,
+          }}
+        >
+          <Icon name="Search" size={15} color={c.foregroundMuted} />
+          <TextInput
+            style={{ flex: 1, color: c.foreground, paddingVertical: 10, fontSize: 13.5 }}
+            value={keyword}
+            onChangeText={setKeyword}
+            placeholder="Search titles and files, or paste a share link"
+            placeholderTextColor={c.foregroundMuted}
+            autoCapitalize="none"
+          />
+        </View>
+        {isShareUrl(typedLink) ? <Button look={look} label="Open" primary onPress={() => onOpen(typedLink)} /> : null}
+      </View>
+      {home.isPending ? (
+        <View style={{ padding: SPACE.xxxl, alignItems: "center" }}>
+          <Loading />
+        </View>
+      ) : home.isError ? (
+        <Text style={[column, { color: c.statusDanger, fontSize: 13, marginTop: SPACE.xl }]}>{home.error.message}</Text>
+      ) : (
+        <>
+          {home.data.listError ? (
+            <Text style={[column, { color: c.statusWarning, fontSize: 12.5, marginTop: SPACE.lg }]}>
+              Could not reach Spacedock Review; showing what this computer remembers.
+            </Text>
+          ) : null}
+          {section("Published from this computer", published)}
+          {section("Opened in Paseo", opened)}
+          {rows.length === 0 ? (
+            <Text style={[column, { color: c.foregroundMuted, fontSize: 13.5, lineHeight: 20, marginTop: SPACE.xxl }]}>
+              {keyword && !isShareUrl(typedLink)
+                ? "Nothing matches."
+                : "No reviews yet. Publish one with /review <file.md>, or paste a share link above."}
+            </Text>
+          ) : null}
+        </>
+      )}
+    </ScrollView>
+  );
+}

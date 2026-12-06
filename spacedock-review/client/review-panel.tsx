@@ -1,0 +1,516 @@
+import {
+  openExternalUrl,
+  type PluginWorkspacePanelProps,
+  useRpc,
+  useTabState,
+  useWorkspaceLayout,
+} from "@getpaseo/plugin/client";
+import { Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { z } from "zod";
+import { commentRpc, openReviewRpc, type ReviewComment, type ReviewSnapshot } from "../shared/review";
+import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
+import { HOME_QUERY_KEY, HomeView } from "./home-view";
+import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
+import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
+
+/**
+ * What a Review tab shows and where it has been. `history` holds share links, "" for Home; the last
+ * entry is on screen. `shared` marks the one tab every card reuses; `seen` is the newest request
+ * the tab has acted on.
+ */
+const tabStateSchema = z.object({
+  history: z.array(z.string()).max(30),
+  shared: z.boolean(),
+  seen: z.number(),
+});
+type TabState = z.output<typeof tabStateSchema>;
+const HOME = "";
+const push = (state: TabState, shareUrl: string): TabState =>
+  state.history.at(-1) === shareUrl ? state : { ...state, history: [...state.history, shareUrl].slice(-30) };
+
+/**
+ * Asks Review Web to open at the owner's decision step. Today's Room page drops unknown fragments, so
+ * this opens the Room normally until the Review service and Review Web honour it.
+ */
+const DECIDE_FRAGMENT = "#decide";
+
+// Review Web's words for the owner's decision.
+const DECISION_LABEL: Record<string, string> = {
+  approve: "Decided · Approve",
+  revise: "Decided · Request changes",
+  hold: "Decided · Hold decision",
+};
+
+function DecisionPill({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot }) {
+  const decision = snapshot.decision?.decision;
+  if (!decision) return <Pill look={look} text="Open · awaiting the owner's decision" tone="brand" dot />;
+  return (
+    <Pill
+      look={look}
+      text={DECISION_LABEL[decision] ?? `Decided: ${decision}`}
+      tone={decision === "approve" ? "good" : "bad"}
+      dot
+    />
+  );
+}
+
+function commentsOn(block: DocBlock, comments: ReviewComment[]): ReviewComment[] {
+  const text = plainText(block.source);
+  return comments.filter((c) => {
+    const quote = c.quote?.trim();
+    if (!quote) return false;
+    if (block.kind === "mermaid" || block.kind === "code") return false;
+    return text.includes(quote) || (block.kind === "heading" && quote === block.heading);
+  });
+}
+
+function CommentCard({ look, comment }: { look: Look; comment: ReviewComment }) {
+  const c = look.theme.colors;
+  const role =
+    comment.authorKind === "owner"
+      ? { text: "owner", tone: "brand" as const }
+      : comment.authorKind === "agent"
+        ? { text: "agent", tone: "muted" as const }
+        : comment.mine
+          ? { text: "you", tone: "muted" as const }
+          : null;
+  return (
+    <View
+      style={{
+        borderWidth: 1,
+        borderColor: c.border,
+        borderRadius: 10,
+        padding: 14,
+        gap: SPACE.sm,
+        backgroundColor: c.surface1,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <Text style={{ color: c.foreground, fontWeight: "600", fontSize: 12.5 }}>{comment.author}</Text>
+        {role ? <Pill look={look} text={role.text} tone={role.tone} /> : null}
+        {comment.earlierVersion ? <Pill look={look} text="earlier version" /> : null}
+        <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontFamily: look.brand.mono }}>
+          {ago(comment.receivedAt)}
+        </Text>
+      </View>
+      {comment.quote ? (
+        <Text
+          style={{
+            color: c.foregroundMuted,
+            fontStyle: "italic",
+            fontSize: 12.5,
+            borderLeftWidth: 3,
+            borderLeftColor: look.brand.accent,
+            paddingLeft: 8,
+          }}
+        >
+          {comment.quote}
+        </Text>
+      ) : null}
+      <Text selectable style={{ color: c.foreground, fontSize: 14, lineHeight: 21 }}>
+        {comment.body}
+      </Text>
+    </View>
+  );
+}
+
+/** Headings in Spacedock Review's brand colour, as Review Web draws them. */
+function Heading({ look, source }: { look: Look; source: string }) {
+  const level = /^(#{1,6})\s/.exec(source)?.[1].length ?? 2;
+  const size = [22, 18, 16, 15, 14, 14][level - 1];
+  return (
+    <Text
+      selectable
+      accessibilityRole="header"
+      style={{
+        color: look.brand.ink,
+        fontSize: size,
+        fontWeight: "700",
+        lineHeight: size * 1.35,
+        marginTop: level <= 2 ? SPACE.xxl : SPACE.xl,
+        marginBottom: SPACE.sm,
+      }}
+    >
+      {plainText(source)}
+    </Text>
+  );
+}
+
+function Gutter({ look, count, selected, onPress }: { look: Look; count: number; selected: boolean; onPress(): void }) {
+  const { brand, theme } = look;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={count > 0 ? `${count} comments on this passage` : "Comment on this passage"}
+      onPress={onPress}
+      style={{ width: 40, alignItems: "center", paddingTop: 6 }}
+    >
+      {count > 0 ? (
+        <View style={{ backgroundColor: brand.accent, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 }}>
+          <Text style={{ color: brand.onAccent, fontSize: 11, fontWeight: "700" }}>{count}</Text>
+        </View>
+      ) : (
+        <Icon name="MessageSquarePlus" size={15} color={selected ? brand.ink : theme.colors.foregroundMuted} />
+      )}
+    </Pressable>
+  );
+}
+
+export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: PluginWorkspacePanelProps) {
+  const [tabState, setTabState] = useTabState(paseoTab, tabStateSchema, { history: [], shared: true, seen: 0 });
+  const mountedAt = useRef(Date.now());
+  const requested = usePendingReview(workspaceId);
+  useEffect(() => (tabState.shared ? registerSharedTab(workspaceId) : undefined), [tabState.shared, workspaceId]);
+  useEffect(() => {
+    if (!requested || requested.at <= tabState.seen) return;
+    if (requested.mode === "new") {
+      // A side tab: only the tab Paseo just opened for it takes it.
+      if (mountedAt.current < requested.at - 50 || !claimRequest(requested.id)) return;
+      setTabState({ history: [requested.shareUrl], shared: false, seen: requested.at });
+      return;
+    }
+    if (!tabState.shared && sharedTabCount(workspaceId) > 0) return;
+    setTabState({ ...push(tabState, requested.shareUrl), shared: true, seen: requested.at });
+  }, [requested, tabState, setTabState, workspaceId]);
+  const shareUrl = tabState.history.at(-1) ?? HOME;
+  const canGoBack = tabState.history.length > 1;
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
+  const look = useMemo(() => lookOf(theme), [theme]);
+  const c = theme.colors;
+  const pad = gutterFor(layout.compact);
+  const column = {
+    paddingHorizontal: pad,
+    maxWidth: READING_WIDTH + pad * 2,
+    width: "100%" as const,
+    alignSelf: "center" as const,
+  };
+  const openReview = useRpc(openReviewRpc);
+  const sendComment = useRpc(commentRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [tab, setTab] = useState<"document" | "comments">("document");
+  const [selected, setSelected] = useState<DocBlock | null>(null);
+  const [quote, setQuote] = useState("");
+  const [body, setBody] = useState("");
+  const [name, setName] = useState<string | null>(null);
+
+  const query = useQuery({
+    queryKey: ["spacedock-review", shareUrl],
+    queryFn: () => openReview({ shareUrl }),
+    enabled: shareUrl.length > 0,
+    staleTime: 30_000,
+  });
+  const snapshot = query.data;
+  const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
+
+  const comment = useMutation({
+    mutationFn: () =>
+      sendComment({
+        shareUrl,
+        briefingId: snapshot?.briefingId ?? "",
+        quote,
+        body,
+        name: name ?? snapshot?.reviewerName ?? "",
+      }),
+    onSuccess: (result) => {
+      toast.show(`Comment sent as ${result.as}`, { variant: "success" });
+      setSelected(null);
+      setBody("");
+      void queryClient.invalidateQueries({ queryKey: ["spacedock-review", shareUrl] });
+    },
+  });
+
+  const go = (url: string) => {
+    setSelected(null);
+    setTab("document");
+    setTabState(push(tabState, url));
+  };
+  const goHome = shareUrl ? () => go(HOME) : undefined;
+  const goBack = canGoBack
+    ? () => {
+        setSelected(null);
+        setTabState({ ...tabState, history: tabState.history.slice(0, -1) });
+      }
+    : undefined;
+  const openBeside = (url: string) => {
+    requestReview(workspaceId, url, "new");
+    workspaceLayout.open({ panelId: "review" }, { placement: { type: "beside" }, intent: "new" });
+  };
+
+  if (!shareUrl) {
+    const homeRefreshing = queryClient.isFetching({ queryKey: HOME_QUERY_KEY }) > 0;
+    const homeData = queryClient.getQueryState(HOME_QUERY_KEY);
+    return (
+      <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+        <Toolbar
+          look={look}
+          title="Spacedock Review"
+          synced={homeData?.dataUpdatedAt ? ago(new Date(homeData.dataUpdatedAt).toISOString()) : null}
+          refreshing={homeRefreshing}
+          onBack={goBack}
+          onRefresh={() => void queryClient.invalidateQueries({ queryKey: HOME_QUERY_KEY })}
+        />
+        <HomeView look={look} compact={layout.compact} onOpen={go} />
+      </View>
+    );
+  }
+  if (query.isPending) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+        <Toolbar look={look} crumb="Reviews" title="Opening…" refreshing onBack={goBack} onHome={goHome} />
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+          <Loading />
+        </View>
+      </View>
+    );
+  }
+  if (query.isError || !snapshot) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+        <Toolbar
+          look={look}
+          crumb="Reviews"
+          title="Could not open"
+          onBack={goBack}
+          onHome={goHome}
+          onRefresh={() => void query.refetch()}
+        />
+        <View style={{ padding: pad, gap: SPACE.md }}>
+          <Text style={{ color: c.statusDanger, fontSize: 13 }}>
+            {String(query.error?.message ?? "Could not open the review.")}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button look={look} label="Try again" icon="RotateCcw" onPress={() => void query.refetch()} />
+            <Button
+              look={look}
+              label="Open in browser"
+              icon="ExternalLink"
+              onPress={() => void openExternalUrl(shareUrl)}
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  const pick = (block: DocBlock) => {
+    setSelected(block);
+    setQuote(defaultQuote(block));
+    comment.reset();
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+      <Toolbar
+        look={look}
+        crumb="Reviews"
+        title={snapshot.documentName}
+        synced={query.dataUpdatedAt ? ago(new Date(query.dataUpdatedAt).toISOString()) : null}
+        refreshing={query.isFetching}
+        onBack={goBack}
+        onHome={goHome}
+        onRefresh={() => void query.refetch()}
+        onNewTab={() => openBeside(snapshot.shareUrl)}
+      />
+
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: SPACE.xxxl }}>
+        <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.md }]}>
+          <Text
+            selectable
+            style={{
+              color: c.foreground,
+              fontSize: layout.compact ? 19 : 22,
+              fontWeight: "700",
+              lineHeight: layout.compact ? 26 : 30,
+              letterSpacing: -0.2,
+            }}
+          >
+            {snapshot.question ?? snapshot.documentName}
+          </Text>
+          <View
+            style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
+          >
+            <DecisionPill look={look} snapshot={snapshot} />
+            <Pill look={look} text={`v${snapshot.version}`} />
+            <Text style={{ color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono }}>
+              {[snapshot.documentName, snapshot.publishedAt ? `sent ${ago(snapshot.publishedAt)}` : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          </View>
+          <View
+            style={{ marginTop: SPACE.sm, paddingBottom: SPACE.lg, borderBottomWidth: 1, borderBottomColor: c.border }}
+          >
+            <Segmented
+              look={look}
+              value={tab}
+              onChange={(v) => {
+                setTab(v);
+                if (v === "comments") setSelected(null);
+              }}
+              options={[
+                { value: "document", label: "Document" },
+                { value: "comments", label: `Comments ${snapshot.comments.length}` },
+              ]}
+            />
+          </View>
+        </View>
+
+        {tab === "document" ? (
+          <View style={[column, { paddingTop: SPACE.sm }]}>
+            {blocks.map((block) => {
+              const on = commentsOn(block, snapshot.comments);
+              const isSelected = selected?.key === block.key;
+              return (
+                <View
+                  key={block.key}
+                  style={{
+                    flexDirection: "row",
+                    borderRadius: 8,
+                    paddingLeft: SPACE.md,
+                    marginLeft: -SPACE.md,
+                    paddingVertical: SPACE.xs,
+                    marginVertical: 2,
+                    backgroundColor: isSelected ? look.brand.selection : "transparent",
+                    borderLeftWidth: 3,
+                    borderLeftColor: isSelected ? look.brand.accent : "transparent",
+                  }}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    {block.kind === "heading" ? (
+                      <Heading look={look} source={block.source} />
+                    ) : (
+                      <Markdown>{block.source}</Markdown>
+                    )}
+                    {isSelected && on.length > 0 ? (
+                      <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
+                        {on.map((cm, i) => (
+                          <CommentCard key={cm.id ?? i} look={look} comment={cm} />
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                  <Gutter
+                    look={look}
+                    count={on.length}
+                    selected={isSelected}
+                    onPress={() => (isSelected ? setSelected(null) : pick(block))}
+                  />
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={[column, { paddingTop: SPACE.xl, gap: SPACE.md }]}>
+            <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+              {snapshot.commentSource === "publisher"
+                ? "Every reviewer's comments. This computer published this review."
+                : "Your comments, and others' when the owner shares them."}
+            </Text>
+            {snapshot.comments.length === 0 ? (
+              <Text style={{ color: c.foreground, fontSize: 13 }}>No comments yet.</Text>
+            ) : null}
+            {snapshot.comments.map((cm, i) => (
+              <CommentCard key={cm.id ?? i} look={look} comment={cm} />
+            ))}
+            {snapshot.decision?.reason ? (
+              <View
+                style={{ borderWidth: 1, borderColor: look.brand.accent, borderRadius: 10, padding: 14, gap: SPACE.xs }}
+              >
+                <Text style={{ color: look.brand.ink, fontWeight: "700", fontSize: 12.5 }}>Owner's reason</Text>
+                <Text style={{ color: c.foreground, fontSize: 13.5 }}>{snapshot.decision.reason}</Text>
+              </View>
+            ) : null}
+          </View>
+        )}
+      </ScrollView>
+
+      {selected ? (
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: c.border,
+            backgroundColor: c.surface1,
+            paddingVertical: SPACE.lg,
+          }}
+        >
+          <View style={[column, { gap: SPACE.md }]}>
+            <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
+            <TextInput style={inputStyle(look)} value={quote} onChangeText={setQuote} multiline />
+            <TextInput
+              style={[inputStyle(look), { minHeight: 84 }]}
+              value={body}
+              onChangeText={setBody}
+              placeholder="Your comment"
+              placeholderTextColor={c.foregroundMuted}
+              multiline
+              autoFocus
+            />
+            {comment.isError ? (
+              <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{comment.error.message}</Text>
+            ) : null}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+              <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>as</Text>
+              <TextInput
+                style={[inputStyle(look), { flex: 1, minWidth: 100, paddingVertical: 7 }]}
+                value={name ?? snapshot.reviewerName}
+                onChangeText={setName}
+                accessibilityLabel="Comment as"
+              />
+              <Button look={look} label="Cancel" onPress={() => setSelected(null)} />
+              <Button
+                look={look}
+                label={comment.isPending ? "Sending…" : "Send"}
+                icon="Send"
+                primary
+                disabled={comment.isPending || !body.trim() || !quote.trim()}
+                onPress={() => comment.mutate()}
+              />
+            </View>
+          </View>
+        </View>
+      ) : (
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: c.border,
+            backgroundColor: c.surface1,
+            paddingVertical: SPACE.md,
+          }}
+        >
+          <View style={[column, { flexDirection: "row", alignItems: "center", gap: SPACE.md }]}>
+            <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12.5 }} numberOfLines={1}>
+              Commenting as{" "}
+              <Text style={{ color: c.foreground, fontWeight: "600" }}>{name ?? snapshot.reviewerName}</Text> · tap a
+              bubble to comment
+            </Text>
+            <Button
+              look={look}
+              label="Decide in browser"
+              icon="ExternalLink"
+              onPress={() => void openExternalUrl(snapshot.shareUrl + DECIDE_FRAGMENT)}
+            />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function inputStyle(look: Look) {
+  const c = look.theme.colors;
+  return {
+    color: c.foreground,
+    backgroundColor: c.surface0,
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    lineHeight: 20,
+  };
+}
