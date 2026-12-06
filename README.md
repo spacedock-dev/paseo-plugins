@@ -34,6 +34,28 @@ CI runs `npm ci` and `npm run ci` in each plugin folder a pull request changes (
 
 After `npm run ci`, CI installs the plugin into a throwaway Paseo daemon (`.github/scripts/install-plugin.mjs <folder>`): it clones the repository at `HEAD` into a temporary folder, as a Git install gets it (tracked files only, so tracked symlinks stay links and a tracked `node_modules` is included; untracked, ignored and uncommitted files, including an untracked `node_modules`, are not; `requirements.paseo` is read from the clone too, so commit local edits before running it), installs `@getpaseo/cli` at the minimum version in `requirements.paseo` (which must read `>=X.Y.Z`), starts a daemon in a temporary home, installs the plugin folder from the clone there and passes only when `paseo plugin ls` shows the plugin `running`. On any failure it prints `paseo plugin logs <id>` and the daemon log. Run it locally the same way; it never touches `~/.paseo`. When a pull request changes `.github/`, `.github/scripts/install-fixtures.mjs` also checks that the fixtures in `.github/install-test/fixtures/` (a server entry that throws, one that imports a devDependency) fail it.
 
+## Releases
+
+Each plugin has its own version, `CHANGELOG.md` and tags (`<folder>-v<version>`, for example `spacedock-review-v0.1.0`), managed by [Release Please](https://github.com/googleapis/release-please) in manifest mode. On each push to `main`, the `release` workflow (`.github/workflows/release.yml`) reads the conventional commits that touch each plugin folder and opens or updates one release pull request per plugin, which bumps the version in its `package.json` and `package-lock.json`, writes its `CHANGELOG.md` and updates `.release-please-manifest.json`. While a plugin is below 1.0.0, `feat` bumps the patch version and a breaking change bumps the minor version. The workflow signs in as the organization's release GitHub App (secrets `RP_APP_ID` and `RP_APP_PRIVATE_KEY`), so release pull requests run CI like any other pull request.
+
+Merging a release pull request is a release: it tags the plugin and creates its GitHub release. Release pull requests are never set to auto-merge.
+
+To release a new plugin, add its folder to `packages` in `release-please-config.json`:
+
+```json
+"my-plugin": {
+  "release-type": "node",
+  "component": "my-plugin",
+  "package-name": "my-plugin",
+  "changelog-path": "CHANGELOG.md",
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "initial-version": "0.1.0"
+}
+```
+
+Its first release pull request proposes `initial-version`.
+
 ## License
 
 [Apache-2.0](LICENSE).
