@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// Lists the plugin folders CI should test, as a JSON array.
+//
+// A plugin is any top-level folder with a package.json. A pull request tests
+// the plugins whose files it changes; a change under .github/ tests every
+// plugin. Anything else (a push to main, or no base to compare with) tests
+// every plugin.
+//
+// Usage: node changed-plugins.mjs [base-ref]
+// With GITHUB_OUTPUT set, also writes `plugins=<json>` there.
+
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Top-level folders under `root` that hold a package.json, sorted. */
+export function listPlugins(root) {
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .filter((entry) => existsSync(join(root, entry.name, "package.json")))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/**
+ * The plugins to test, given the plugins present now and the changed paths
+ * (repository-relative, forward slashes). A plugin folder that no longer
+ * exists is not in `plugins`, so deleting one tests nothing for it.
+ */
+export function pluginsToRun(plugins, changedFiles) {
+  if (changedFiles.some((file) => file.startsWith(".github/"))) {
+    return [...plugins];
+  }
+  const touched = new Set(changedFiles.map((file) => file.split("/")[0]));
+  return plugins.filter((plugin) => touched.has(plugin));
+}
+
+function changedFilesSince(base, cwd) {
+  const out = execFileSync("git", ["diff", "--name-only", base, "HEAD"], {
+    cwd,
+    encoding: "utf8",
+  });
+  return out.split("\n").filter(Boolean);
+}
+
+function main() {
+  const root = process.cwd();
+  const plugins = listPlugins(root);
+  const base = process.argv[2];
+  const selected = base ? pluginsToRun(plugins, changedFilesSince(base, root)) : plugins;
+  const json = JSON.stringify(selected);
+  console.log(json);
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `plugins=${json}\n`);
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main();
+}
