@@ -33,3 +33,4 @@ The daemon side of the plugin talks to the Review service over HTTPS. Home lists
 - Comments on a diagram or code block quote the heading above it.
 - To make the link open the panel, the plugin draws messages that hold a review link itself. Paseo has no hook on link presses inside its own Markdown. Messages that also carry another plugin's ```ui or ```app blocks are left to that plugin: their review links open the browser, and `/review <link>` opens the panel.
 - Document text, comments and names come from the Review service and are shown as data.
+
