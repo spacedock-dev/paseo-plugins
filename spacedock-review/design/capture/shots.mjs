@@ -17,6 +17,13 @@ await p.addInitScript((theme) => {
 await p.goto(new URL(agentUrl).origin); await p.waitForTimeout(8000); await settle(p);
 await p.goto(agentUrl); await p.waitForTimeout(9000); await settle(p);
 const name = (screen) => `${out}/${screen}-${scheme}-${width}.png`;
+// Every run writes all four screens or fails naming the one it could not take, so ok never covers a
+// missing or stale image.
+const SCREENS = ["card", "review", "comment", "home"];
+for (const screen of SCREENS) fs.rmSync(name(screen), { force: true });
+const written = new Set();
+const missing = (screen, what) => { throw new Error(`${screen} screen (${scheme} ${width}) not captured: ${what}`); };
+const shot = async (screen, clip) => { await p.screenshot({ path: name(screen), clip }); written.add(screen); };
 const card = p.locator('[aria-label="Open in panel"]:visible').last();
 // An agent whose workspace was archived opens on "Workspace archived" with no chat, so no card.
 try { await card.waitFor({ timeout: 30000 }); } catch {
@@ -33,18 +40,23 @@ const cardBox = await card.evaluate((el) => {
   }
   return null;
 });
-if (cardBox) await p.screenshot({ path: name("card"), clip: { x: cardBox.x - 12, y: cardBox.y - 12, width: cardBox.width + 24, height: cardBox.height + 24 } });
+if (!cardBox) missing("card", "no bordered card box around Open in panel");
+await shot("card", { x: cardBox.x - 12, y: cardBox.y - 12, width: cardBox.width + 24, height: cardBox.height + 24 });
 await card.click(); await p.waitForTimeout(11000); await settle(p);
-const panelClip = async () => {
-  const back = await p.locator('[aria-label="Back"]:visible').last().boundingBox();
+const panelClip = async (screen) => {
+  const back = await p.locator('[aria-label="Back"]:visible').last().boundingBox().catch(() => null);
+  if (!back) missing(screen, "no panel Back button");
   const x = Math.max(0, back.x - 8);
   return { x, y: back.y - 10, width: vw - x, height: 1000 - (back.y - 10) };
 };
-await p.screenshot({ path: name("review"), clip: await panelClip() });
+await shot("review", await panelClip("review"));
 const g = p.locator('[aria-label$="comments on this passage"]:visible').first();
-if (await g.count()) { await g.click(); await p.waitForTimeout(1500); await p.screenshot({ path: name("comment"), clip: await panelClip() }); }
+if (!(await g.count())) missing("comment", "no passage comment control");
+await g.click(); await p.waitForTimeout(1500); await shot("comment", await panelClip("comment"));
 await p.locator('[aria-label="Cancel"]:visible').last().click().catch(() => {});
 await p.locator('[aria-label="Reviews home"]:visible').last().click(); await p.waitForTimeout(5000);
-await p.screenshot({ path: name("home"), clip: await panelClip() });
+await shot("home", await panelClip("home"));
 await b.close();
+const absent = SCREENS.filter((screen) => !written.has(screen) || !fs.existsSync(name(screen)));
+if (absent.length) throw new Error(`not captured (${scheme} ${width}): ${absent.join(", ")}`);
 console.log("ok", scheme, width);
