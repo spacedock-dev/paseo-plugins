@@ -2,6 +2,7 @@
 // Package check: paseo-plugin.json is well formed, the entry files compile and their imports
 // resolve (bundled with esbuild, host-provided modules left external), and the client bundle pulls
 // in only modules the Paseo app provides, never Node built-ins or server code.
+import { Buffer } from "node:buffer";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import { build } from "esbuild";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const problems = [];
 const fail = (message) => problems.push(message);
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const readJson = (file) => JSON.parse(readFileSync(join(root, file), "utf8"));
 
 // ------------------------------------------------------------------ manifest
@@ -34,13 +36,15 @@ if (!rangeMatch) {
 }
 // Listing data the registry grades: a one-sentence description, a PNG icon in the package, and
 // screenshots as https image URLs (the registry accepts png, jpg, jpeg, webp, gif, mp4 and webm, not SVG).
-if (typeof manifest.description !== "string" || !manifest.description.trim()) {
-  fail("paseo-plugin.json: description must be a non-empty sentence");
+if (typeof manifest.description !== "string" || !/\p{L}/u.test(manifest.description)) {
+  fail("paseo-plugin.json: description must be a sentence with at least one letter");
 }
 if (typeof manifest.icon !== "string" || !/\.png$/i.test(manifest.icon)) {
   fail("paseo-plugin.json: icon must be a .png path");
 } else if (!existsSync(join(root, manifest.icon))) {
   fail(`paseo-plugin.json: icon ${manifest.icon} does not exist`);
+} else if (!readFileSync(join(root, manifest.icon)).subarray(0, 8).equals(PNG_SIGNATURE)) {
+  fail(`paseo-plugin.json: icon ${manifest.icon} is not a PNG file`);
 } else if (!(pkg.files ?? []).some((entry) => manifest.icon === entry || manifest.icon.startsWith(`${entry}/`))) {
   fail(`package.json: files must include ${manifest.icon}`);
 }
