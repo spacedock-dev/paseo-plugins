@@ -9,7 +9,7 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 
 - An agent calls the `spacedock_review_show` tool with a share link (or a Markdown file path, which it publishes first). A Spacedock Review card appears in the chat under the agent's reply, with **Open in panel** and **Open in browser**. Every agent gets the tool when it opens; Claude Code asks once before an agent uses it.
 
-- When a chat message, from an agent or from you, contains a share link (`https://review.spacedock.md/r/...`), pressing the link opens the document in the side panel instead of the browser. An **Open review** card under the message does the same.
+- When a chat message, from an agent or from you, contains a share link (`https://review.spacedock.md/r/...`), pressing the link opens the document in the side panel instead of the browser. An **Open review** card under the message does the same. A message of yours with an image attached is left as it is, so its link opens the browser; use `/review <share link>` for that one.
 - Type `/review <share link>` in the composer to open one directly.
 - Type `/review <file.md> [question]` to publish a Markdown file with `rr` and open it. A relative path is resolved from the workspace folder.
 - Home's search box also takes a pasted share link.
@@ -21,9 +21,14 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 - **See comments**: your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
 - **Decide**: not inline. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link. The tab shows the decision once it is made.
 
-## How it works
+## Data and access
 
-The daemon side of the plugin talks to the Review service over HTTPS. Home lists the device's reviews with `GET /api/briefings` and takes their titles from `rr`'s own publish records on this computer, so listing opens no Room. Opening a review enters the Room the way a browser does and keeps the Room session in `~/.local/state/paseo-spacedock-review/sessions.json` (mode 600), so reopening a review resumes the same reviewer instead of starting a new one. Reviews opened here are remembered in `opened.json` next to it. To list every comment it reads the `rr` device credential in `~/.local/state/subspace/relay/`. Credentials never leave the daemon and are never logged.
+Only the daemon side of the plugin uses the network or the disk; the tab talks to it through Paseo.
+
+- **Network.** Requests start at the Review service a share link names, over HTTPS (`https://review.spacedock.md`), or at one that `rr` on this computer is paired with. Opening a review enters its Room as a guest reviewer, the way a browser does. If the service answers with a redirect to another origin, the plugin makes one follow-up request there and keeps using that origin for the review; it does not check that origin's scheme or whether `rr` is paired with it. Commenting sends the quote, your comment and the "Comment as" name to the review's origin. Home asks each paired service for this device's reviews with `GET /api/briefings`. For reviews this device published, it also reads every comment and the decision with the `rr` device credential.
+- **Files it writes** in `~/.local/state/paseo-spacedock-review/` (or `$XDG_STATE_HOME/paseo-spacedock-review/`; folder mode 700, files mode 600): `sessions.json` keeps the Room session per review, so reopening a review resumes the same reviewer instead of starting a new one; `opened.json` remembers the reviews opened here for Home.
+- **Files it reads.** `rr`'s device credentials in `~/.local/state/subspace/relay/`, and `rr`'s publish records there, including the snapshot each one embeds; of those it uses only the share link, source path, expiry, question and file name, so listing Home opens no Room. A credential is sent only to its own Review service, and credentials and session cookies are never logged.
+- **Commands it runs.** Publishing a Markdown file (`/review <file.md>`, or an agent's `spacedock_review_show` with a `path`) runs `rr publish <file>` without a shell, and `rr` uploads that file to the Review service.
 
 ## Setup and limits
 
