@@ -24,7 +24,7 @@ Every screenshot shows a made-up demo review ("Offline sync for Field Notes") an
 PASEO_AGENT_URL=http://localhost:6767/h/<server>/agent/<agent> design/capture/shots-all.sh design/v0.3
 ```
 
-- It needs a running Paseo daemon on `localhost:6767` with this plugin installed, and Playwright (`npm i --no-save playwright`).
+- It needs a running Paseo daemon on `localhost:6767` with this plugin installed, and Playwright with its Chromium (`npm i --no-save playwright`, then `npx playwright install chromium`).
 - `PASEO_AGENT_URL` is the page of an agent whose chat holds a Spacedock Review card (any agent that called `spacedock_review_show` once, with any share link). Its workspace must not be archived: an archived workspace opens with no chat, and the capture stops with that message.
 - `capture/demo.mjs` answers the plugin's calls (`review.home`, `review.open`, `review.comment`) with the demo review and rewrites every Review card in the chat to it, so nothing from a real review reaches the screenshots and nothing is sent to the Review service.
 - Each run uses a fresh browser profile and clips to the panel or the card.

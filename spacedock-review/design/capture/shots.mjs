@@ -1,7 +1,7 @@
 // Usage: SCHEME=light|dark WIDTH=narrow|wide OUT=dir node shots.mjs
 import { openApp, settle } from "./app.mjs";
 import { installDemo } from "./demo.mjs";
-import fs from "node:fs";
+import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 const scheme = process.env.SCHEME, width = process.env.WIDTH, out = process.env.OUT;
 fs.mkdirSync(out, { recursive: true });
 const vw = width === "wide" ? 2400 : 1240;
@@ -16,11 +16,14 @@ await p.addInitScript((theme) => {
 // A fresh profile learns the host on its first load; only then does an agent link open.
 await p.goto(new URL(agentUrl).origin); await p.waitForTimeout(8000); await settle(p);
 await p.goto(agentUrl); await p.waitForTimeout(9000); await settle(p);
-const name = (screen) => `${out}/${screen}-${scheme}-${width}.png`;
 // Every run writes all four screens or fails naming the one it could not take, so ok never covers a
-// missing or stale image.
+// missing or stale image. Screens go to a fresh temporary folder and replace the ones in OUT only
+// after all four were written, so a failed run leaves OUT as it was.
 const SCREENS = ["card", "review", "comment", "home"];
-for (const screen of SCREENS) fs.rmSync(name(screen), { force: true });
+const file = (screen) => `${screen}-${scheme}-${width}.png`;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "review-shots-"));
+const name = (screen) => path.join(tmp, file(screen));
+process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 const written = new Set();
 const missing = (screen, what) => { throw new Error(`${screen} screen (${scheme} ${width}) not captured: ${what}`); };
 const shot = async (screen, clip) => { await p.screenshot({ path: name(screen), clip }); written.add(screen); };
@@ -59,4 +62,5 @@ await shot("home", await panelClip("home"));
 await b.close();
 const absent = SCREENS.filter((screen) => !written.has(screen) || !fs.existsSync(name(screen)));
 if (absent.length) throw new Error(`not captured (${scheme} ${width}): ${absent.join(", ")}`);
+for (const screen of SCREENS) fs.copyFileSync(name(screen), path.join(out, file(screen)));
 console.log("ok", scheme, width);
