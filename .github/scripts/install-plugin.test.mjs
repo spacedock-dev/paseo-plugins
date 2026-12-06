@@ -103,7 +103,8 @@ test("cloneAtHead resolves a tracked symlink to a sibling folder", () => {
 
 // A stand-in Paseo CLI: `plugin ls --json` prints `lsJson`, `daemon start` exits `startExit` after
 // writing a daemon log, `plugin install` exits `installExit`, `plugin logs` prints a marker.
-function fakeCli(dir, { lsJson, startExit = 0, installExit = 0 }) {
+// `lsStderr`, when given, is a warning `plugin ls --json` also prints on stderr.
+function fakeCli(dir, { lsJson, lsStderr = "", startExit = 0, installExit = 0 }) {
   const cli = join(dir, "paseo");
   writeFileSync(
     cli,
@@ -114,7 +115,7 @@ case "$*" in
   --version*) echo 0.0.0-fake ;;
   "daemon start"*) mkdir -p "$home"; echo "DAEMON-LOG-MARKER" > "$home/daemon.log"; exit ${startExit} ;;
   "plugin install"*) exit ${installExit} ;;
-  "plugin ls --json"*) printf '%s\\n' '${lsJson}' ;;
+  "plugin ls --json"*) printf '%s\\n' '${lsJson}'; [ -n '${lsStderr}' ] && printf '%s\\n' '${lsStderr}' >&2 ;;
   "plugin logs"*) echo "PLUGIN-LOG-MARKER" ;;
 esac
 exit 0
@@ -160,6 +161,45 @@ test("installCheck passes a running row", async () => {
       cli: fakeCli(root, { lsJson: '[{"id":"fixture","status":"running"}]' }),
     });
     assert.equal(ok, true);
+    assert.match(output, /PASS: fixture is running/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("installCheck parses plugin ls stdout alone, so a warning on stderr does not fail it", async () => {
+  const { root, plugin } = pluginRepo({
+    "plugin/paseo-plugin.json": JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.0.1" } }),
+  });
+  try {
+    const { ok, output } = await installCheck(plugin, {
+      cli: fakeCli(root, {
+        lsJson: '[{"id":"fixture","status":"running"}]',
+        lsStderr: "Warning: a newer Paseo is available",
+      }),
+    });
+    assert.equal(ok, true, output);
+    assert.match(output, /PASS: fixture is running/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("installCheck reads the committed paseo-plugin.json, not an uncommitted edit", async () => {
+  const { root, plugin } = pluginRepo({
+    "plugin/paseo-plugin.json": JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.0.1" } }),
+  });
+  try {
+    // An earlier CI step edits the manifest in the working tree; the install uses the commit.
+    writeFileSync(
+      join(plugin, "paseo-plugin.json"),
+      JSON.stringify({ id: "edited", requirements: { paseo: ">=9.9.9" } }),
+    );
+    const { ok, output } = await installCheck(plugin, {
+      cli: fakeCli(root, { lsJson: '[{"id":"fixture","status":"running"}]' }),
+    });
+    assert.equal(ok, true, output);
+    assert.match(output, /\(plugin requires >=0\.0\.1\)/);
     assert.match(output, /PASS: fixture is running/);
   } finally {
     rmSync(root, { recursive: true, force: true });

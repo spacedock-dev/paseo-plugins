@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Installs one plugin folder into a throwaway Paseo daemon and checks that it loads.
 //
-// 1. Reads the minimum Paseo version from `requirements.paseo` in the folder's paseo-plugin.json
-//    (it must be ">=X.Y.Z") and installs that version of @getpaseo/cli into a temporary folder.
-// 2. Clones the repository at HEAD (`git clone --no-local`, then checks out the HEAD commit) into a
+// 1. Clones the repository at HEAD (`git clone --no-local`, then checks out the HEAD commit) into a
 //    temporary folder, as a Git install gets it: untracked, ignored and uncommitted files are not in
 //    it. This works from a shallow checkout such as actions/checkout's default.
+// 2. Reads the minimum Paseo version from `requirements.paseo` in the clone's paseo-plugin.json
+//    (it must be ">=X.Y.Z"), so an uncommitted edit cannot change it, and installs that version of
+//    @getpaseo/cli into a temporary folder.
 // 3. Starts a daemon in a temporary home on a free loopback port, with plugins on and the relay
 //    off, installs the plugin folder of the clone there and passes only when `paseo plugin ls` shows the plugin
 //    `running` with no error. On any failure after setup it prints `paseo plugin logs <id>` and the
@@ -109,14 +110,23 @@ export async function installCheck(pluginDir, options = {}) {
     console.log(text);
   };
   const dir = resolve(pluginDir);
-  const manifest = readManifest(dir);
-  const version = minimumPaseo(manifest.requirements?.paseo);
-  const id = manifest.id;
-  if (typeof id !== "string" || id === "") throw new Error(`${dir}/paseo-plugin.json has no id`);
-
   const work = mkdtempSync(join(tmpdir(), "paseo-install-test-"));
   const home = join(work, "home");
-  const clone = join(work, "repo");
+  // The manifest comes from the clone, so it is the committed one the install uses.
+  let copy;
+  let manifest;
+  let version;
+  let id;
+  try {
+    copy = cloneAtHead(dir, join(work, "repo"));
+    manifest = readManifest(copy);
+    version = minimumPaseo(manifest.requirements?.paseo);
+    id = manifest.id;
+    if (typeof id !== "string" || id === "") throw new Error(`${dir}/paseo-plugin.json has no id`);
+  } catch (error) {
+    rmSync(work, { recursive: true, force: true });
+    throw error;
+  }
   const env = cleanEnv();
   let cli = options.cli;
   let started = false;
@@ -125,12 +135,14 @@ export async function installCheck(pluginDir, options = {}) {
   const paseo = (args) => {
     const result = spawnSync(cli, [...args, "--home", home], { env, encoding: "utf8" });
     const spawnError = result.error ? `${result.error.message}\n` : "";
-    return { status: result.status, out: `${spawnError}${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
+    const stdout = result.stdout ?? "";
+    const stderr = `${spawnError}${result.stderr ?? ""}`;
+    // `out` (stdout and stderr) is for printing; parse `stdout` alone, as a warning goes to stderr.
+    return { status: result.status, stdout, stderr, out: `${stdout}${stderr}`.trim() };
   };
   try {
     cli ??= installCli(version, join(work, "cli"));
     say(`Paseo CLI ${execFileSync(cli, ["--version"], { env, encoding: "utf8" }).trim()} (plugin requires ${manifest.requirements.paseo})`);
-    const copy = cloneAtHead(dir, clone);
     say(`Cloned the repository at HEAD; installing ${copy}`);
 
     const port = await freePort();
@@ -154,7 +166,7 @@ export async function installCheck(pluginDir, options = {}) {
     if (ls.status !== 0) throw new Error(`paseo plugin ls --json exited ${ls.status}:\n${ls.out}`);
     let rows;
     try {
-      rows = JSON.parse(ls.out);
+      rows = JSON.parse(ls.stdout);
     } catch (error) {
       throw new Error(`paseo plugin ls --json did not print JSON (${error.message}):\n${ls.out}`);
     }
