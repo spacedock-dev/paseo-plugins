@@ -1,0 +1,8 @@
+{
+  "id": "fixture-dev-dependency-import",
+  "name": "Fixture dev-dependency-import",
+  "description": "Install-test fixture that must fail to load.",
+  "requirements": {
+    "paseo": ">=0.19.1"
+  }
+}
