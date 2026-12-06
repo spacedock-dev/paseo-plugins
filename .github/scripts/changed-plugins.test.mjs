@@ -80,6 +80,20 @@ test("a deleted plugin folder runs nothing for it", (t) => {
   assert.deepEqual(run(root), []);
 });
 
+test("a deleted package.json with other files left runs that plugin", (t) => {
+  const root = repo(t);
+  git(root, "checkout", "-q", "-b", "pr");
+  git(root, "rm", "-q", "beta/package.json");
+  assert.deepEqual(run(root), ["beta"]);
+});
+
+test("a whole plugin folder deleted runs nothing", (t) => {
+  const root = repo(t);
+  git(root, "checkout", "-q", "-b", "pr");
+  git(root, "rm", "-q", "-r", "alpha");
+  assert.deepEqual(run(root), []);
+});
+
 test("a new plugin folder is picked up and run", (t) => {
   const root = repo(t);
   git(root, "checkout", "-q", "-b", "pr");

@@ -2,7 +2,10 @@
 // Lists the plugin folders CI should test, as a JSON array.
 //
 // A plugin is any top-level folder, not starting with a dot, that holds a
-// package.json. A pull request tests the plugins whose files it changes; a
+// package.json. When comparing with a base, a folder that still exists and
+// held a package.json at the base counts too, so deleting a plugin's
+// package.json fails its job instead of skipping it. A pull request tests the
+// plugins whose files it changes; a
 // change under .github/ tests every plugin. Anything else (a push to main, or no base to compare with) tests
 // every plugin.
 //
@@ -24,8 +27,29 @@ export function listPlugins(root) {
 }
 
 /**
- * The plugins to test, given the plugins present now and the changed paths
- * (repository-relative, forward slashes). A plugin folder that no longer
+ * Top-level folders under `root`, not starting with a dot, that held a
+ * package.json at `base`, sorted. A folder deleted since is not listed.
+ */
+export function listPluginsAtBase(root, base) {
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .filter((entry) => existsInCommit(root, base, `${entry.name}/package.json`))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+function existsInCommit(cwd, commit, path) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${commit}:${path}`], { cwd, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The plugins to test, given the plugin folders present now and the changed
+ * paths (repository-relative, forward slashes). A plugin folder that no longer
  * exists is not in `plugins`, so deleting one tests nothing for it.
  */
 export function pluginsToRun(plugins, changedFiles) {
@@ -49,9 +73,14 @@ function changedFilesSince(base, cwd) {
 
 function main() {
   const root = process.cwd();
-  const plugins = listPlugins(root);
   const base = process.argv[2];
-  const selected = base ? pluginsToRun(plugins, changedFilesSince(base, root)) : plugins;
+  const plugins = listPlugins(root);
+  const selected = base
+    ? pluginsToRun(
+        [...new Set([...plugins, ...listPluginsAtBase(root, base)])].sort(),
+        changedFilesSince(base, root),
+      )
+    : plugins;
   const json = JSON.stringify(selected);
   console.log(json);
   if (process.env.GITHUB_OUTPUT) {
