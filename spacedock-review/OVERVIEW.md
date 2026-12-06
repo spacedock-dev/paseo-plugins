@@ -21,9 +21,14 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 - **See comments**: your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
 - **Decide**: not inline. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link. The tab shows the decision once it is made.
 
-## How it works
+## Data and access
 
-The daemon side of the plugin talks to the Review service over HTTPS. Home lists the device's reviews with `GET /api/briefings` and takes their titles from `rr`'s own publish records on this computer, so listing opens no Room. Opening a review enters the Room the way a browser does and keeps the Room session in `~/.local/state/paseo-spacedock-review/sessions.json` (mode 600), so reopening a review resumes the same reviewer instead of starting a new one. Reviews opened here are remembered in `opened.json` next to it. To list every comment it reads the `rr` device credential in `~/.local/state/subspace/relay/`. Credentials never leave the daemon and are never logged.
+Only the daemon side of the plugin uses the network or the disk; the tab talks to it through Paseo.
+
+- **Network.** HTTPS requests go only to the Review service a share link names (`https://review.spacedock.md`) or one that `rr` on this computer is paired with. Opening a review enters its Room as a guest reviewer, the way a browser does, and commenting sends the quote, your comment and the "Comment as" name there. Home asks each paired service for this device's reviews with `GET /api/briefings`. For reviews this device published, it also reads every comment and the decision with the `rr` device credential.
+- **Files it writes** in `~/.local/state/paseo-spacedock-review/` (or `$XDG_STATE_HOME/paseo-spacedock-review/`; folder mode 700, files mode 600): `sessions.json` keeps the Room session per review, so reopening a review resumes the same reviewer instead of starting a new one; `opened.json` remembers the reviews opened here for Home.
+- **Files it reads.** `rr`'s device credentials in `~/.local/state/subspace/relay/`, and from `rr`'s publish records there only each share link, source path, expiry, question and file name, so listing Home opens no Room. A credential is sent only to its own Review service, and credentials and session cookies are never logged.
+- **Commands it runs.** Publishing a Markdown file (`/review <file.md>`, or an agent's `spacedock_review_show` with a `path`) runs `rr publish <file>` without a shell, and `rr` uploads that file to the Review service.
 
 ## Setup and limits
 

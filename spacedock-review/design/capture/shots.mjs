@@ -18,6 +18,13 @@ await p.goto(new URL(agentUrl).origin); await p.waitForTimeout(8000); await sett
 await p.goto(agentUrl); await p.waitForTimeout(9000); await settle(p);
 const name = (screen) => `${out}/${screen}-${scheme}-${width}.png`;
 const card = p.locator('[aria-label="Open in panel"]:visible').last();
+// An agent whose workspace was archived opens on "Workspace archived" with no chat, so no card.
+try { await card.waitFor({ timeout: 30000 }); } catch {
+  const archived = await p.getByText("Workspace archived").count();
+  throw new Error(archived
+    ? `${agentUrl} is in an archived workspace. Restore it, or use another agent whose chat holds a Spacedock Review card.`
+    : `No Spacedock Review card at ${agentUrl}. Use an agent whose chat holds one (any agent that called spacedock_review_show).`);
+}
 await card.scrollIntoViewIfNeeded(); await p.waitForTimeout(600);
 // The card alone: walk up from its button to the card's bordered box.
 const cardBox = await card.evaluate((el) => {
