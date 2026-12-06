@@ -9,13 +9,36 @@ permissions:
   contents: read
 
 jobs:
+  # Lists the plugin folders to test: on a pull request, the ones it changes (every plugin when
+  # .github/ changes); on a push to main, every plugin. A plugin is any top-level folder with a
+  # package.json, so a new one needs no edit here.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plugins: ${{ steps.list.outputs.plugins }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test '.github/scripts/*.test.mjs'
+      - id: list
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: node .github/scripts/changed-plugins.mjs $BASE_SHA
+
   plugins:
+    needs: changes
+    if: needs.changes.outputs.plugins != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        plugin: [spacedock-review]
+        plugin: ${{ fromJSON(needs.changes.outputs.plugins) }}
     defaults:
       run:
         working-directory: ${{ matrix.plugin }}
@@ -30,11 +53,14 @@ jobs:
       # typecheck, lint, unit tests, and the package/bundle check
       - run: npm run ci
 
-  # One stable check for branch protection and auto-merge to require, whatever plugins the matrix holds.
+  # One stable check for branch protection and auto-merge to require, whatever plugins run.
+  # Passes when the plugins that had to run passed, or when none had to run.
   ci:
     if: always()
-    needs: plugins
+    needs: [changes, plugins]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: test "${{ needs.plugins.result }}" = success
+      - run: |
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.plugins.result }}" = success || test "${{ needs.plugins.result }}" = skipped
