@@ -7,7 +7,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ReviewComment, ReviewSnapshot } from "../shared/review";
-import { isShareUrl } from "../shared/review";
+import { isShareUrl, linkRefusalIn, refusalMessage } from "../shared/review";
 
 interface RoomSession {
   cookie: string;
@@ -116,6 +116,7 @@ interface RoomRead {
     artifactId: string;
     uri: string;
     artifactMediaType: string;
+    artifactSha256?: string;
     rev: string;
   };
   artifactBytesBase64?: string;
@@ -147,6 +148,10 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: stri
       },
       body: JSON.stringify({ action: "enter" }),
     });
+    if (!response.ok) {
+      const refusal = linkRefusalIn(response.status, await response.clone().text().catch(() => ""));
+      if (refusal) throw new ReviewError(refusalMessage(refusal));
+    }
     if (response.status === 429) {
       const wait = response.headers.get("retry-after");
       throw new ReviewError(
@@ -205,6 +210,10 @@ async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
     throw new ReviewError(`Review refused (${response.status}): ${text}`);
   }
   throw new ReviewError("Review refused the request.");
+}
+
+function digestOf(value: string | undefined): string | null {
+  return value && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : null;
 }
 
 function authorOf(by: string | undefined): { author: string; kind: ReviewComment["authorKind"] } {
@@ -393,6 +402,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     version: read.version,
     question: read.question ?? null,
     publishedAt: read.publishedAt ?? null,
+    artifactSha256: digestOf(read.briefing.artifactSha256),
     documentName: read.briefing.uri,
     mediaType: read.briefing.artifactMediaType,
     document,

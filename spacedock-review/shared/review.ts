@@ -8,6 +8,73 @@ export function findShareUrls(text: string): string[] {
   return [...new Set(text.match(SHARE_URL_PATTERN) ?? [])];
 }
 
+/** What Review Web shows when the Review service refuses a link, keyed by the service's wording. */
+export interface LinkRefusal {
+  label: string;
+  text: string;
+  /** True when trying again cannot help. */
+  stop: boolean;
+}
+
+const EXPIRED: LinkRefusal = {
+  label: "Link expired",
+  text: "This link has expired. Ask the person who sent it for a new one.",
+  stop: true,
+};
+const NOT_FOUND: LinkRefusal = {
+  label: "Link not found",
+  text: "This link doesn't lead to a review. Check that you copied all of it, or ask the person who sent it.",
+  stop: true,
+};
+const LINK_REFUSALS: Array<[string, LinkRefusal]> = [
+  ["briefing has expired", EXPIRED],
+  [
+    "briefing is revoked",
+    { label: "Link withdrawn", text: "The sender has withdrawn this link. Ask them if you still need it.", stop: true },
+  ],
+  [
+    "room is disabled",
+    { label: "Reviews closed", text: "Reviews on this link have been closed. Ask the person who sent it.", stop: true },
+  ],
+  [
+    "hourly Room entry limit for this network reached",
+    {
+      label: "Too many visitors",
+      text: "Too many people have opened review links from your network in the last hour. Try again later in the hour.",
+      stop: false,
+    },
+  ],
+  ["room not found", NOT_FOUND],
+  ["briefing not found", NOT_FOUND],
+];
+
+/**
+ * The refusal a failed answer names, or null. As Review Web does, a 5xx is never a refusal, and only
+ * the JSON body's `error` field is read, and it must be the whole wording; anything else stays a generic error
+ * that may be retried.
+ */
+export function linkRefusalIn(status: number, body: string): LinkRefusal | null {
+  if (status >= 500) return null;
+  let error: unknown;
+  try {
+    error = (JSON.parse(body) as { error?: unknown } | null)?.error;
+  } catch {
+    return null;
+  }
+  if (typeof error !== "string") return null;
+  return LINK_REFUSALS.find(([wording]) => wording === error)?.[1] ?? null;
+}
+
+/** An error message for a refusal: "<label>. <text>", read back by refusalOfMessage. */
+export function refusalMessage(refusal: LinkRefusal): string {
+  return `${refusal.label}. ${refusal.text}`;
+}
+
+/** The refusal an error message carries, when it came from refusalMessage. */
+export function refusalOfMessage(message: string): LinkRefusal | null {
+  return LINK_REFUSALS.map(([, refusal]) => refusal).find((refusal) => message === refusalMessage(refusal)) ?? null;
+}
+
 export function isShareUrl(value: string): boolean {
   return /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/r\/[A-Za-z0-9_-]{1,128}$/.test(value);
 }
@@ -37,6 +104,8 @@ export const reviewSnapshot = z.object({
   version: z.number(),
   question: z.string().nullable(),
   publishedAt: z.string().nullable(),
+  /** SHA-256 of the document, hex; Review Web shows its first 7 characters as "Rev". */
+  artifactSha256: z.string().nullable(),
   documentName: z.string(),
   mediaType: z.string(),
   document: z.string(),

@@ -90,6 +90,53 @@ describe("openReview (Room side)", () => {
     await expect(openReview(SHARE)).rejects.toThrow("Review refused a new session: Too many sessions (retry in 30s)");
   });
 
+  it.each([
+    [410, "briefing has expired", "Link expired. This link has expired. Ask the person who sent it for a new one."],
+    [403, "briefing is revoked", "Link withdrawn. The sender has withdrawn this link. Ask them if you still need it."],
+    [403, "room is disabled", "Reviews closed. Reviews on this link have been closed. Ask the person who sent it."],
+    [
+      404,
+      "room not found",
+      "Link not found. This link doesn't lead to a review. Check that you copied all of it, or ask the person who sent it.",
+    ],
+  ])("names a %i '%s' refusal the way Review Web does", async (status, wording, message) => {
+    const { openReview } = await load();
+    mockFetch(() => json({ error: wording }, { status }));
+    await expect(openReview(SHARE)).rejects.toThrow(message);
+  });
+
+  it("keeps a 5xx retryable even when another field names a refusal", async () => {
+    const { openReview } = await load();
+    mockFetch(() => json({ error: "temporarily unavailable", context: "room not found" }, { status: 503 }));
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(/^Could not open the review: /);
+    expect(error.message).not.toContain("Link not found");
+  });
+
+  it("reads a refusal only from the error field", async () => {
+    const { openReview } = await load();
+    mockFetch(() => json({ detail: "room is disabled" }, { status: 403 }));
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(/^Could not open the review: /);
+    expect(error.message).not.toContain("Reviews closed");
+  });
+
+  it("keeps an error that only contains a refusal's wording generic and retryable", async () => {
+    const { openReview } = await load();
+    const { refusalOfMessage } = await import("../shared/review");
+    mockFetch(() => json({ error: "previous room not found; retry" }, { status: 409 }));
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(/^Could not open the review: /);
+    expect(error.message).not.toContain("Link not found");
+    expect(refusalOfMessage(error.message)).toBeNull();
+  });
+
+  it("returns the document's SHA-256 for the Rev fact", async () => {
+    const { openReview } = await load();
+    mockFetch(() => entered());
+    expect((await openReview(SHARE)).artifactSha256).toBe("0b98f82" + "a".repeat(57));
+  });
+
   it("reports a non-2xx answer using its error text", async () => {
     const { openReview, ReviewError } = await load();
     mockFetch(() => new Response("gone for good", { status: 410, statusText: "Gone" }));

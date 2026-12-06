@@ -80,7 +80,7 @@ export function enterAnswer(overrides: Record<string, unknown> = {}, read: Recor
       publishedAt: "2026-12-01T10:00:00Z",
       question: "Ship the plan?",
       anonymousAlias: "Quiet Otter",
-      briefing: { artifactId: "artifact:1", uri: "plan.md", artifactMediaType: "text/markdown", rev: "r1" },
+      briefing: { artifactId: "artifact:1", uri: "plan.md", artifactMediaType: "text/markdown", rev: "r1", artifactSha256: "0B98F82" + "a".repeat(57) },
       artifactBytesBase64: Buffer.from("# Plan\n\nDo it.").toString("base64"),
       submissions: [],
       feedbackSharing: { peersAvailable: false },
