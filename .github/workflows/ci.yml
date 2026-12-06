@@ -63,7 +63,7 @@ jobs:
       - run: npm ci
       # typecheck, lint, unit tests, and the package/bundle check
       - run: npm run ci
-      # Installs the plugin as committed (git archive, as a Git install gets it) into a
+      # Installs the plugin as committed (a git clone of HEAD, as a Git install gets it) into a
       # throwaway Paseo daemon at the plugin's minimum Paseo version; passes when it runs.
       - name: install into Paseo
         working-directory: .

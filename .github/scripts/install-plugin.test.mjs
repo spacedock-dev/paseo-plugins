@@ -7,7 +7,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { copyTracked, installCheck, isRunning, minimumPaseo } from "./install-plugin.mjs";
+import { cloneAtHead, installCheck, isRunning, minimumPaseo } from "./install-plugin.mjs";
 
 test("minimumPaseo reads the version from a >=X.Y.Z requirement", () => {
   assert.equal(minimumPaseo(">=0.19.1"), "0.19.1");
@@ -61,13 +60,12 @@ function pluginRepo(files) {
   return { root, plugin: join(root, "plugin"), git };
 }
 
-test("copyTracked writes what a Git install gets: a tracked symlink stays a link, ignored files stay out", () => {
+test("cloneAtHead gives what a Git install gets: no untracked, ignored or uncommitted files", () => {
   const { root, plugin } = pluginRepo({
     "plugin/paseo-plugin.json": "{}",
     "plugin/.gitignore": "generated.js\n",
     "plugin/entry.js": { symlink: "generated.js" },
     "plugin/lib/a.js": "committed\n",
-    "outside.js": "not in the plugin folder\n",
   });
   try {
     // After the commit: an ignored generated file the link points at, an untracked file and an
@@ -76,24 +74,36 @@ test("copyTracked writes what a Git install gets: a tracked symlink stays a link
     writeFileSync(join(plugin, "untracked.js"), "untracked\n");
     writeFileSync(join(plugin, "lib", "a.js"), "edited, not committed\n");
 
-    const dest = join(root, "copy");
-    assert.equal(copyTracked(plugin, dest), 4);
-    assert.equal(lstatSync(join(dest, "entry.js")).isSymbolicLink(), true);
-    assert.equal(readlinkSync(join(dest, "entry.js")), "generated.js");
-    assert.equal(existsSync(join(dest, "entry.js")), false, "the link dangles, as in a Git install");
-    assert.equal(existsSync(join(dest, "generated.js")), false);
-    assert.equal(existsSync(join(dest, "untracked.js")), false);
-    assert.equal(existsSync(join(dest, "outside.js")), false);
-    assert.equal(readFileSync(join(dest, "lib", "a.js"), "utf8"), "committed\n");
-    assert.equal(existsSync(join(dest, "paseo-plugin.json")), true);
+    const copy = cloneAtHead(plugin, join(root, "clone"));
+    assert.equal(copy, join(root, "clone", "plugin/"));
+    assert.equal(lstatSync(join(copy, "entry.js")).isSymbolicLink(), true);
+    assert.equal(existsSync(join(copy, "entry.js")), false, "the link dangles, as in a Git install");
+    assert.equal(existsSync(join(copy, "generated.js")), false);
+    assert.equal(existsSync(join(copy, "untracked.js")), false);
+    assert.equal(readFileSync(join(copy, "lib", "a.js"), "utf8"), "committed\n");
+    assert.equal(existsSync(join(copy, "paseo-plugin.json")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cloneAtHead resolves a tracked symlink to a sibling folder", () => {
+  const { root, plugin } = pluginRepo({
+    "plugin/paseo-plugin.json": "{}",
+    "plugin/shared": { symlink: "../shared" },
+    "shared/util.js": "shared code\n",
+  });
+  try {
+    const copy = cloneAtHead(plugin, join(root, "clone"));
+    assert.equal(readFileSync(join(copy, "shared", "util.js"), "utf8"), "shared code\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
 // A stand-in Paseo CLI: `plugin ls --json` prints `lsJson`, `daemon start` exits `startExit` after
-// writing a daemon log, `plugin logs` prints a marker.
-function fakeCli(dir, { lsJson, startExit = 0 }) {
+// writing a daemon log, `plugin install` exits `installExit`, `plugin logs` prints a marker.
+function fakeCli(dir, { lsJson, startExit = 0, installExit = 0 }) {
   const cli = join(dir, "paseo");
   writeFileSync(
     cli,
@@ -103,6 +113,7 @@ home="$last"
 case "$*" in
   --version*) echo 0.0.0-fake ;;
   "daemon start"*) mkdir -p "$home"; echo "DAEMON-LOG-MARKER" > "$home/daemon.log"; exit ${startExit} ;;
+  "plugin install"*) exit ${installExit} ;;
   "plugin ls --json"*) printf '%s\\n' '${lsJson}' ;;
   "plugin logs"*) echo "PLUGIN-LOG-MARKER" ;;
 esac
@@ -118,6 +129,11 @@ for (const [name, fake, failure] of [
   ["plugin ls prints JSON that is not a list", { lsJson: '{"id":"x"}' }, "did not print a list"],
   ["daemon start fails", { lsJson: "[]", startExit: 1 }, "paseo daemon start exited 1"],
   ["the plugin is not listed", { lsJson: "[]" }, "fixture is not listed"],
+  [
+    "plugin install fails, even if the plugin is then listed running",
+    { lsJson: '[{"id":"fixture","status":"running"}]', installExit: 1 },
+    "paseo plugin install exited 1",
+  ],
 ]) {
   test(`installCheck prints plugin logs and the daemon log when ${name}`, async () => {
     const { root, plugin } = pluginRepo({

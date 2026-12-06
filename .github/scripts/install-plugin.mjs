@@ -3,10 +3,11 @@
 //
 // 1. Reads the minimum Paseo version from `requirements.paseo` in the folder's paseo-plugin.json
 //    (it must be ">=X.Y.Z") and installs that version of @getpaseo/cli into a temporary folder.
-// 2. Writes the folder as committed at HEAD (`git archive`) to a temporary folder: what a Git install
-//    gets. Tracked symlinks stay symlinks; untracked, ignored and uncommitted files are left out.
+// 2. Clones the repository at HEAD (`git clone --no-local`, then checks out the HEAD commit) into a
+//    temporary folder, as a Git install gets it: untracked, ignored and uncommitted files are not in
+//    it. This works from a shallow checkout such as actions/checkout's default.
 // 3. Starts a daemon in a temporary home on a free loopback port, with plugins on and the relay
-//    off, installs the copy there and passes only when `paseo plugin ls` shows the plugin
+//    off, installs the plugin folder of the clone there and passes only when `paseo plugin ls` shows the plugin
 //    `running` with no error. On any failure after setup it prints `paseo plugin logs <id>` and the
 //    daemon log before anything is deleted.
 // 4. Stops the daemon and deletes the temporary folders. It never reads or writes ~/.paseo: every
@@ -16,10 +17,10 @@
 // Exits 0 when the plugin runs, 1 otherwise.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -53,28 +54,21 @@ function readManifest(pluginDir) {
 }
 
 /**
- * Writes into `dest` the plugin folder as a Git install gets it: the folder's tree at HEAD, from
- * `git archive`, so a tracked symlink stays a symlink (dangling when its target is not in the folder's
- * tree) and nothing untracked, ignored or uncommitted is included. Returns the number of entries
- * (files and symlinks) written.
+ * Clones the repository that holds `pluginDir` into `dest` and checks out its HEAD commit, so
+ * nothing untracked, ignored or uncommitted is in it. Returns the plugin folder inside the clone.
  */
-export function copyTracked(pluginDir, dest) {
+export function cloneAtHead(pluginDir, dest) {
   const inPlugin = (args) => execFileSync("git", args, { cwd: pluginDir, encoding: "utf8" }).trim();
   const top = inPlugin(["rev-parse", "--show-toplevel"]);
-  // Run from the top: in a subfolder, ls-tree and archive would filter a tree path by that subfolder.
-  const git = (args) => execFileSync("git", args, { cwd: top, encoding: "utf8" });
-  const tree = `HEAD:${inPlugin(["rev-parse", "--show-prefix"])}`;
-  const entries = git(["ls-tree", "-r", "-z", "--name-only", tree]).split("\0").filter(Boolean).length;
-  if (entries === 0) throw new Error(`git tracks no files in ${pluginDir} at HEAD`);
-  mkdirSync(dest, { recursive: true });
-  const archive = join(dest, "..", `${basename(dest)}.tar`);
-  git(["archive", "--format=tar", `--output=${archive}`, tree]);
-  try {
-    execFileSync("tar", ["-x", "-f", archive, "-C", dest]);
-  } finally {
-    rmSync(archive, { force: true });
+  const head = inPlugin(["rev-parse", "HEAD"]);
+  const prefix = inPlugin(["rev-parse", "--show-prefix"]);
+  execFileSync("git", ["clone", "--quiet", "--no-local", "--no-checkout", top, dest]);
+  execFileSync("git", ["-C", dest, "checkout", "--quiet", "--detach", head]);
+  const plugin = join(dest, prefix);
+  if (!existsSync(join(plugin, "paseo-plugin.json"))) {
+    throw new Error(`${pluginDir}/paseo-plugin.json is not committed at HEAD`);
   }
-  return entries;
+  return plugin;
 }
 
 function freePort() {
@@ -122,7 +116,7 @@ export async function installCheck(pluginDir, options = {}) {
 
   const work = mkdtempSync(join(tmpdir(), "paseo-install-test-"));
   const home = join(work, "home");
-  const copy = join(work, "plugin");
+  const clone = join(work, "repo");
   const env = cleanEnv();
   let cli = options.cli;
   let started = false;
@@ -136,7 +130,8 @@ export async function installCheck(pluginDir, options = {}) {
   try {
     cli ??= installCli(version, join(work, "cli"));
     say(`Paseo CLI ${execFileSync(cli, ["--version"], { env, encoding: "utf8" }).trim()} (plugin requires ${manifest.requirements.paseo})`);
-    say(`Copied ${copyTracked(dir, copy)} files of ${pluginDir} as committed at HEAD`);
+    const copy = cloneAtHead(dir, clone);
+    say(`Cloned the repository at HEAD; installing ${copy}`);
 
     const port = await freePort();
     for (const [key, value, ...flags] of [
@@ -153,7 +148,8 @@ export async function installCheck(pluginDir, options = {}) {
     started = start.status === 0;
     if (!started) throw new Error(`paseo daemon start exited ${start.status}`);
     const install = paseo(["plugin", "install", copy, "--json"]);
-    say(`$ paseo plugin install <copy of ${pluginDir}> (exit ${install.status})\n${install.out}`);
+    say(`$ paseo plugin install <clone of ${pluginDir}> (exit ${install.status})\n${install.out}`);
+    if (install.status !== 0) throw new Error(`paseo plugin install exited ${install.status}`);
     const ls = paseo(["plugin", "ls", "--json"]);
     if (ls.status !== 0) throw new Error(`paseo plugin ls --json exited ${ls.status}:\n${ls.out}`);
     let rows;
