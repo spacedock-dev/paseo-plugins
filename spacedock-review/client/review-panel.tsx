@@ -7,13 +7,14 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { commentRpc, openReviewRpc, type ReviewComment, type ReviewSnapshot } from "../shared/review";
+import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
+import { sentAgo } from "./sent";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
 
 /**
@@ -43,6 +44,49 @@ const DECISION_LABEL: Record<string, string> = {
   revise: "Decided · Request changes",
   hold: "Decided · Hold decision",
 };
+
+/** Review Web's facts row: Version N · Rev abc1234 · Sent 5 h ago. Rev and Sent open their exact value. */
+function Facts({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot }) {
+  const c = look.theme.colors;
+  const [open, setOpen] = useState<"rev" | "sent" | null>(null);
+  const toggle = (which: "rev" | "sent") => setOpen((now) => (now === which ? null : which));
+  const fact = { color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono };
+  const link = [fact, { textDecorationLine: "underline" as const, textDecorationStyle: "dotted" as const }];
+  const sent = sentAgo(snapshot.publishedAt);
+  const parts: ReactNode[] = [<Text key="v" style={fact}>{`Version ${snapshot.version}`}</Text>];
+  if (snapshot.artifactSha256) {
+    parts.push(
+      <Pressable key="r" accessibilityRole="button" accessibilityLabel="Full revision" onPress={() => toggle("rev")}>
+        <Text style={link}>{`Rev ${snapshot.artifactSha256.slice(0, 7)}`}</Text>
+      </Pressable>,
+    );
+  }
+  if (sent) {
+    parts.push(
+      <Pressable key="s" accessibilityRole="button" accessibilityLabel="Exact time sent" onPress={() => toggle("sent")}>
+        <Text style={link}>{`Sent ${sent}`}</Text>
+      </Pressable>,
+    );
+  }
+  const detail =
+    open === "rev" && snapshot.artifactSha256
+      ? `Revision sha256:${snapshot.artifactSha256}`
+      : open === "sent" && snapshot.publishedAt
+        ? `Sent ${new Date(snapshot.publishedAt).toLocaleString()}`
+        : null;
+  return (
+    <View style={{ gap: SPACE.xs }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: SPACE.sm }}>
+        {parts.flatMap((part, i) => (i === 0 ? [part] : [<Text key={`d${i}`} style={fact}>·</Text>, part]))}
+      </View>
+      {detail ? (
+        <Text selectable style={[fact, { color: c.foreground }]}>
+          {detail}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
 
 function DecisionPill({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot }) {
   const decision = snapshot.decision?.decision;
@@ -268,22 +312,36 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     );
   }
   if (query.isError || !snapshot) {
+    const refusal = refusalOfMessage(String(query.error?.message ?? ""));
     return (
       <View style={{ flex: 1, backgroundColor: c.surface0 }}>
         <Toolbar
           look={look}
           crumb="Reviews"
-          title="Could not open"
+          title={refusal?.label ?? "Could not open"}
           onBack={goBack}
           onHome={goHome}
           onRefresh={() => void query.refetch()}
         />
         <View style={{ padding: pad, gap: SPACE.md }}>
-          <Text style={{ color: c.statusDanger, fontSize: 13 }}>
-            {String(query.error?.message ?? "Could not open the review.")}
-          </Text>
+          {refusal ? (
+            <>
+              <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "700" }}>{refusal.label}</Text>
+              <Text style={{ color: c.foregroundMuted, fontSize: 14, lineHeight: 20 }}>{refusal.text}</Text>
+            </>
+          ) : (
+            <Text style={{ color: c.statusDanger, fontSize: 13 }}>
+              {String(query.error?.message ?? "Could not open the review.")}
+            </Text>
+          )}
           <View style={{ flexDirection: "row", gap: 8 }}>
-            <Button look={look} label="Try again" icon="RotateCcw" onPress={() => void query.refetch()} />
+            {refusal?.stop ? (
+              goHome ? (
+                <Button look={look} label="Reviews" icon="House" onPress={goHome} />
+              ) : null
+            ) : (
+              <Button look={look} label="Try again" icon="RotateCcw" onPress={() => void query.refetch()} />
+            )}
             <Button
               look={look}
               label="Open in browser"
@@ -334,13 +392,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
             style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
           >
             <DecisionPill look={look} snapshot={snapshot} />
-            <Pill look={look} text={`v${snapshot.version}`} />
-            <Text style={{ color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono }}>
-              {[snapshot.documentName, snapshot.publishedAt ? `sent ${ago(snapshot.publishedAt)}` : null]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
           </View>
+          <Facts look={look} snapshot={snapshot} />
           <View
             style={{ marginTop: SPACE.sm, paddingBottom: SPACE.lg, borderBottomWidth: 1, borderBottomColor: c.border }}
           >
