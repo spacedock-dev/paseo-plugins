@@ -121,6 +121,16 @@ describe("openReview (Room side)", () => {
     expect(error.message).not.toContain("Reviews closed");
   });
 
+  it("keeps an error that only contains a refusal's wording generic and retryable", async () => {
+    const { openReview } = await load();
+    const { refusalOfMessage } = await import("../shared/review");
+    mockFetch(() => json({ error: "previous room not found; retry" }, { status: 409 }));
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(/^Could not open the review: /);
+    expect(error.message).not.toContain("Link not found");
+    expect(refusalOfMessage(error.message)).toBeNull();
+  });
+
   it("returns the document's SHA-256 for the Rev fact", async () => {
     const { openReview } = await load();
     mockFetch(() => entered());

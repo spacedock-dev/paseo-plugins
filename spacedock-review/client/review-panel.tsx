@@ -14,6 +14,7 @@ import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type R
 import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
+import { sentAgo } from "./sent";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
 
 /**
@@ -51,7 +52,7 @@ function Facts({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot }) {
   const toggle = (which: "rev" | "sent") => setOpen((now) => (now === which ? null : which));
   const fact = { color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono };
   const link = [fact, { textDecorationLine: "underline" as const, textDecorationStyle: "dotted" as const }];
-  const sent = ago(snapshot.publishedAt);
+  const sent = sentAgo(snapshot.publishedAt);
   const parts: ReactNode[] = [<Text key="v" style={fact}>{`Version ${snapshot.version}`}</Text>];
   if (snapshot.artifactSha256) {
     parts.push(
@@ -63,7 +64,7 @@ function Facts({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot }) {
   if (sent) {
     parts.push(
       <Pressable key="s" accessibilityRole="button" accessibilityLabel="Exact time sent" onPress={() => toggle("sent")}>
-        <Text style={link}>{sent === "just now" ? "Sent now" : `Sent ${sent}`}</Text>
+        <Text style={link}>{`Sent ${sent}`}</Text>
       </Pressable>,
     );
   }

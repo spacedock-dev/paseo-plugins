@@ -153,11 +153,47 @@ describe("schemas", () => {
 describe("link refusals", () => {
   it("round-trips a refusal through its error message", async () => {
     const { linkRefusalIn, refusalMessage, refusalOfMessage } = await import("../shared/review");
-    const refusal = linkRefusalIn(410, '{"error":"Briefing has expired"}');
+    const refusal = linkRefusalIn(410, '{"error":"briefing has expired"}');
     expect(refusal?.label).toBe("Link expired");
     expect(refusal && refusalOfMessage(refusalMessage(refusal))).toEqual(refusal);
     expect(refusalOfMessage("Could not open the review: boom")).toBeNull();
     expect(linkRefusalIn(401, '{"error":"session has expired"}')).toBeNull();
     expect(linkRefusalIn(410, "briefing has expired")).toBeNull();
+  });
+
+  it("matches the whole error wording exactly, as Review Web does", async () => {
+    const { linkRefusalIn } = await import("../shared/review");
+    expect(linkRefusalIn(404, '{"error":"room not found"}')?.label).toBe("Link not found");
+    expect(linkRefusalIn(409, '{"error":"previous room not found; retry"}')).toBeNull();
+    expect(linkRefusalIn(410, '{"error":"Briefing has expired"}')).toBeNull();
+    expect(linkRefusalIn(410, '{"error":" briefing has expired"}')).toBeNull();
+  });
+});
+
+describe("sentAgo", () => {
+  const now = Date.parse("2026-06-15T12:00:00Z");
+  const before = (ms: number) => new Date(now - ms).toISOString();
+  const MIN = 60_000;
+
+  it("rounds down minutes, hours and days as Review Web does", async () => {
+    const { sentAgo } = await import("../client/sent");
+    expect(sentAgo(before(30_000), now)).toBe("just now");
+    expect(sentAgo(before(59 * MIN + 59_000), now)).toBe("59 min ago");
+    expect(sentAgo(before(90 * MIN), now)).toBe("1 h ago");
+    expect(sentAgo(before(47 * 60 * MIN), now)).toBe("1 d ago");
+    expect(sentAgo(before(29 * 24 * 60 * MIN + 23 * 60 * MIN), now)).toBe("29 d ago");
+  });
+
+  it("shows the short date from 30 days on", async () => {
+    const { sentAgo } = await import("../client/sent");
+    const at = new Date(now - 30 * 24 * 60 * MIN);
+    expect(sentAgo(at.toISOString(), now)).toBe(at.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+    expect(sentAgo(at.toISOString(), now)).not.toMatch(/ago$/);
+  });
+
+  it("is null for a missing or unreadable time", async () => {
+    const { sentAgo } = await import("../client/sent");
+    expect(sentAgo(null, now)).toBeNull();
+    expect(sentAgo("not a time", now)).toBeNull();
   });
 });

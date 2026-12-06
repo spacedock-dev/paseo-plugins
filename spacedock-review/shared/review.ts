@@ -50,7 +50,8 @@ const LINK_REFUSALS: Array<[string, LinkRefusal]> = [
 
 /**
  * The refusal a failed answer names, or null. As Review Web does, a 5xx is never a refusal, and only
- * the JSON body's `error` field is read; anything else stays a generic error that may be retried.
+ * the JSON body's `error` field is read, and it must be the whole wording; anything else stays a generic error
+ * that may be retried.
  */
 export function linkRefusalIn(status: number, body: string): LinkRefusal | null {
   if (status >= 500) return null;
@@ -61,8 +62,7 @@ export function linkRefusalIn(status: number, body: string): LinkRefusal | null 
     return null;
   }
   if (typeof error !== "string") return null;
-  const lower = error.toLowerCase();
-  return LINK_REFUSALS.find(([wording]) => lower.includes(wording.toLowerCase()))?.[1] ?? null;
+  return LINK_REFUSALS.find(([wording]) => wording === error)?.[1] ?? null;
 }
 
 /** An error message for a refusal: "<label>. <text>", read back by refusalOfMessage. */
