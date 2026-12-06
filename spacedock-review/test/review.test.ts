@@ -75,6 +75,7 @@ describe("schemas", () => {
     version: 1,
     question: null,
     publishedAt: null,
+    artifactSha256: null,
     documentName: "plan.md",
     mediaType: "text/markdown",
     document: "# Plan",
@@ -146,5 +147,16 @@ describe("schemas", () => {
       decision: null,
     };
     expect(reviewCardSchema.parse(card)).toEqual(card);
+  });
+});
+
+describe("link refusals", () => {
+  it("round-trips a refusal through its error message", async () => {
+    const { linkRefusalIn, refusalMessage, refusalOfMessage } = await import("../shared/review");
+    const refusal = linkRefusalIn('{"error":"Briefing has expired"}');
+    expect(refusal?.label).toBe("Link expired");
+    expect(refusal && refusalOfMessage(refusalMessage(refusal))).toEqual(refusal);
+    expect(refusalOfMessage("Could not open the review: boom")).toBeNull();
+    expect(linkRefusalIn("session has expired")).toBeNull();
   });
 });

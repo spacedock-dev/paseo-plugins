@@ -90,6 +90,27 @@ describe("openReview (Room side)", () => {
     await expect(openReview(SHARE)).rejects.toThrow("Review refused a new session: Too many sessions (retry in 30s)");
   });
 
+  it.each([
+    [410, "briefing has expired", "Link expired. This link has expired. Ask the person who sent it for a new one."],
+    [403, "briefing is revoked", "Link withdrawn. The sender has withdrawn this link. Ask them if you still need it."],
+    [403, "room is disabled", "Reviews closed. Reviews on this link have been closed. Ask the person who sent it."],
+    [
+      404,
+      "room not found",
+      "Link not found. This link doesn't lead to a review. Check that you copied all of it, or ask the person who sent it.",
+    ],
+  ])("names a %i '%s' refusal the way Review Web does", async (status, wording, message) => {
+    const { openReview } = await load();
+    mockFetch(() => json({ error: wording }, { status }));
+    await expect(openReview(SHARE)).rejects.toThrow(message);
+  });
+
+  it("returns the document's SHA-256 for the Rev fact", async () => {
+    const { openReview } = await load();
+    mockFetch(() => entered());
+    expect((await openReview(SHARE)).artifactSha256).toBe("0b98f82" + "a".repeat(57));
+  });
+
   it("reports a non-2xx answer using its error text", async () => {
     const { openReview, ReviewError } = await load();
     mockFetch(() => new Response("gone for good", { status: 410, statusText: "Gone" }));

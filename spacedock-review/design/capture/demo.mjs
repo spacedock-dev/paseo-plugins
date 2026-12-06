@@ -66,6 +66,7 @@ export const demoSnapshot = () => ({
   version: 2,
   question: QUESTION,
   publishedAt: iso(26),
+  artifactSha256: "0b98f82c4e1d9a7356f0e2b8c1d4a9e7f3b6c0d2e5a8f1b4c7d0e3a6b9c2f5e8",
   documentName: "offline-sync.md",
   mediaType: "text/markdown",
   document: DOCUMENT,
