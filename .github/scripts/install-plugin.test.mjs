@@ -1,7 +1,22 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { isRunning, minimumPaseo } from "./install-plugin.mjs";
+import { copyTracked, installCheck, isRunning, minimumPaseo } from "./install-plugin.mjs";
 
 test("minimumPaseo reads the version from a >=X.Y.Z requirement", () => {
   assert.equal(minimumPaseo(">=0.19.1"), "0.19.1");
@@ -26,4 +41,111 @@ test("isRunning passes only a running row with no error", () => {
   assert.equal(isRunning({ id: "a", status: "running", error: "boom" }), false);
   assert.equal(isRunning({ id: "a", status: "stopped" }), false);
   assert.equal(isRunning(undefined), false);
+});
+
+// A throwaway Git repository with one plugin folder, `plugin/`, committed.
+function pluginRepo(files) {
+  const root = mkdtempSync(join(tmpdir(), "install-plugin-test-"));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  git("init", "-q");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "test");
+  git("config", "core.symlinks", "true");
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    if (content.symlink) symlinkSync(content.symlink, join(root, path));
+    else writeFileSync(join(root, path), content);
+  }
+  git("add", "-A");
+  git("commit", "-q", "-m", "fixture");
+  return { root, plugin: join(root, "plugin"), git };
+}
+
+test("copyTracked writes what a Git install gets: a tracked symlink stays a link, ignored files stay out", () => {
+  const { root, plugin } = pluginRepo({
+    "plugin/paseo-plugin.json": "{}",
+    "plugin/.gitignore": "generated.js\n",
+    "plugin/entry.js": { symlink: "generated.js" },
+    "plugin/lib/a.js": "committed\n",
+    "outside.js": "not in the plugin folder\n",
+  });
+  try {
+    // After the commit: an ignored generated file the link points at, an untracked file and an
+    // uncommitted edit. A Git install gets none of them.
+    writeFileSync(join(plugin, "generated.js"), "generated\n");
+    writeFileSync(join(plugin, "untracked.js"), "untracked\n");
+    writeFileSync(join(plugin, "lib", "a.js"), "edited, not committed\n");
+
+    const dest = join(root, "copy");
+    assert.equal(copyTracked(plugin, dest), 4);
+    assert.equal(lstatSync(join(dest, "entry.js")).isSymbolicLink(), true);
+    assert.equal(readlinkSync(join(dest, "entry.js")), "generated.js");
+    assert.equal(existsSync(join(dest, "entry.js")), false, "the link dangles, as in a Git install");
+    assert.equal(existsSync(join(dest, "generated.js")), false);
+    assert.equal(existsSync(join(dest, "untracked.js")), false);
+    assert.equal(existsSync(join(dest, "outside.js")), false);
+    assert.equal(readFileSync(join(dest, "lib", "a.js"), "utf8"), "committed\n");
+    assert.equal(existsSync(join(dest, "paseo-plugin.json")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A stand-in Paseo CLI: `plugin ls --json` prints `lsJson`, `daemon start` exits `startExit` after
+// writing a daemon log, `plugin logs` prints a marker.
+function fakeCli(dir, { lsJson, startExit = 0 }) {
+  const cli = join(dir, "paseo");
+  writeFileSync(
+    cli,
+    `#!/bin/sh
+for last; do :; done
+home="$last"
+case "$*" in
+  --version*) echo 0.0.0-fake ;;
+  "daemon start"*) mkdir -p "$home"; echo "DAEMON-LOG-MARKER" > "$home/daemon.log"; exit ${startExit} ;;
+  "plugin ls --json"*) printf '%s\\n' '${lsJson}' ;;
+  "plugin logs"*) echo "PLUGIN-LOG-MARKER" ;;
+esac
+exit 0
+`,
+  );
+  chmodSync(cli, 0o755);
+  return cli;
+}
+
+for (const [name, fake, failure] of [
+  ["plugin ls prints something that is not JSON", { lsJson: "Error: not json" }, "did not print JSON"],
+  ["plugin ls prints JSON that is not a list", { lsJson: '{"id":"x"}' }, "did not print a list"],
+  ["daemon start fails", { lsJson: "[]", startExit: 1 }, "paseo daemon start exited 1"],
+  ["the plugin is not listed", { lsJson: "[]" }, "fixture is not listed"],
+]) {
+  test(`installCheck prints plugin logs and the daemon log when ${name}`, async () => {
+    const { root, plugin } = pluginRepo({
+      "plugin/paseo-plugin.json": JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.0.1" } }),
+    });
+    try {
+      const { ok, output } = await installCheck(plugin, { cli: fakeCli(root, fake) });
+      assert.equal(ok, false);
+      assert.match(output, new RegExp(`FAIL: .*${failure}`));
+      assert.match(output, /\$ paseo plugin logs fixture\nPLUGIN-LOG-MARKER/);
+      assert.match(output, /--- daemon log \(last 300 lines\) ---\nDAEMON-LOG-MARKER/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("installCheck passes a running row", async () => {
+  const { root, plugin } = pluginRepo({
+    "plugin/paseo-plugin.json": JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.0.1" } }),
+  });
+  try {
+    const { ok, output } = await installCheck(plugin, {
+      cli: fakeCli(root, { lsJson: '[{"id":"fixture","status":"running"}]' }),
+    });
+    assert.equal(ok, true);
+    assert.match(output, /PASS: fixture is running/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
