@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       plugins: ${{ steps.list.outputs.plugins }}
+      github: ${{ steps.github.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,12 +30,22 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: node .github/scripts/changed-plugins.mjs $BASE_SHA
+      # Whether a pull request changes .github/, so the install test's own fixtures run.
+      - id: github
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: |
+          if [ -n "$BASE_SHA" ] && ! git diff --quiet "$BASE_SHA" HEAD -- .github/; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
   plugins:
     needs: changes
     if: needs.changes.outputs.plugins != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -52,15 +63,37 @@ jobs:
       - run: npm ci
       # typecheck, lint, unit tests, and the package/bundle check
       - run: npm run ci
+      # Installs the plugin as committed (a git clone of HEAD, as a Git install gets it) into a
+      # throwaway Paseo daemon at the plugin's minimum Paseo version; passes when it runs.
+      - name: install into Paseo
+        working-directory: .
+        env:
+          PLUGIN: ${{ matrix.plugin }}
+        run: node .github/scripts/install-plugin.mjs "$PLUGIN"
+
+  # The install test's own check: plugins that must not load (a server entry that throws, one that
+  # imports a devDependency) fail it. Runs when a pull request changes .github/.
+  install-fixtures:
+    needs: changes
+    if: needs.changes.outputs.github == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/scripts/install-fixtures.mjs
 
   # One stable check for branch protection and auto-merge to require, whatever plugins run.
-  # Passes when the plugins that had to run passed, or when none had to run.
+  # Passes when the jobs that had to run passed, or when none had to run.
   ci:
     if: always()
-    needs: [changes, plugins]
+    needs: [changes, plugins, install-fixtures]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - run: |
           test "${{ needs.changes.result }}" = success
           test "${{ needs.plugins.result }}" = success || test "${{ needs.plugins.result }}" = skipped
+          test "${{ needs.install-fixtures.result }}" = success || test "${{ needs.install-fixtures.result }}" = skipped

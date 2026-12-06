@@ -1,0 +1,8 @@
+{
+  "id": "fixture-throws-on-load",
+  "name": "Fixture throws-on-load",
+  "description": "Install-test fixture that must fail to load.",
+  "requirements": {
+    "paseo": ">=0.19.1"
+  }
+}

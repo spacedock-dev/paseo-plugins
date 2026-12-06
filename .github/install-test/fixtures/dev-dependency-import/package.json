@@ -1,0 +1,8 @@
+{
+  "name": "fixture-dev-dependency-import",
+  "private": true,
+  "version": "0.0.0",
+  "devDependencies": {
+    "is-number": "^7.0.0"
+  }
+}
