@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "files": [
     "paseo-plugin.json",
+    "assets",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
     "index.client.ts",

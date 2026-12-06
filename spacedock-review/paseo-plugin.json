@@ -1,8 +1,15 @@
 {
   "id": "spacedock-review",
-  "media": [],
+  "name": "Spacedock Review",
+  "description": "Read and comment on Spacedock Review documents in a side panel beside the chat.",
+  "icon": "assets/icon.png",
+  "media": [
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.2/review-light-wide.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.2/home-light-wide.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.2/comment-dark-wide.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.2/card-light-wide.png"
+  ],
   "requirements": {
     "paseo": ">=0.19.1"
-  },
-  "name": "Spacedock Review"
+  }
 }
