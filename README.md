@@ -30,7 +30,7 @@ paseo plugin install "$PWD"        # once, by path
 paseo plugin reload spacedock-review   # after each change
 ```
 
-CI runs `npm ci` and `npm run ci` in each plugin folder a pull request changes (every plugin when `.github/` changes, and on each push to `main`); `.github/scripts/changed-plugins.mjs` picks the folders, and any top-level folder with a `package.json` counts as a plugin. `npm run ci` is `typecheck` (tsc), `lint` (ESLint), `test` (Vitest unit tests for the non-UI code in `test/`) and `check` (`scripts/check-plugin.mjs`: validates `paseo-plugin.json`, bundles both entries with esbuild, and fails if the client bundle imports anything but `react`, `react-native`, `@tanstack/react-query`, `zod` and `@getpaseo/plugin*`, or pulls in Node built-ins or `server/` code).
+CI runs `npm ci` and `npm run ci` in each plugin folder a pull request changes (every plugin when `.github/` changes, and on each push to `main`); `.github/scripts/changed-plugins.mjs` picks the folders, and a plugin is a top-level folder, not starting with a dot, that holds a `package.json`. `npm run ci` is `typecheck` (tsc), `lint` (ESLint), `test` (Vitest unit tests for the non-UI code in `test/`) and `check` (`scripts/check-plugin.mjs`: validates `paseo-plugin.json`, bundles both entries with esbuild, and fails if the client bundle imports anything but `react`, `react-native`, `@tanstack/react-query`, `zod` and `@getpaseo/plugin*`, or pulls in Node built-ins or `server/` code).
 
 ## License
 

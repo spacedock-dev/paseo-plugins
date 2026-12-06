@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Lists the plugin folders CI should test, as a JSON array.
 //
-// A plugin is any top-level folder with a package.json. A pull request tests
-// the plugins whose files it changes; a change under .github/ tests every
-// plugin. Anything else (a push to main, or no base to compare with) tests
+// A plugin is any top-level folder, not starting with a dot, that holds a
+// package.json. A pull request tests the plugins whose files it changes; a
+// change under .github/ tests every plugin. Anything else (a push to main, or no base to compare with) tests
 // every plugin.
 //
 // Usage: node changed-plugins.mjs [base-ref]
@@ -14,7 +14,7 @@ import { appendFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Top-level folders under `root` that hold a package.json, sorted. */
+/** Top-level folders under `root`, not starting with a dot, that hold a package.json, sorted. */
 export function listPlugins(root) {
   return readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
@@ -36,12 +36,15 @@ export function pluginsToRun(plugins, changedFiles) {
   return plugins.filter((plugin) => touched.has(plugin));
 }
 
+// --no-renames lists both paths of a moved file, so the folder it left counts
+// too; -z prints paths raw and NUL-separated, so git does not quote names with
+// non-ASCII or special characters.
 function changedFilesSince(base, cwd) {
-  const out = execFileSync("git", ["diff", "--name-only", base, "HEAD"], {
+  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"], {
     cwd,
     encoding: "utf8",
   });
-  return out.split("\n").filter(Boolean);
+  return out.split("\0").filter(Boolean);
 }
 
 function main() {

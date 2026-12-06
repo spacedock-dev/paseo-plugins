@@ -103,3 +103,24 @@ test("listPlugins skips dot folders and folders without package.json", (t) => {
   write(root, ".hidden/package.json", "{}\n");
   assert.deepEqual(listPlugins(root), ["alpha", "beta"]);
 });
+
+test("a file moved between two plugins runs both", (t) => {
+  const root = repo(t);
+  git(root, "checkout", "-q", "-b", "pr");
+  git(root, "mv", "alpha/src/index.ts", "beta/src/moved.ts");
+  assert.deepEqual(run(root), ["alpha", "beta"]);
+});
+
+test("a file moved out of .github/ runs every plugin", (t) => {
+  const root = repo(t);
+  git(root, "checkout", "-q", "-b", "pr");
+  git(root, "mv", ".github/workflows/ci.yml", "ci.yml");
+  assert.deepEqual(run(root), ["alpha", "beta"]);
+});
+
+test("a non-ASCII file name runs its plugin", (t) => {
+  const root = repo(t);
+  git(root, "checkout", "-q", "-b", "pr");
+  write(root, "beta/café.md");
+  assert.deepEqual(run(root), ["beta"]);
+});
