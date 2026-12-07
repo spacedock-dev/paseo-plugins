@@ -1,5 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { REVIEW_PANEL_ID, ReviewMessage, reviewMessageSchema } from "./client/review-card";
+import { ReviewMessage, reviewMessageSchema } from "./client/review-card";
+import { openHome, REVIEW_PANEL_ID } from "./client/open";
+import { addHeaderButtons } from "./client/header-buttons";
 import { ReviewTabIcon } from "./client/tab-icon";
 import { ReviewPanel } from "./client/review-panel";
 import { ReviewCard } from "./client/show-card";
@@ -37,5 +39,15 @@ export default function contribute(client: PluginClientContext) {
 
   client.addSlashCommand(reviewCommand(REVIEW_PANEL_ID));
 
-  return () => stopWatching();
+  // Every workspace header gets a Spacedock Review button that opens Home in the main area.
+  const removeButtons = addHeaderButtons(client, (workspaceId) => ({
+    title: "Spacedock Review",
+    icon: ReviewTabIcon,
+    behavior: { kind: "action", onPress: () => openHome(client.workspaceLayout(workspaceId), workspaceId) },
+  }));
+
+  return () => {
+    removeButtons();
+    stopWatching();
+  };
 }

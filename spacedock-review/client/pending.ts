@@ -3,18 +3,30 @@
 //
 // One shared Review tab takes every ordinary request. A request made with "new" opens a second tab
 // for side-by-side reading; only a tab that mounted after the request may claim it, and only once.
+// A "home" request is claimed the same way and opens Home in a tab of its own (the header button's
+// tab in the main area), which never takes an ordinary request.
 import { useSyncExternalStore } from "react";
 
 export interface ReviewRequest {
   id: number;
   shareUrl: string;
   at: number;
-  mode: "shared" | "new";
+  mode: "shared" | "new" | "home";
+}
+
+/** The part of a Review tab's state that requests change. */
+export interface TabFollow {
+  history: string[];
+  shared: boolean;
+  seen: number;
+  /** A tab the header button opened on Home: it only follows its own navigation. */
+  own?: boolean;
 }
 
 const latest = new Map<string, ReviewRequest>();
 const claimed = new Set<number>();
 const sharedTabs = new Map<string, number>();
+const ownTabs = new Set<string>();
 const listeners = new Set<() => void>();
 let nextId = 1;
 
@@ -46,6 +58,43 @@ export function usePendingReview(workspaceId: string): ReviewRequest | null {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => latest.get(workspaceId) ?? null,
+    () => latestRequest(workspaceId),
   );
+}
+
+/** The workspace's latest request, as usePendingReview reads it. */
+export function latestRequest(workspaceId: string): ReviewRequest | null {
+  return latest.get(workspaceId) ?? null;
+}
+
+/** Marks a layout tab as an own (Home) tab, so a card's open leaves it alone. */
+export function markOwnTab(tabId: string): void {
+  ownTabs.add(tabId);
+}
+
+export function isOwnTab(tabId: string): boolean {
+  return ownTabs.has(tabId);
+}
+
+/**
+ * What a tab does with the workspace's latest request: its new state, or null to ignore it.
+ * `mountedAt` is when the tab mounted; `sharedTabs` how many shared tabs the workspace has open.
+ */
+export function nextTabState<T extends TabFollow>(
+  state: T,
+  requested: ReviewRequest | null,
+  context: { mountedAt: number; sharedTabs: number; claim(id: number): boolean },
+): T | null {
+  if (!requested || requested.at <= state.seen) return null;
+  if (requested.mode !== "shared") {
+    // A side tab or a Home tab: only the tab Paseo just opened for it takes it.
+    if (context.mountedAt < requested.at - 50 || !context.claim(requested.id)) return null;
+    const own = requested.mode === "home" ? { own: true } : {};
+    return { ...state, history: [requested.shareUrl], shared: false, seen: requested.at, ...own };
+  }
+  if (state.own) return null;
+  if (!state.shared && context.sharedTabs > 0) return null;
+  const history =
+    state.history.at(-1) === requested.shareUrl ? state.history : [...state.history, requested.shareUrl].slice(-30);
+  return { ...state, history, shared: true, seen: requested.at };
 }

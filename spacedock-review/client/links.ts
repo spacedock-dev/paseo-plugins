@@ -16,7 +16,7 @@ import {
   originsSubscription,
   publishRpc,
 } from "../shared/review";
-import { requestReview } from "./pending";
+import { openReviewBeside } from "./open";
 
 let paired: readonly string[] = [];
 
@@ -118,8 +118,7 @@ export function reviewCommand(
         const published = await rpc(publishRpc, { path, question: rest.join(" ") || undefined });
         shareUrl = published.shareUrl;
       }
-      requestReview(workspace.id, shareUrl);
-      workspaceLayout.open({ panelId }, { placement: { type: "beside" } });
+      openReviewBeside(workspaceLayout, workspace.id, shareUrl, panelId);
     },
   };
 }
