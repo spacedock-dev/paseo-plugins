@@ -14,7 +14,7 @@ import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type R
 import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
-import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
+import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
@@ -22,12 +22,13 @@ import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, 
 /**
  * What a Review tab shows and where it has been. `history` holds share links, "" for Home; the last
  * entry is on screen. `shared` marks the one tab every card reuses; `seen` is the newest request
- * the tab has acted on.
+ * the tab has acted on. `own` marks a tab the header button opened on Home (see pending.ts).
  */
 const tabStateSchema = z.object({
   history: z.array(z.string()).max(30),
   shared: z.boolean(),
   seen: z.number(),
+  own: z.boolean().optional(),
 });
 type TabState = z.output<typeof tabStateSchema>;
 const HOME = "";
@@ -209,18 +210,22 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [tabState, setTabState] = useTabState(paseoTab, tabStateSchema, { history: [], shared: true, seen: 0 });
   const mountedAt = useRef(Date.now());
   const requested = usePendingReview(workspaceId);
-  useEffect(() => (tabState.shared ? registerSharedTab(workspaceId) : undefined), [tabState.shared, workspaceId]);
+  useEffect(
+    () => (tabState.shared ? registerSharedTab(workspaceId, paseoTab.id) : undefined),
+    [tabState.shared, workspaceId, paseoTab.id],
+  );
   useEffect(() => {
-    if (!requested || requested.at <= tabState.seen) return;
-    if (requested.mode === "new") {
-      // A side tab: only the tab Paseo just opened for it takes it.
-      if (mountedAt.current < requested.at - 50 || !claimRequest(requested.id)) return;
-      setTabState({ history: [requested.shareUrl], shared: false, seen: requested.at });
-      return;
-    }
-    if (!tabState.shared && sharedTabCount(workspaceId) > 0) return;
-    setTabState({ ...push(tabState, requested.shareUrl), shared: true, seen: requested.at });
-  }, [requested, tabState, setTabState, workspaceId]);
+    if (tabState.own) markOwnTab(paseoTab.id);
+  }, [tabState.own, paseoTab.id]);
+  useEffect(() => {
+    const next = nextTabState(tabState, requested, {
+      tabId: paseoTab.id,
+      mountedAt: mountedAt.current,
+      sharedTabs: sharedTabCount(workspaceId),
+      claim: claimRequest,
+    });
+    if (next) setTabState(next);
+  }, [requested, tabState, setTabState, workspaceId, paseoTab.id]);
   const shareUrl = tabState.history.at(-1) ?? HOME;
   const canGoBack = tabState.history.length > 1;
   const workspaceLayout = useWorkspaceLayout(workspaceId);
