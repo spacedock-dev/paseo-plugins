@@ -19,14 +19,16 @@ export interface ScrollFrame {
 }
 
 /**
- * The offset that brings the passage's bottom (and the comments under it) into view, or null when it
- * is already in view and nothing should move. Only ever scrolls down, by the least needed.
+ * The offset that brings the passage's bottom (and the comments under it) into view with `margin`
+ * below it, or null when its bottom is already visible and nothing should move. Only ever scrolls down, by the least needed.
  */
 export function revealOffset({ blockY, blockHeight, viewportHeight, offset, margin }: ScrollFrame): number | null {
   if (viewportHeight <= 0 || blockHeight <= 0) return null;
-  const bottom = blockY + blockHeight + margin;
+  const bottom = blockY + blockHeight;
+  // Fully visible, however little room is left below it: nothing moves.
   if (bottom <= offset + viewportHeight) return null;
-  return Math.max(0, bottom - viewportHeight);
+  // Hidden: bring it in with the margin below it.
+  return Math.max(0, bottom + margin - viewportHeight);
 }
 
 /**

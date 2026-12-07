@@ -37,8 +37,12 @@ describe("revealOffset", () => {
 
   it("does not move a passage that is already in view", () => {
     expect(revealOffset({ blockY: 100, blockHeight: 80, viewportHeight: 550, offset: 0, margin: MARGIN })).toBeNull();
-    // Exactly touching the margin line counts as in view.
-    expect(revealOffset({ blockY: 400, blockHeight: 134, viewportHeight: 550, offset: 0, margin: MARGIN })).toBeNull();
+    // Fully visible with less clearance than the margin (10 px): still does not move.
+    expect(revealOffset({ blockY: 440, blockHeight: 100, viewportHeight: 550, offset: 0, margin: MARGIN })).toBeNull();
+    // Bottom exactly at the viewport's edge counts as visible.
+    expect(revealOffset({ blockY: 450, blockHeight: 100, viewportHeight: 550, offset: 0, margin: MARGIN })).toBeNull();
+    // One pixel hidden: scrolls that pixel plus the margin.
+    expect(revealOffset({ blockY: 451, blockHeight: 100, viewportHeight: 550, offset: 0, margin: MARGIN })).toBe(1 + MARGIN);
     // Scrolled past its top but bottom still visible: nothing moves up or down.
     expect(revealOffset({ blockY: 100, blockHeight: 300, viewportHeight: 550, offset: 200, margin: MARGIN })).toBeNull();
   });
