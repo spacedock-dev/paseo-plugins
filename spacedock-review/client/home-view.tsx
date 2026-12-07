@@ -1,11 +1,14 @@
 // Review Home for this computer: the reviews its rr device published and the ones opened in Paseo.
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { hasShareShape, type HomeRow, homeRpc, originsRpc } from "../shared/review";
+import { type PairOverview, pairOverviewSubscription, pairStartRpc } from "../shared/pair";
+import { hasShareShape, type HomeRow, homeRpc, originsRpc, REVIEW_ORIGIN } from "../shared/review";
 import { checkTypedLink } from "./links";
+import { PairBlock } from "./pair-card";
+import { pairedLine } from "./pair-view";
 import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, until } from "./ui";
 
 export const HOME_QUERY_KEY = ["spacedock-review", "home"] as const;
@@ -77,6 +80,16 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
   const askOrigins = useRpc(originsRpc);
   const [keyword, setKeyword] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Pairing: the live session's block, and the account each origin paired as.
+  const queryClient = useQueryClient();
+  const startPair = useRpc(pairStartRpc);
+  const [pair, setPair] = useState<PairOverview>({ accounts: [], current: null });
+  const [pairError, setPairError] = useState<string | null>(null);
+  useSubscription(pairOverviewSubscription, {}, (next) => {
+    // A pairing that just finished: Home's paired list is read again.
+    if (next.accounts.length !== pair.accounts.length) void queryClient.invalidateQueries({ queryKey: HOME_QUERY_KEY });
+    setPair(next);
+  });
   const typedLink = keyword.trim().replace(/#.*$/, "");
   const rows = useMemo(() => (home.data?.rows ?? []).filter((r) => matches(r, keyword)), [home.data, keyword]);
   const published = rows.filter((r) => r.source === "published");
@@ -108,13 +121,27 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
       <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.xs }]}>
         <Text style={{ color: c.foreground, fontSize: 22, fontWeight: "700", letterSpacing: -0.2 }}>Reviews</Text>
         <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>
-          {home.data
-            ? home.data.paired.length > 0
-              ? `This computer · paired with ${home.data.paired.map((o) => new URL(o).host).join(", ")}`
-              : "This computer is not paired yet · showing reviews opened in Paseo"
-            : "This computer"}
+          {home.data ? pairedLine(home.data.paired, pair.accounts) : "This computer"}
         </Text>
       </View>
+      {pair.current ? (
+        <View style={[column, { marginTop: SPACE.lg }]}>
+          <PairBlock look={look} sessionId={pair.current.sessionId} origin={pair.current.origin} />
+        </View>
+      ) : home.data && !home.data.paired.includes(REVIEW_ORIGIN) ? (
+        <View style={[column, { marginTop: SPACE.lg, flexDirection: "row" }]}>
+          <Button
+            look={look}
+            label="Pair this computer"
+            icon="Link"
+            onPress={() => {
+              setPairError(null);
+              startPair({}).catch((e: unknown) => setPairError(e instanceof Error ? e.message : String(e)));
+            }}
+          />
+        </View>
+      ) : null}
+      {pairError ? <Text style={[column, { color: c.statusDanger, fontSize: 13, marginTop: SPACE.sm }]}>{pairError}</Text> : null}
       <View style={[column, { marginTop: SPACE.xl, flexDirection: "row", gap: SPACE.sm, alignItems: "center" }]}>
         <View
           style={{

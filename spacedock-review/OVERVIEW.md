@@ -23,6 +23,14 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 - **See comments**: your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
 - **Decide**: not inline. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link. The tab shows the decision once it is made.
 
+## Pairing this computer
+
+- **Start.** Press **Pair this computer** on Home, or let an agent call `spacedock_review_pair`. A pairing card appears in the chat, and Home shows the same live block. The agent gets a fixed sentence and never the code or the link.
+- **Finish in your own browser.** The card shows the pairing code. **Open Spacedock Review to pair** opens your usual browser at the pairing page; check that it shows the same code, then press Pair there. The card then reads "Paired as <your account>", and Home's line names the account.
+- **The link is never shown.** Whoever opens it while signed in could pair this computer to their account, so it is only opened by the button, and only when it is an https address on the server being paired. The code and the link stay in the plugin's daemon memory while the request waits, and go only to your Paseo app over the plugin's own channel: never to a tool result, a chat row, a log or a file. This keeps them out of transcripts; it is not a wall against another program running as your user, which can run `rr pair` itself.
+- **When something goes wrong.** A request that is still usable sends you back to the same link. **Get a new link** appears only once the last one has confirmed ended (expired, cancelled, refused). If it is not known whether pairing finished (rr stopped early, Paseo restarted), the card offers only **Check again**, which reads the pairing status and never starts a new pairing. Only one pairing per server runs at a time: a second start, from another agent or from Home, shows the same one.
+- **Needs an rr that prints pairing events.** The plugin reads one JSON event per line from `rr pair`. Their names are placeholders until rr ships them, kept in one file (`server/rr-pair-events.ts`).
+
 ## Data and access
 
 Only the daemon side of the plugin uses the network or the disk; the tab talks to it through Paseo.

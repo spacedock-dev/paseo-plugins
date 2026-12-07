@@ -9,7 +9,8 @@ import { ReviewError } from "./relay";
 
 const run = promisify(execFile);
 
-async function findRr(): Promise<string> {
+/** The rr binary: PASEO_REVIEW_RR when set and present, else the usual install paths, else `rr` on PATH. */
+export async function findRr(): Promise<string> {
   for (const candidate of [
     process.env.PASEO_REVIEW_RR,
     join(homedir(), ".local", "bin", "rr"),

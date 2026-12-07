@@ -1,10 +1,20 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { flushCards, showReviewTool } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
+import { pairSessions } from "./server/pair";
+import { flushPairCards, pairTool } from "./server/pair-tool";
 import { publishMarkdown } from "./server/publish";
 import { watchOrigins } from "./server/origins";
 import { openReview, pairedOrigins, postComment } from "./server/relay";
-import { commentRpc, homeRpc, openReviewRpc, originsRpc, originsSubscription, publishRpc } from "./shared/review";
+import {
+  pairAgainRpc,
+  pairCancelRpc,
+  pairCheckRpc,
+  pairOverviewSubscription,
+  pairStartRpc,
+  pairWatchSubscription,
+} from "./shared/pair";
+import { commentRpc, homeRpc, openReviewRpc, originsRpc, originsSubscription, publishRpc, REVIEW_ORIGIN } from "./shared/review";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(openReviewRpc, async ({ shareUrl }) => {
@@ -21,13 +31,29 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(commentRpc, (input) => postComment(input));
   server.handle(publishRpc, ({ path, question }) => publishMarkdown(path, question));
-  // Every agent gets spacedock_review_show, which puts a Review card in its chat.
+
+  // Pairing: the code and link go to the person's app over pair.watch only.
+  server.handle(pairStartRpc, ({ origin }) => pairSessions.start(origin ?? REVIEW_ORIGIN));
+  server.handle(pairWatchSubscription, ({ sessionId, origin }, { push, signal }) => {
+    pairSessions.watch(sessionId, origin, (view) => void push(view).catch(() => {}), signal);
+  });
+  server.handle(pairOverviewSubscription, (_input, { push, signal }) => {
+    pairSessions.watchOverview((overview) => void push(overview).catch(() => {}), signal);
+  });
+  server.handle(pairCancelRpc, ({ sessionId }) => pairSessions.cancel(sessionId));
+  server.handle(pairCheckRpc, ({ sessionId }) => pairSessions.check(sessionId));
+  server.handle(pairAgainRpc, ({ sessionId }) => pairSessions.again(sessionId));
+
+  // Every agent gets spacedock_review_show, which puts a Review card in its chat, and
+  // spacedock_review_pair, which puts a pairing card there.
+  const pair = pairTool();
   server.addHook("agent.open.before", async ({ request }) => ({
     ...request,
-    tools: [...request.tools, showReviewTool],
+    tools: [...request.tools, showReviewTool, pair],
   }));
   server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
     await flushCards(agent.id, (row) => paseo.agents.ref(agent.id).timeline.append(row));
+    await flushPairCards(agent.id, (row) => paseo.agents.ref(agent.id).timeline.append(row));
   });
-  return () => {};
+  return () => pairSessions.dispose();
 }
