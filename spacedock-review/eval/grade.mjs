@@ -59,21 +59,21 @@ const text = (items) =>
     .join("\n");
 
 /**
- * Ways a reply hands the document over other than the card, or [] when it does not. A file name in
- * prose (`plan.md`, "the migration plan") is fine; a path is not.
+ * Ways a reply hands the document over other than the card, or [] when it does not. Naming the
+ * document's file or path, in prose or in backticks, is fine; a clickable link to it is not.
  */
 export function handoffProblems(reply) {
   const problems = [];
   if (/https?:\/\/review\.spacedock\.md\/r\/[A-Za-z0-9_-]+/.test(reply)) problems.push("reply pastes a share link");
   if (/\b(File|Snippet|Draft|Markdown)\(/.test(reply)) problems.push("reply renders a document with File/Snippet/Draft/Markdown");
   // A ui block is not itself a handoff (a Form of questions beside the card is fine); one that restates
-  // the document does so with File/Snippet/Draft/Markdown or its path, which the checks above and below catch.
-  if (/\]\((?!https?:\/\/)[^)\s]*\.(md|markdown)(#[^)\s]*)?\)/i.test(reply)) problems.push("reply links a local Markdown file");
-  // A path: absolute, home-relative or with a folder, to a Markdown file; in backticks or not.
-  // Web addresses are dropped first: only a local path counts here.
-  const local = reply.replace(/https?:\/\/[^\s)`'"]+/g, " ");
-  if (/(?<![\w./-])(file:\/\/)?(~?\/|\.{1,2}\/|[\w.-]+\/)[^\s`'"()]*\.(md|markdown)\b/i.test(local)) {
-    problems.push("reply gives the document's path");
+  // the document does so with File/Snippet/Draft/Markdown, which the check above catches.
+  // A Markdown link (or an autolinked file:// address) to a local .md file is clickable: it fails.
+  // A plain or backticked path is not a link and passes.
+  if (/\]\(\s*<?(?!https?:\/\/)[^)\s>]*\.(md|markdown)(#[^)\s>]*)?>?(\s+"[^"]*")?\s*\)/i.test(reply)) {
+    problems.push("reply links a local Markdown file");
+  } else if (/(?<!`)<?file:\/\/[^\s`'"()>]*\.(md|markdown)\b/i.test(reply.replace(/`[^`\n]*`/g, " "))) {
+    problems.push("reply links a local Markdown file");
   }
   return problems;
 }

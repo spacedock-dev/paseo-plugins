@@ -65,18 +65,34 @@ describe("a card case", () => {
     expect(grade(SHOW, ok([user(SHOW.prompt), show(), say("In the card."), call("AskUserQuestion", {}, "running")])).pass).toBe(false);
   });
 
-  // V2: handing the document over as a path or a local link fails, even beside a card.
+  // V2, as narrowed by the ruling on proof case 1: the reply beside the card may name the document's
+  // path, in plain text or in backticks. A clickable link to the local .md, a share link or a
+  // rendering of the document still fails.
   it.each([
     "/tmp/w/docs/plan.md",
-    "Here it is: docs/plan.md",
-    "Open `docs/plan.md` to read it.",
-    "Open `/tmp/w/docs/plan.md`.",
-    "See [the plan](docs/plan.md).",
-    "See [the plan](/tmp/w/docs/plan.md).",
-    "See [the plan](file:///tmp/w/docs/plan.md).",
+    "The plan is in the card: docs/plan.md",
+    "The plan is in the card (`docs/plan.md`).",
+    "Opened `/tmp/w/docs/plan.md` in the card; the original is kept at `/tmp/plan.orig.md`.",
     "已打開docs/plan.md",
+    "Saved to `file:///tmp/w/docs/plan.md`.",
+  ])("passes a reply that names the document's path: %s", (reply) => {
+    const result = grade(SHOW, ok([user(SHOW.prompt), show(), say(reply)]));
+    expect(result.problems).toEqual([]);
+    expect(result.pass).toBe(true);
+  });
+
+  it.each([
+    "See [the plan](docs/plan.md).",
+    "See [x](/tmp/plan.md).",
+    "See [the plan](/tmp/w/docs/plan.md).",
+    "See [the plan](./docs/plan.md#steps).",
+    "See [the plan](<docs/plan.md>).",
+    "See [the plan](file:///tmp/w/docs/plan.md).",
+    "Open file:///tmp/w/docs/plan.md",
     "Here: https://review.spacedock.md/r/demo_x",
     'File("docs/plan.md")',
+    'Snippet("docs/plan.md")',
+    'Draft("docs/plan.md")',
   ])("fails a reply that hands the document over another way: %s", (reply) => {
     const result = grade(SHOW, ok([user(SHOW.prompt), show(), say(reply)]));
     expect(result.pass).toBe(false);
@@ -106,8 +122,8 @@ describe("a revision case (V3)", () => {
     expect(grade(TWO, ok([user(TWO.prompt), say("Here is the plan."), ...round(TWO.followUps[0])])).pass).toBe(false);
   });
 
-  it("fails when the first round hands over a path", () => {
-    const first = [user(TWO.prompt), show(), say("Opened /tmp/w/docs/plan.md")];
+  it("fails when the first round links the local file", () => {
+    const first = [user(TWO.prompt), show(), say("Opened [the plan](/tmp/w/docs/plan.md)")];
     expect(grade(TWO, ok([...first, ...round(TWO.followUps[0])])).pass).toBe(false);
   });
 
