@@ -20,6 +20,7 @@ import {
 } from "../shared/review";
 import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
+import { DecideControl } from "./decide";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
@@ -41,12 +42,6 @@ type TabState = z.output<typeof tabStateSchema>;
 const HOME = "";
 const push = (state: TabState, shareUrl: string): TabState =>
   state.history.at(-1) === shareUrl ? state : { ...state, history: [...state.history, shareUrl].slice(-30) };
-
-/**
- * Asks Review Web to open at the owner's decision step. Today's Room page drops unknown fragments, so
- * this opens the Room normally until the Review service and Review Web honour it.
- */
-const DECIDE_FRAGMENT = "#decide";
 
 // Review Web's words for the owner's decision.
 const DECISION_LABEL: Record<string, string> = {
@@ -515,6 +510,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
               style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
             >
               <DecisionPill look={look} snapshot={snapshot} />
+              <DecideControl look={look} snapshot={snapshot} open={(url) => void openExternalUrl(url)} />
             </View>
             <Facts look={look} snapshot={snapshot} />
             <View
@@ -686,12 +682,6 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
               <Text style={{ color: c.foreground, fontWeight: "600" }}>{name ?? snapshot.reviewerName}</Text> · tap a
               bubble to comment
             </Text>
-            <Button
-              look={look}
-              label="Decide in browser"
-              icon="ExternalLink"
-              onPress={() => void openExternalUrl(snapshot.shareUrl + DECIDE_FRAGMENT)}
-            />
           </View>
         </View>
       )}
