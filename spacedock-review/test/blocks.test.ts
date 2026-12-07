@@ -93,10 +93,10 @@ describe("defaultQuote", () => {
     expect(defaultQuote(block("**Bold** words in a sentence here."))).toBe("Bold words in a sentence here.");
   });
 
-  it("quotes the heading for mermaid and code blocks", () => {
-    expect(defaultQuote(block("```mermaid\ngraph TD\n```", "mermaid", "Flow"))).toBe("Flow");
-    expect(defaultQuote(block("```\ncode\n```", "code", "Setup"))).toBe("Setup");
-    expect(defaultQuote(block("```\ncode\n```", "code", null))).toBe("");
+  it("quotes the whole body of mermaid and code blocks, as Review Web does", () => {
+    expect(defaultQuote(splitBlocks("## Flow\n```mermaid\ngraph TD\nA-->B\n```")[1])).toBe("graph TD\nA-->B");
+    expect(defaultQuote(splitBlocks("```\ncode\n```")[0])).toBe("code");
+    expect(defaultQuote({ ...block("```\ncode\n```", "code", null), closed: true })).toBe("code");
   });
 
   it("quotes a heading block's own text", () => {

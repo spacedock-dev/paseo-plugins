@@ -1,23 +1,32 @@
+import { MAX_QUOTE_LENGTH } from "../shared/review";
+import { HTML_ENTITIES } from "./html-entities";
+
 // Splits a Markdown document into top-level blocks that can each take a comment, and builds the
 // quote a comment on a block carries.
 
 export interface DocBlock {
   key: string;
   source: string;
-  kind: "heading" | "mermaid" | "code" | "text";
+  kind: "heading" | "mermaid" | "code" | "table" | "text";
   /** The nearest heading above or at this block, as plain text. */
   heading: string | null;
+  /** For a fence: whether a closing fence line ends it (false when it runs to the end). */
+  closed?: boolean;
 }
 
 export function splitBlocks(markdown: string): DocBlock[] {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  // A final newline ends the last line; it does not start another.
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
   const blocks: DocBlock[] = [];
   let current: string[] = [];
   let fence: string | null = null;
   let heading: string | null = null;
 
-  const flush = () => {
-    const source = current.join("\n").trim();
+  const flush = (closed?: boolean) => {
+    // A fence keeps its body's whitespace to the end, as Review Web renders it.
+    const joined = current.join("\n");
+    const source = closed === undefined ? joined.trim() : joined.replace(/^\s+/, "");
     current = [];
     if (!source) return;
     const first = source.split("\n", 1)[0];
@@ -27,16 +36,19 @@ export function splitBlocks(markdown: string): DocBlock[] {
       heading = plainText(first);
     } else if (/^(```|~~~)\s*mermaid\b/i.test(first)) kind = "mermaid";
     else if (/^(```|~~~)/.test(first)) kind = "code";
-    blocks.push({ key: `b${blocks.length}`, source, kind, heading });
+    else if (isTable(source)) kind = "table";
+    blocks.push({ key: `b${blocks.length}`, source, kind, heading, ...(closed === undefined ? {} : { closed }) });
   };
 
   for (const line of lines) {
     const marker = /^(\s*)(```+|~~~+)/.exec(line);
     if (fence) {
       current.push(line);
-      if (marker && marker[2].startsWith(fence)) {
+      // Only a line of the same fence character, at least as long and with nothing after it, closes.
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
         fence = null;
-        flush();
+        flush(true);
       }
       continue;
     }
@@ -60,7 +72,7 @@ export function splitBlocks(markdown: string): DocBlock[] {
     }
     current.push(line);
   }
-  flush();
+  flush(fence ? false : undefined);
   return blocks;
 }
 
@@ -84,12 +96,389 @@ export function plainText(source: string): string {
 
 /**
  * The default quote for a comment on a block: its first sentence of visible text, at most 160
- * characters. A diagram or code block quotes the heading above it instead, since its source is not
- * text the reader sees.
+ * characters. A diagram or code block quotes its whole body, as Review Web does.
  */
 export function defaultQuote(block: DocBlock): string {
-  if (block.kind === "mermaid" || block.kind === "code") return block.heading ?? "";
+  if (block.kind === "mermaid" || block.kind === "code") return fenceBody(block);
   const text = plainText(block.source).split("\n")[0] ?? "";
   const sentence = /^(.{20,160}?[.!?。])(\s|$)/.exec(text)?.[1] ?? text.slice(0, 160);
   return sentence.trim();
+}
+
+// --- Review Web's anchoring text -----------------------------------------------------------------
+//
+// Review Web places a comment by finding its quote (a TextQuoteSelector's `exact`) in the text of the
+// rendered page: every block element starts a new line, a table row is its cells joined by one space,
+// a diagram is its Mermaid source, and any whitespace run equals any other. A comment is placed only
+// when its quote occurs exactly once. The functions below model that text from the Markdown so the
+// panel can pick a quote Web will place, and warn when it will not.
+
+const SEPARATOR_ROW = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+function isTable(source: string): boolean {
+  const [head, separator] = source.split("\n");
+  return separator !== undefined && head.includes("|") && separator.includes("-") && SEPARATOR_ROW.test(separator);
+}
+
+/**
+ * A fence's body: its lines between the opening and closing fence lines, as written, whitespace
+ * included. Review Web renders a fence's content without its last newline, so this is the text a
+ * code block shows on Web and the Mermaid source Web quotes for a diagram.
+ */
+export function fenceBody(block: DocBlock): string {
+  const lines = block.source.split("\n").slice(1);
+  if (block.closed) lines.pop();
+  return lines.join("\n");
+}
+
+/** Whether a numeric character reference stands for itself; markdown-it puts U+FFFD for the rest. */
+function validCodePoint(c: number): boolean {
+  if (c >= 0xd800 && c <= 0xdfff) return false;
+  if (c >= 0xfdd0 && c <= 0xfdef) return false;
+  if ((c & 0xffff) === 0xffff || (c & 0xffff) === 0xfffe) return false;
+  if (c <= 0x08 || c === 0x0b || (c >= 0x0e && c <= 0x1f) || (c >= 0x7f && c <= 0x9f)) return false;
+  return c <= 0x10ffff;
+}
+
+/**
+ * Inline Markdown as the reader sees it: emphasis, links and code marks gone, escapes and character
+ * references resolved. Text that later rules must not touch (code spans, decoded references and any
+ * private-use placeholder characters already in the source) is parked as a numbered placeholder and
+ * put back in one final pass, which never rescans what it puts back.
+ */
+export function inlineText(source: string): string {
+  const parked: string[] = [];
+  const park = (text: string) => {
+    parked.push(text);
+    return `\ue000${parked.length - 1}\ue001`;
+  };
+  const restore = (text: string) => text.replace(/\ue000(\d+)\ue001/g, (_m, i: string) => parked[Number(i)]);
+  return restore(
+    source
+      .replace(/[\ue000\ue001]/g, park)
+      // Code spans keep their content as written.
+      .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_m, _ticks: string, body: string) => {
+        const text = restore(body);
+        return park(/^ [\s\S]* $/.test(text) && text.trim() ? text.slice(1, -1) : text);
+      })
+      // A backslash escape is the character itself, before any other rule can read it as a mark.
+      .replace(/\\([!-/:-@[-`{-~])/g, (_m, c: string) => park(c))
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/<((?:https?|mailto|ftp):[^>\s]*|[^@>\s]+@[^>\s]+)>/g, "$1")
+      .replace(/<\/?[A-Za-z][^>]*>/g, "")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/(^|[^\w])__(.+?)__(?!\w)/g, "$1$2")
+      .replace(/~~(.+?)~~/g, "$1")
+      .replace(/\*(.+?)\*/g, "$1")
+      .replace(/(^|[^\w])_(.+?)_(?!\w)/g, "$1$2")
+      // Character references as markdown-it reads them: every HTML named reference, and numeric ones.
+      .replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, name: string) => {
+        if (name[0] === "#") {
+          const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+          return park(String.fromCodePoint(validCodePoint(code) ? code : 0xfffd));
+        }
+        return Object.prototype.hasOwnProperty.call(HTML_ENTITIES, name) ? park(HTML_ENTITIES[name]) : m;
+      }),
+  );
+}
+
+/** One table row's cells, split on unescaped pipes, each as the reader sees it. */
+function rowCells(line: string): string[] {
+  let row = line.trim();
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
+  return row.split(/(?<!\\)\|/).map((cell) => inlineText(cell.trim().replace(/\\\|/g, "|")).trim());
+}
+
+const rowsCache = new WeakMap<DocBlock, string[]>();
+
+/**
+ * A table's rows as Review Web's text has them, the header first: cells joined by one space. Every
+ * row has the header's number of cells, as markdown-it renders it: extra cells are dropped and
+ * missing ones are empty.
+ */
+export function tableRows(block: DocBlock): string[] {
+  if (block.kind !== "table") return [];
+  const cached = rowsCache.get(block);
+  if (cached) return cached;
+  const lines = block.source.split("\n").filter((line, i) => i !== 1 && line.trim() !== "");
+  const width = rowCells(lines[0] ?? "").length;
+  const rows = lines.map((line) => {
+    const cells = rowCells(line).slice(0, width);
+    while (cells.length < width) cells.push("");
+    return cells.join(" ");
+  });
+  rowsCache.set(block, rows);
+  return rows;
+}
+
+/** A heading's or paragraph's text as Web shows it: block marks gone, inline Markdown read. */
+function proseText(source: string): string {
+  return source
+    .split("\n")
+    .map((line) =>
+      inlineText(
+        line
+          .replace(/^#{1,6}\s+/, "")
+          .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "")
+          .replace(/^\s*>\s?/, ""),
+      ).trim(),
+    )
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
+const textCache = new WeakMap<DocBlock, string>();
+
+/** A block's part of Review Web's text, computed once per block. */
+export function blockText(block: DocBlock): string {
+  const cached = textCache.get(block);
+  if (cached !== undefined) return cached;
+  const text =
+    block.kind === "table" ? tableRows(block).join("\n") : isFence(block) ? fenceBody(block) : proseText(block.source);
+  textCache.set(block, text);
+  return text;
+}
+
+const isFence = (block: DocBlock) => block.kind === "mermaid" || block.kind === "code";
+
+const isSpace = (c: string | undefined) => c === " " || c === "\t" || c === "\n";
+const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
+
+/** Review Web's text for one document, built once per list of blocks. */
+interface AnchorModel {
+  text: string;
+  /** `text` with each whitespace run made one space. */
+  collapsed: string;
+  /** Where each block's text starts and ends in `collapsed`. */
+  spans: Map<DocBlock, { start: number; end: number }>;
+}
+const models = new WeakMap<DocBlock[], AnchorModel>();
+
+function anchorModel(blocks: DocBlock[]): AnchorModel {
+  const cached = models.get(blocks);
+  if (cached) return cached;
+  let text = "";
+  let collapsed = "";
+  const spans = new Map<DocBlock, { start: number; end: number }>();
+  for (const block of blocks) {
+    // Each block starts a new line; one that already ends in a newline gets no second one.
+    if (text !== "" && !text.endsWith("\n")) {
+      text += "\n";
+      if (!collapsed.endsWith(" ")) collapsed += " ";
+    }
+    const part = blockText(block);
+    text += part;
+    let piece = collapse(part);
+    if (collapsed.endsWith(" ") && piece.startsWith(" ")) piece = piece.slice(1);
+    spans.set(block, { start: collapsed.length, end: collapsed.length + piece.length });
+    collapsed += piece;
+  }
+  const model = { text, collapsed, spans };
+  models.set(blocks, model);
+  return model;
+}
+
+/** The whole document's text as Review Web anchors comments in it: each block starts a new line. */
+export function anchorText(blocks: DocBlock[]): string {
+  return anchorModel(blocks).text;
+}
+
+/**
+ * Where `exact` occurs in `text`, a whitespace run equal to any other, counted the way Review Web's
+ * quote matcher counts them (every start position, overlaps included).
+ */
+export function quoteMatchCount(text: string, exact: string): number {
+  const t = Array.from(text);
+  const p = Array.from(exact);
+  if (p.length === 0) return 0;
+  let count = 0;
+  for (let at = 0; at < t.length; at += 1) {
+    if (!isSpace(p[0]) && t[at] !== p[0]) continue;
+    let i = 0;
+    let j = at;
+    let ok = true;
+    while (i < p.length) {
+      if (j >= t.length) {
+        ok = false;
+        break;
+      }
+      if (isSpace(p[i])) {
+        if (!isSpace(t[j])) {
+          ok = false;
+          break;
+        }
+        while (i < p.length && isSpace(p[i])) i += 1;
+        while (j < t.length && isSpace(t[j])) j += 1;
+      } else {
+        if (p[i] !== t[j]) {
+          ok = false;
+          break;
+        }
+        i += 1;
+        j += 1;
+      }
+    }
+    if (ok) count += 1;
+  }
+  return count;
+}
+
+/** Every start of `needle` in `hay`, overlaps included. */
+function starts(hay: string, needle: string): number[] {
+  const found: number[] = [];
+  if (!needle) return found;
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) found.push(at);
+  return found;
+}
+
+/**
+ * Where a quote occurs in the document, as offsets in the collapsed text. For a quote that starts
+ * with a non-space character this equals Review Web's count: whitespace runs match each other, and a
+ * match can only start where the quote's first character is. A quote that starts with whitespace is
+ * counted by the full matcher instead, since Web counts each position inside a whitespace run.
+ */
+function matchesIn(model: AnchorModel, exact: string): number[] | number {
+  if (exact === "") return 0;
+  if (!isSpace(exact[0])) return starts(model.collapsed, collapse(exact));
+  const count = quoteMatchCount(model.text, exact);
+  // One match: then the whitespace before it is a single character, and the collapsed text has it once.
+  const at = count === 1 ? starts(model.collapsed, collapse(exact)) : [];
+  return at.length === 1 ? at : count;
+}
+
+const countIn = (model: AnchorModel, exact: string) => {
+  const found = matchesIn(model, exact);
+  return typeof found === "number" ? found : found.length;
+};
+
+export interface Quote {
+  exact: string;
+  /** True when Review Web will place it: it occurs exactly once in the page's text. */
+  placed: boolean;
+}
+
+/**
+ * The quote for a comment on one table row (0 is the header). When the row's text is not unique,
+ * the rows above are added one at a time, up to the header, until it is. If even that is not unique,
+ * the row alone is quoted and the comment will not be placed. The document is scanned once, for the
+ * row itself; each row added only checks the places still left.
+ */
+export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quote {
+  const rows = tableRows(block).map((text) => text.trim());
+  const alone = rows[row] ?? "";
+  if (!alone) return emptyRowQuote(blocks, rows, row);
+  const { collapsed } = anchorModel(blocks);
+  let exact = alone;
+  let candidates = starts(collapsed, collapse(alone));
+  for (let top = row; ; top -= 1) {
+    if (candidates.length === 1) return { exact, placed: true };
+    if (candidates.length === 0 || top === 0) break;
+    const above = rows[top - 1];
+    const next = above ? `${above}\n${exact}` : exact;
+    if (next.length > MAX_QUOTE_LENGTH) break;
+    if (above) {
+      // The row above, then the whitespace run between them, must sit right before each place.
+      const lead = `${collapse(above)} `;
+      candidates = candidates
+        .map((at) => at - lead.length)
+        .filter((at) => at >= 0 && collapsed.startsWith(lead, at));
+    }
+    exact = next;
+  }
+  return { exact: alone, placed: false };
+}
+
+/**
+ * An empty row has no text of its own to quote. It is quoted as the rows above it followed by the
+ * line break that ends them, widened upwards like any repeated row until that occurs once.
+ */
+function emptyRowQuote(blocks: DocBlock[], rows: string[], row: number): Quote {
+  const model = anchorModel(blocks);
+  let above = "";
+  for (let top = row - 1; top >= 0; top -= 1) {
+    if (!rows[top]) continue;
+    above = above ? `${rows[top]}\n${above}` : rows[top];
+    const exact = `${above}\n`;
+    if (exact.length > MAX_QUOTE_LENGTH) break;
+    if (countIn(model, exact) === 1) return { exact, placed: true };
+  }
+  return { exact: "", placed: false };
+}
+
+/** Whether Review Web will place a quote: it occurs exactly once in the document's text. */
+export function isPlaced(blocks: DocBlock[], exact: string): boolean {
+  return countIn(anchorModel(blocks), exact) === 1;
+}
+
+/**
+ * The exact quote sent for a comment on `block`. A diagram, code or table quote goes as written, its
+ * whitespace included (an empty row's quote ends in the line break that marks it); a heading's or
+ * paragraph's quote loses the whitespace around it.
+ */
+export function sentQuote(block: DocBlock, quote: string): string {
+  return isFence(block) || block.kind === "table" ? quote : quote.trim();
+}
+
+/**
+ * What stands between a quote on `block` and a placed comment. "too-long" refuses the send;
+ * "not-placed" warns and still lets it go. Only rows, diagrams and code are checked, where a quote
+ * is likely to repeat; a paragraph's quote is left as it always was.
+ */
+export function quoteProblem(blocks: DocBlock[], block: DocBlock, quote: string): "too-long" | "not-placed" | null {
+  // Measured on exactly what is sent.
+  const exact = sentQuote(block, quote);
+  if (exact.length > MAX_QUOTE_LENGTH) return "too-long";
+  if (!exact.trim() || (block.kind !== "table" && !isFence(block))) return null;
+  return isPlaced(blocks, exact) ? null : "not-placed";
+}
+
+/**
+ * The comments listed under each block, by block key, worked out once for a document and its
+ * comments. A diagram or code block takes the comments that quote its whole body, and those whose
+ * quote occurs once in the document and lies inside it. A table takes those that quote its rows;
+ * other blocks take those whose quote is in their text.
+ */
+export function commentsByBlock<C extends { quote: string | null }>(blocks: DocBlock[], comments: C[]): Map<string, C[]> {
+  const model = anchorModel(blocks);
+  const byKey = new Map<string, C[]>(blocks.map((block) => [block.key, []]));
+  const plain = new Map(blocks.map((block) => [block, plainText(block.source)]));
+  for (const comment of comments) {
+    // The saved exact is matched as saved: its own whitespace can be what makes it unique.
+    const exact = comment.quote ?? "";
+    const quote = exact.trim();
+    if (!quote) continue;
+    const found = matchesIn(model, exact);
+    const only = Array.isArray(found) && found.length === 1 ? found[0] : null;
+    // A trailing whitespace run may match the line break after the block; it does not count as outside.
+    const reach = collapse(exact).trimEnd().length;
+    const lead = collapse(exact).length - collapse(exact).trimStart().length;
+    const wanted = collapse(quote).trim();
+    const inside = (block: DocBlock) => {
+      const span = model.spans.get(block);
+      return only !== null && span !== undefined && only + lead >= span.start && only + reach <= span.end;
+    };
+    // Web places a comment that matches once inside a fence there, and only there.
+    const placedInFence = blocks.some((block) => isFence(block) && inside(block));
+    for (const block of blocks) {
+      let on: boolean;
+      if (isFence(block)) {
+        on = collapse(blockText(block)).trim() === wanted || inside(block);
+      } else {
+        on =
+          !placedInFence &&
+          ((block.kind === "table" && collapse(blockText(block)).includes(collapse(quote))) ||
+            (plain.get(block) ?? "").includes(quote) ||
+            (block.kind === "heading" && quote === block.heading));
+      }
+      if (on) byKey.get(block.key)?.push(comment);
+    }
+  }
+  return byKey;
+}
+
+/** The comments listed under one block; see commentsByBlock. */
+export function commentsOn<C extends { quote: string | null }>(blocks: DocBlock[], block: DocBlock, comments: C[]): C[] {
+  return commentsByBlock(blocks, comments).get(block.key) ?? [];
 }
