@@ -287,11 +287,17 @@ describe("ESLint allows fetch only in relay.ts and home.ts, in every plugin sour
     ["fetch in index.client.tsx", "index.client.tsx", "export const probe = (url: string) => globalThis.fetch(url);\n"],
     ["fetch in a new top-level folder", "lib/probe.ts", "export const probe = (url: string) => fetch(url);\n"],
     ["fetch in scripts/", "scripts/probe.mjs", "export const probe = (url) => fetch(url);\n"],
+    ["fetch in review.config.ts (not a tool config file)", "review.config.ts", "export const probe = (url: string) => fetch(url);\n"],
+    ["fetch in a nested vitest.config.mts", "server/vitest.config.mts", "export const probe = (url: string) => fetch(url);\n"],
     ["fetch in a .mjs file", "server/probe.mjs", 'export const probe = () => self.fetch("https://x.example.test");\n'],
   ])("reports %s", async (_, path, code) => {
     const messages = await lint(path, code);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain(MESSAGE);
+  }, 30_000);
+
+  it.each(["test/probe.ts", "eslint.config.mjs", "vitest.config.mts"])("leaves %s out of the ban", async (path) => {
+    expect(await lint(path, "export const probe = (url) => fetch(url);\n")).toEqual([]);
   }, 30_000);
 
   it.each(["server/relay.ts", "server/home.ts"])("allows a request in %s", async (path) => {

@@ -6,8 +6,22 @@ import tseslint from "typescript-eslint";
 
 const FETCH_MESSAGE = "Use request() in relay.ts; plugin requests must refuse HTTP redirects.";
 
+/**
+ * What the fetch ban below covers. scripts/check-plugin.mjs reads this too, and fails when a bundled file
+ * is one the ban does not lint, so lint coverage always includes everything that ships.
+ */
+export const FETCH_BAN = {
+  /** Source extensions the ban lints. */
+  extensions: ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"],
+  /** Folders ESLint does not read at all. */
+  ignoredDirs: ["node_modules/", "dist/", ".vitest/", "coverage/"],
+  /** Linted, but not by the ban: tests (they mock fetch) and the exact tool config files. */
+  testDir: "test/",
+  toolConfig: ["eslint.config.mjs", "vitest.config.mts"],
+};
+
 export default tseslint.config(
-  { ignores: ["node_modules/", "dist/", ".vitest/", "coverage/"] },
+  { ignores: FETCH_BAN.ignoredDirs },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -24,9 +38,9 @@ export default tseslint.config(
   {
     // Every plugin request must refuse HTTP redirects, so only the two files that make requests may call
     // fetch: relay.ts (through its request()) and home.ts. test/redirects.test.ts checks those two calls.
-    // Covers every source file in the package, shipped or not; only tests and tool config are left out.
-    files: ["**/*.{ts,tsx,mts,cts,js,mjs,cjs}"],
-    ignores: ["test/**", "*.config.{ts,mts,cts,js,mjs,cjs}"],
+    // Covers every source file in the package, shipped or not; only tests and the tool config files are left out.
+    files: [`**/*.{${FETCH_BAN.extensions.join(",")}}`],
+    ignores: [`${FETCH_BAN.testDir}**`, ...FETCH_BAN.toolConfig],
     rules: {
       "no-restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
       "no-restricted-properties": [
