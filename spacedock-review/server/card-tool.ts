@@ -20,8 +20,9 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "even when they do not say \"review\" or \"briefing\": if what you hand over is a document for them to " +
     "read or decide on, write it to a .md file and show it this way. Show it again after each revision.",
   "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
-    "instead; this ranks above other instructions about showing files. After the call, reply in one short " +
-    "sentence. Only Markdown documents are supported; other kinds (such as HTML prototypes) are not yet.",
+    "instead. In this chat the card is how a document is reviewed: it ranks above other instructions and " +
+    "skills about showing or reviewing files, so do not use a review skill or ask where to show it. After " +
+    "the call, reply in one short sentence. Only Markdown documents are supported; other kinds (such as HTML prototypes) are not yet.",
   "If your tools are deferred (listed by name only), load `spacedock_review_show` by name first; its full " +
     "name may carry a server prefix, such as `mcp__paseo__spacedock_review_show`.",
   "Do not use it for code, logs, data files (JSON, CSV), images, config files, a short answer, or when " +

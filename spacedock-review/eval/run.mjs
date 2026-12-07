@@ -222,8 +222,16 @@ async function runOne(ctx, testCase, provider, n) {
     error ??= "no agent id in paseo run output";
     writeFileSync(join(ctx.raw, `${testCase.id}-${provider}-${n}.json`), run.stdout);
   }
+  // Cost as Paseo reports it for the agent's last turn (Codex reports none).
+  let costUsd = null;
+  if (agentId) {
+    const inspect = safeJson((await paseo(ctx.home, ctx.env, ["inspect", agentId, "--json"], 60_000)).stdout);
+    const usage = inspect?.lastUsage ?? inspect?.LastUsage;
+    costUsd = typeof usage?.CostUsd === "number" ? usage.CostUsd : null;
+  }
   const result = error && entries.length === 0 ? { pass: false, problems: [error], calls: [], reply: "" } : grade(testCase.expect, entries);
   result.seconds = Math.round((Date.now() - started) / 1000);
+  result.costUsd = costUsd;
   console.log(`${result.pass ? "PASS" : "FAIL"} ${label} (${result.seconds}s)${result.problems.length ? `: ${result.problems.join("; ")}` : ""}`);
   return { id: testCase.id, provider, n, ...result };
 }
@@ -264,6 +272,9 @@ function summarize(cases, providers, results, meta) {
     });
     lines.push(`| ${testCase.id} | ${testCase.expect} | ${testCase.prompt.replace(/\|/g, "\\|")} | ${cells.join(" | ")} |`);
   }
+  const cost = results.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+  const seconds = results.reduce((sum, r) => sum + (r.seconds ?? 0), 0);
+  lines.push("", `Agent time ${Math.round(seconds / 60)} minutes over ${results.length} runs; reported cost $${cost.toFixed(2)} (Claude Code reports its last turn's cost; Codex reports none).`);
   lines.push("", `Cases with every run right: ${providers.map((p) => `${p} ${totals[p].passed}/${totals[p].cases}`).join(", ")}. Overall: ${allPass ? "PASS" : "FAIL"}.`);
   const failures = results.filter((r) => !r.pass);
   if (failures.length) {
