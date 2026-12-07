@@ -357,10 +357,15 @@ interface StoredResult {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A result.json body of the expected shape: an object, with an annotations array and a resolution object if present. */
+/**
+ * A result.json body of the expected shape: an object, with an array of annotation objects and a resolution
+ * object if present.
+ */
 function isStoredResult(value: unknown): value is StoredResult {
   if (!isPlainObject(value)) return false;
-  if (value.annotations !== undefined && !Array.isArray(value.annotations)) return false;
+  if (value.annotations !== undefined) {
+    if (!Array.isArray(value.annotations) || !value.annotations.every(isPlainObject)) return false;
+  }
   return value.resolution === undefined || value.resolution === null || isPlainObject(value.resolution);
 }
 
@@ -405,7 +410,8 @@ async function publisherRead(
   // body that is not a result object.
   const complete = bodies.every((entry) => entry !== null && isStoredResult(entry.result));
   for (const entry of bodies) {
-    if (!entry) continue;
+    // A rejected body adds no comment and no decision.
+    if (!entry || !isStoredResult(entry.result)) continue;
     const { summary, result } = entry;
     for (const annotation of result.annotations ?? []) {
       const { author, kind } = authorOf(annotation.by);

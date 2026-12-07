@@ -113,6 +113,7 @@ describe("decideUrl from openReview", () => {
     ["a JSON string", "temporarily unavailable"],
     ["an array", []],
     ["annotations that are not a list", { annotations: "none" }],
+    ["an annotation that is not an object", { annotations: [17] }],
     ["a resolution that is not an object", { resolution: "approve" }],
   ])("is null when a listed result's body is %s", async (_, body) => {
     await writeCredential(state.dir, ORIGIN);
@@ -133,8 +134,8 @@ describe("decideUrl from openReview", () => {
     const snap = await openReview(SHARE);
     expect(snap.decideUrl).toBeNull();
     expect(snap.commentSource).toBe("publisher");
-    // A body with no annotations or resolution adds nothing, as before this check.
-    if (typeof body === "string" || Array.isArray(body)) expect(snap.comments.map((c) => c.body)).toEqual(["Readable"]);
+    // A rejected body adds nothing: the valid sibling's comment is the only one.
+    expect(snap.comments.map((c) => c.body)).toEqual(["Readable"]);
   });
 
   it("is null when a listed result's body is malformed", async () => {
