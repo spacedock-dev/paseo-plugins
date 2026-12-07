@@ -4,7 +4,8 @@ import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type HomeRow, homeRpc, isShareUrl } from "../shared/review";
+import { type HomeRow, homeRpc } from "../shared/review";
+import { isReviewLink, setPairedOrigins } from "./links";
 import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, until } from "./ui";
 
 export const HOME_QUERY_KEY = ["spacedock-review", "home"] as const;
@@ -72,7 +73,11 @@ function Row({ look, row, onOpen }: { look: Look; row: HomeRow; onOpen(shareUrl:
 export function HomeView({ look, compact, onOpen }: { look: Look; compact: boolean; onOpen(shareUrl: string): void }) {
   const c = look.theme.colors;
   const listHome = useRpc(homeRpc);
-  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
+  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: async () => {
+      const list = await listHome({});
+      setPairedOrigins(list.paired);
+      return list;
+    }, staleTime: 30_000 });
   const [keyword, setKeyword] = useState("");
   const typedLink = keyword.trim().replace(/#.*$/, "");
   const rows = useMemo(() => (home.data?.rows ?? []).filter((r) => matches(r, keyword)), [home.data, keyword]);
@@ -136,7 +141,7 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
             autoCapitalize="none"
           />
         </View>
-        {isShareUrl(typedLink) ? <Button look={look} label="Open" primary onPress={() => onOpen(typedLink)} /> : null}
+        {isReviewLink(typedLink) ? <Button look={look} label="Open" primary onPress={() => onOpen(typedLink)} /> : null}
       </View>
       {home.isPending ? (
         <View style={{ padding: SPACE.xxxl, alignItems: "center" }}>
@@ -155,7 +160,7 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
           {section("Opened in Paseo", opened)}
           {rows.length === 0 ? (
             <Text style={[column, { color: c.foregroundMuted, fontSize: 13.5, lineHeight: 20, marginTop: SPACE.xxl }]}>
-              {keyword && !isShareUrl(typedLink)
+              {keyword && !isReviewLink(typedLink)
                 ? "Nothing matches."
                 : "No reviews yet. Publish one with /review <file.md>, or paste a share link above."}
             </Text>

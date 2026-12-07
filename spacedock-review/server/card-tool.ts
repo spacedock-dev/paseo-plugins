@@ -2,9 +2,9 @@
 // The card is a plugin-owned timeline row, so no other plugin's message transformer can claim it.
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { isShareUrl, REVIEW_CARD_KIND, type ReviewCardData } from "../shared/review";
+import { hasShareShape, notReviewOriginMessage, REVIEW_CARD_KIND, type ReviewCardData } from "../shared/review";
 import { publishMarkdown } from "./publish";
-import { openReview } from "./relay";
+import { mayRequest, openReview } from "./relay";
 
 export const showReviewTool = defineAgentTool({
   name: "spacedock_review_show",
@@ -28,7 +28,8 @@ export const showReviewTool = defineAgentTool({
       shareUrl = (await publishMarkdown(path, question)).shareUrl;
       published = true;
     }
-    if (!isShareUrl(shareUrl)) return { isError: true, text: `Not a Spacedock Review share link: ${shareUrl}` };
+    if (!hasShareShape(shareUrl)) return { isError: true, text: `Not a Spacedock Review share link: ${shareUrl}` };
+    if (!(await mayRequest(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
 
     const data: ReviewCardData = {
       shareUrl,

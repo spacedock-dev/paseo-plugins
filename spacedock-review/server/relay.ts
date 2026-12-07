@@ -3,11 +3,11 @@
 // Room session cookie and CSRF token, and the device secret. None of them is logged, returned to
 // the client, or put in an error message.
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ReviewComment, ReviewSnapshot } from "../shared/review";
-import { isShareUrl, linkRefusalIn, refusalMessage } from "../shared/review";
+import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
 
 interface RoomSession {
   cookie: string;
@@ -31,6 +31,29 @@ function sessionsFile(): string {
 /** Where rr keeps its device credentials, one `<encoded origin>.json` per paired Review origin. */
 export function rrCredentialDir(): string {
   return join(stateHome(), "subspace", "relay");
+}
+
+/**
+ * The Review origins rr on this computer is paired with: one credential file per origin. Read from disk
+ * on every call, so a pairing made while Paseo runs counts at once.
+ */
+export async function pairedOrigins(): Promise<string[]> {
+  try {
+    const names = await readdir(rrCredentialDir());
+    return names
+      .filter((n) => n.endsWith(".json"))
+      .map((n) => {
+        try {
+          return decodeURIComponent(n.slice(0, -5));
+        } catch {
+          return "";
+        }
+      })
+      .filter((o) => /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?$/.test(o))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 let sessions: Map<string, RoomSession> | null = null;
@@ -58,9 +81,22 @@ async function saveSessions(): Promise<void> {
 
 export class ReviewError extends Error {}
 
-function shareParts(shareUrl: string): { origin: string; url: string } {
+/**
+ * True when the plugin may send requests for `url`: a share link on review.spacedock.md or on an origin rr
+ * here is paired with, or one this plugin already holds a Room session for (a review the service
+ * redirected to from such a link).
+ */
+export async function mayRequest(url: string): Promise<boolean> {
+  if (!hasShareShape(url)) return false;
+  if (isShareUrl(url, await pairedOrigins())) return true;
+  return (await loadSessions()).has(url);
+}
+
+/** The share link's origin and address; refused, before any request, when mayRequest says no. */
+async function shareParts(shareUrl: string): Promise<{ origin: string; url: string }> {
   const url = shareUrl.trim().replace(/#.*$/, "");
-  if (!isShareUrl(url)) throw new ReviewError("That is not a Spacedock Review share link.");
+  if (!hasShareShape(url)) throw new ReviewError("That is not a Spacedock Review share link.");
+  if (!(await mayRequest(url))) throw new ReviewError(notReviewOriginMessage(url));
   return { origin: new URL(url).origin, url };
 }
 
@@ -135,7 +171,7 @@ interface RoomRead {
 }
 
 async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: string; origin: string }> {
-  let { origin, url } = shareParts(shareUrl);
+  let { origin, url } = await shareParts(shareUrl);
   const store = await loadSessions();
   for (let hop = 0; hop < 2; hop += 1) {
     const held = store.get(url);
@@ -180,7 +216,7 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: stri
 }
 
 async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
-  const { origin, url } = shareParts(shareUrl);
+  const { origin, url } = await shareParts(shareUrl);
   const store = await loadSessions();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let held = store.get(url);

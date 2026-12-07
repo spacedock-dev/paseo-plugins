@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
 
-export const ORIGIN = "https://review.example";
+/** The public service: its links always count, paired or not. */
+export const ORIGIN = "https://review.spacedock.md";
 export const SHARE = `${ORIGIN}/r/share_ONE`;
 
 /** Points XDG_STATE_HOME at a fresh temp directory; returns it and a cleanup function. */

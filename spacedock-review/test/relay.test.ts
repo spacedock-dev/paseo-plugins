@@ -162,6 +162,26 @@ describe("openReview (Room side)", () => {
     expect(snap.shareUrl).toBe("https://other.example/r/share_ONE");
   });
 
+  it("keeps working with a review the service redirected to: reopen and comment, as before", async () => {
+    const { openReview, postComment } = await load();
+    const moved = "https://other.example.test/r/share_ONE";
+    const calls = mockFetch((call, i) =>
+      i === 0
+        ? json({ redirect: "https://other.example.test/anything" })
+        : (call.body as { action?: string }).action === "enter"
+          ? entered()
+          : json({ resultId: "result:1" }),
+    );
+    const snap = await openReview(SHARE);
+    expect(snap.shareUrl).toBe(moved);
+    // The client then uses the snapshot's link, on an origin rr is not paired with.
+    await expect(openReview(moved)).resolves.toMatchObject({ shareUrl: moved });
+    await expect(
+      postComment({ shareUrl: moved, briefingId: "briefing:abc123", quote: "Do it.", body: "Why?", name: "" }),
+    ).resolves.toEqual({ resultId: "result:1", as: "Quiet Otter" });
+    expect(calls.slice(1).every((c) => c.url === moved)).toBe(true);
+  });
+
   it("refuses a second redirect", async () => {
     const { openReview } = await load();
     mockFetch(() => json({ redirect: "https://other.example/" }));

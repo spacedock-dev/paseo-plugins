@@ -1,11 +1,58 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
-/** A share address on a Spacedock Review deployment: `https://<host>/r/<shareId>`. */
+/** The public Spacedock Review service. Its share links always count. */
+export const REVIEW_ORIGIN = "https://review.spacedock.md";
+
+/** The shape of a share address: `https://<host>/r/<shareId>`. The shape alone does not make a review link. */
 export const SHARE_URL_PATTERN = /https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/r\/[A-Za-z0-9_-]{1,128}/g;
 
-export function findShareUrls(text: string): string[] {
-  return [...new Set(text.match(SHARE_URL_PATTERN) ?? [])];
+/** `origin` in the form `new URL(...).origin` gives (lower-case host, no default port), or null. */
+export function normalOrigin(origin: string): string | null {
+  try {
+    const url = new URL(origin);
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The origins whose share links count: review.spacedock.md and every origin rr here is paired with. */
+export function allowedOrigins(paired: readonly string[]): Set<string> {
+  const out = new Set([REVIEW_ORIGIN]);
+  for (const origin of paired) {
+    const normal = normalOrigin(origin);
+    if (normal) out.add(normal);
+  }
+  return out;
+}
+
+/** True when `value` has the share address shape, on any host. */
+export function hasShareShape(value: string): boolean {
+  return /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/r\/[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
+/**
+ * True when `value` is a Spacedock Review share link: the share address shape, on review.spacedock.md or
+ * on an origin in `paired` (the origins rr on this computer is paired with).
+ */
+export function isShareUrl(value: string, paired: readonly string[]): boolean {
+  return hasShareShape(value) && allowedOrigins(paired).has(new URL(value).origin);
+}
+
+/** The share links in `text`, in order and without repeats; links on other origins are left out. */
+export function findShareUrls(text: string, paired: readonly string[]): string[] {
+  const allowed = allowedOrigins(paired);
+  return [...new Set(text.match(SHARE_URL_PATTERN) ?? [])].filter((url) => allowed.has(new URL(url).origin));
+}
+
+/** What the plugin says about a link of the share shape on an origin that does not count. */
+export function notReviewOriginMessage(url: string): string {
+  const host = hasShareShape(url) ? new URL(url).host : url;
+  return (
+    `${host} is not a Spacedock Review service this computer knows. ` +
+    "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo."
+  );
 }
 
 /** What Review Web shows when the Review service refuses a link, keyed by the service's wording. */
@@ -73,10 +120,6 @@ export function refusalMessage(refusal: LinkRefusal): string {
 /** The refusal an error message carries, when it came from refusalMessage. */
 export function refusalOfMessage(message: string): LinkRefusal | null {
   return LINK_REFUSALS.map(([, refusal]) => refusal).find((refusal) => message === refusalMessage(refusal)) ?? null;
-}
-
-export function isShareUrl(value: string): boolean {
-  return /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/r\/[A-Za-z0-9_-]{1,128}$/.test(value);
 }
 
 const comment = z.object({
@@ -187,3 +230,22 @@ const homeList = z.object({
 export type HomeList = z.output<typeof homeList>;
 
 export const homeRpc = defineRpc({ name: "review.home", input: z.object({}), output: homeList });
+
+const originsEvent = z.object({
+  /** Review origins this computer's rr is paired with, besides review.spacedock.md. */
+  paired: z.array(z.string()),
+});
+
+/** The paired origins now, read from rr's credential folder on the daemon host. */
+export const originsRpc = defineRpc({ name: "review.origins", input: z.object({}), output: originsEvent });
+
+/**
+ * The paired origins, sent once on subscribe and again whenever they change. The daemon looks again
+ * every ORIGINS_REFRESH_MS, so a pairing made while Paseo runs counts within that time.
+ */
+export const originsSubscription = defineSubscription({
+  name: "review.origins.watch",
+  input: z.object({}),
+  event: originsEvent,
+});
+export const ORIGINS_REFRESH_MS = 10_000;
