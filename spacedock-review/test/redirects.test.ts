@@ -1,9 +1,11 @@
 // No plugin request follows an HTTP redirect (3xx): each one stops with an error, and nothing it carries
 // reaches the Location. The service's own redirect, a field in its JSON `enter` answer, is tested in
 // relay.test.ts and origins.test.ts. Hosts are example hosts; credentials are fake.
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Call, enterAnswer, httpRedirect, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
@@ -137,26 +139,35 @@ interface FetchCall {
   setsRedirect: boolean;
 }
 
-/** True for an object literal whose own top-level `redirect` is "manual" or "error", after any spread. */
+/** A property's key when it is written out (`name`, `"name"`, `1`), or null when it is computed. */
+function keyOf(property: ts.ObjectLiteralElementLike): string | null {
+  if (ts.isSpreadAssignment(property) || !property.name) return null;
+  const name = property.name;
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name) ? name.text : null;
+}
+
+/**
+ * True for an object literal whose own top-level `redirect` is "manual" or "error", with nothing after it
+ * that could replace it: no spread, no computed or other unresolvable key, no later `redirect` of any kind.
+ */
 function setsRedirect(options: ts.Expression | undefined): boolean {
   if (!options || !ts.isObjectLiteralExpression(options)) return false;
   let ok = false;
   for (const property of options.properties) {
-    // A later spread may override an earlier setting.
-    if (ts.isSpreadAssignment(property)) ok = false;
-    if (!ts.isPropertyAssignment(property)) continue;
-    const name = property.name;
-    const key = ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null;
+    const key = keyOf(property);
+    // A spread or a key this scan cannot resolve may override an earlier setting.
+    if (key === null) ok = false;
     if (key !== "redirect") continue;
-    const value = property.initializer;
-    ok = ts.isStringLiteralLike(value) && (value.text === "manual" || value.text === "error");
+    const value = ts.isPropertyAssignment(property) ? property.initializer : undefined;
+    ok = !!value && ts.isStringLiteralLike(value) && (value.text === "manual" || value.text === "error");
   }
   return ok;
 }
 
 /** Every call of `fetch` (or `<anything>.fetch`) in TypeScript `source`, read with the compiler's parser. */
 function fetchCalls(source: string, fileName = "source.ts"): FetchCall[] {
-  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const kind = /\.[cm]?jsx?$/.test(fileName) ? ts.ScriptKind.JSX : ts.ScriptKind.TSX;
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind);
   const out: FetchCall[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node)) {
@@ -176,17 +187,41 @@ function fetchCalls(source: string, fileName = "source.ts"): FetchCall[] {
   return out;
 }
 
+/** Every server source extension; ESLint's config lints the same set. */
+const SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
+
+/** Every fetch call in every source file under `dir`. */
+async function scanDir(dir: string): Promise<Array<{ file: string } & FetchCall>> {
+  const found: Array<{ file: string } & FetchCall> = [];
+  for (const file of (await readdir(dir, { recursive: true })).filter((f) => SOURCE.test(f)).sort()) {
+    for (const call of fetchCalls(await readFile(join(dir, file), "utf8"), file)) found.push({ file, ...call });
+  }
+  return found;
+}
+
+const missingIn = (found: Array<{ file: string } & FetchCall>) =>
+  found.filter((f) => !f.setsRedirect).map((f) => `${f.file}:${f.line} ${f.text}`);
+
 describe("every request sets a redirect mode", () => {
   it("lists each fetch( call in server/ and requires a top-level redirect: \"manual\" or \"error\"", async () => {
-    const dir = fileURLToPath(new URL("../server/", import.meta.url));
-    const found: Array<{ file: string } & FetchCall> = [];
-    for (const file of (await readdir(dir, { recursive: true })).filter((f) => /\.tsx?$/.test(f)).sort()) {
-      for (const call of fetchCalls(await readFile(join(dir, file), "utf8"), file)) found.push({ file, ...call });
-    }
+    const found = await scanDir(fileURLToPath(new URL("../server/", import.meta.url)));
     // relay.ts's request() and home.ts's briefings list are the only two; a new one is checked too.
     expect(found.map((f) => f.file)).toEqual(expect.arrayContaining(["home.ts", "relay.ts"]));
-    const missing = found.filter((f) => !f.setsRedirect).map((f) => `${f.file}:${f.line} ${f.text}`);
-    expect(missing).toEqual([]);
+    expect(missingIn(found)).toEqual([]);
+  });
+
+  it("scans every source extension, including .mts and .js", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdr-scan-"));
+    try {
+      for (const name of ["a.ts", "b.mts", "c.js", "d.cjs", "e.mjs", "f.cts", "g.tsx", "notes.md"]) {
+        await writeFile(join(dir, name), "export const probe = () => fetch(url);\n");
+      }
+      expect(missingIn(await scanDir(dir)).map((m) => m.split(":")[0])).toEqual(
+        ["a.ts", "b.mts", "c.js", "d.cjs", "e.mjs", "f.cts", "g.tsx"],
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([
@@ -198,6 +233,10 @@ describe("every request sets a redirect mode", () => {
     ["a spread after the setting", 'fetch(url, { redirect: "manual", ...init });'],
     ["redirect: \"follow\"", 'fetch(url, { redirect: "follow" });'],
     ["a call on an object", "globalThis.fetch(url, { headers });"],
+    ["a computed key after the setting", 'const key: string = "redirect"; fetch(url, { redirect: "manual", [key]: "follow" });'],
+    ["a computed string key after the setting", 'fetch(url, { redirect: "error", ["redirect"]: "follow" });'],
+    ["a shorthand redirect after the setting", 'fetch(url, { redirect: "manual", redirect });'],
+    ["a getter after the setting", 'fetch(url, { redirect: "manual", get redirect() { return "follow"; } });'],
   ])("the scan reports %s", (_, source) => {
     const calls = fetchCalls(source);
     expect(calls).toHaveLength(1);
@@ -208,6 +247,7 @@ describe("every request sets a redirect mode", () => {
     ['redirect: "manual"', 'fetch(url, { headers, redirect: "manual" });'],
     ['redirect: "error"', 'fetch(`${origin}/x`, { redirect: "error", signal });'],
     ["a spread before the setting", 'fetch(url, { ...init, redirect: "manual" });'],
+    ["a computed key before the setting", 'fetch(url, { [key]: 1, redirect: "manual" });'],
   ])("the scan passes %s", (_, source) => {
     const calls = fetchCalls(source);
     expect(calls).toHaveLength(1);
@@ -217,4 +257,41 @@ describe("every request sets a redirect mode", () => {
   it("the scan ignores names that only end in fetch", () => {
     expect(fetchCalls("query.refetch(); prefetch(url);")).toEqual([]);
   });
+});
+
+describe("ESLint allows fetch only in relay.ts and home.ts", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const MESSAGE = "Use request() in relay.ts; plugin requests must refuse HTTP redirects.";
+
+  /** The fetch-rule messages ESLint gives `code` as if it were the file at `path` (nothing is written). */
+  async function lint(path: string, code: string): Promise<string[]> {
+    const eslint = new ESLint({ cwd: root });
+    const [result] = await eslint.lintText(code, { filePath: join(root, path) });
+    // A path no config covers comes back as one "File ignored" warning; that must not happen here.
+    expect(result.messages.filter((m) => m.ruleId === null)).toEqual([]);
+    return result.messages
+      .filter((m) => m.ruleId === "no-restricted-globals" || m.ruleId === "no-restricted-properties")
+      .map((m) => `${m.ruleId}: ${m.message}`);
+  }
+
+  it.each([
+    ["fetch in a new file", "server/probe.mts", 'export const probe = () => fetch("https://x.example.test");\n'],
+    ["an alias of fetch", "server/probe.js", 'const f = fetch;\nexport const probe = () => f("https://x.example.test");\n'],
+    ["globalThis.fetch", "server/probe.ts", 'export const probe = () => globalThis.fetch("https://x.example.test");\n'],
+    ["window.fetch", "server/nested/probe.cjs", 'module.exports = () => window.fetch("https://x.example.test");\n'],
+    ["fetch in a .tsx file", "server/probe.tsx", 'export const probe = () => fetch("https://x.example.test", { redirect: "manual" });\n'],
+    ["fetch in a .cts file", "server/probe.cts", 'export const probe = () => fetch("https://x.example.test");\n'],
+    ["fetch in a .mjs file", "server/probe.mjs", 'export const probe = () => self.fetch("https://x.example.test");\n'],
+  ])("reports %s", async (_, path, code) => {
+    const messages = await lint(path, code);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain(MESSAGE);
+  }, 30_000);
+
+  it.each(["server/relay.ts", "server/home.ts"])("allows a request in %s", async (path) => {
+    const code =
+      'export async function request(url: string, init: RequestInit): Promise<Response> {\n' +
+      '  return fetch(url, { ...init, redirect: "manual" });\n}\n';
+    expect(await lint(path, code)).toEqual([]);
+  }, 30_000);
 });
