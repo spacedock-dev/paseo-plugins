@@ -325,13 +325,14 @@ describe("openReview (publisher side)", () => {
 });
 
 describe("postComment", () => {
-  const input = { shareUrl: SHARE, briefingId: "briefing:abc123", quote: " Do it. ", body: " Why? ", name: "" };
+  const input = { shareUrl: SHARE, briefingId: "briefing:abc123", quote: "Do it.", body: " Why? ", name: "" };
 
   it("validates the comment before any request", async () => {
     const { postComment } = await load();
     const calls = mockFetch(() => json({}));
     await expect(postComment({ ...input, body: "  " })).rejects.toThrow("Write a comment first.");
     await expect(postComment({ ...input, quote: "" })).rejects.toThrow("A comment needs a quote from the document.");
+    await expect(postComment({ ...input, quote: " \n " })).rejects.toThrow("A comment needs a quote from the document.");
     expect(calls).toHaveLength(0);
   });
 
@@ -362,6 +363,16 @@ describe("postComment", () => {
     });
     expect(annotation.id).toMatch(/^annotation:[0-9a-f]{32}$/);
     expect(JSON.parse(body.result)).toMatchObject({ mode: "feedback", actor: "person:Quiet Otter" });
+  });
+
+  it("sends the quote exactly as given, a code body's whitespace included", async () => {
+    const { postComment } = await load();
+    const calls = mockFetch((call) =>
+      (call.body as { action?: string }).action === "enter" ? entered() : json({ resultId: "result:3" }),
+    );
+    await postComment({ ...input, quote: "let pear = 3;  \n" });
+    const annotation = JSON.parse((calls[1].body as { review: string }).review);
+    expect(annotation.selectors).toEqual([{ type: "TextQuoteSelector", exact: "let pear = 3;  \n" }]);
   });
 
   it("sets the reviewer name first when one is given", async () => {
