@@ -14,7 +14,7 @@ import {
   tableRows,
 } from "../client/blocks";
 import { MAX_QUOTE_LENGTH, QUOTE_TOO_LONG } from "../shared/review";
-import { mockFetch, SHARE, tempState } from "./helpers";
+import { enterAnswer, json, mockFetch, roomCookie, SHARE, tempState } from "./helpers";
 
 // Review Web places a comment where its quote occurs exactly once in the page's text: block
 // elements start new lines, a table row is its cells joined by one space, a diagram is its source,
@@ -347,5 +347,58 @@ describe("review round 1", () => {
     expect(inlineText("&#xE000;0&#xE001; and `c`")).toBe("\ue0000\ue001 and c");
     expect(inlineText("\ue0000\ue001 `c`")).toBe("\ue0000\ue001 c");
     expect(inlineText("`\ue0000\ue001` \\&copy;")).toBe("\ue0000\ue001 &copy;");
+  });
+});
+
+describe("review round 2", () => {
+  it("F5: a saved exact is matched as saved, so its trailing space can place it inside a fence", () => {
+    const blocks = splitBlocks("A reddish sky.\n\n```\nfig red blue\n```");
+    const comment = { quote: "red " };
+    // "red" alone is also in "reddish"; "red " occurs once, inside the fence.
+    expect(quoteMatchCount(anchorText(blocks), "red")).toBe(2);
+    expect(quoteMatchCount(anchorText(blocks), "red ")).toBe(1);
+    const listed = commentsByBlock(blocks, [comment]);
+    expect(listed.get(blocks[1].key)).toEqual([comment]);
+    // Web places it in the fence only, so the paragraph with "reddish" does not list it.
+    expect(listed.get(blocks[0].key)).toEqual([]);
+    // A trailing space at the very end of the fence matches the line break after it, still inside.
+    const end = { quote: "blue " };
+    const after = splitBlocks("```\nfig red blue\n```\n\nNext.");
+    expect(commentsByBlock(after, [end]).get(after[0].key)).toEqual([end]);
+  });
+
+  it("N1: an empty row is quoted as the rows above and the line break that ends them, and sent so", async () => {
+    const md = "| H |\n|---|\n| a |\n|  |\n| b |";
+    const blocks = splitBlocks(md);
+    expect(tableRows(blocks[0])).toEqual(["H", "a", "", "b"]);
+    // Web's text has no line for the empty row.
+    expect(anchorText(blocks)).toBe("H\na\n\nb");
+    const quote = rowQuote(blocks, blocks[0], 2);
+    expect(quote).toEqual({ exact: "a\n", placed: true });
+    expect(webMatches("H\na\nb", quote.exact)).toHaveLength(1);
+    // The panel sends a table quote as it is, so the boundary survives.
+    const exact = sentQuote(blocks[0], quote.exact);
+    expect(exact).toBe("a\n");
+    expect(quoteProblem(blocks, blocks[0], exact)).toBeNull();
+    const state = await tempState();
+    try {
+      vi.resetModules();
+      const { postComment } = await import("../server/relay");
+      const calls = mockFetch((call) =>
+        (call.body as { action?: string }).action === "enter"
+          ? json(enterAnswer(), { cookies: [roomCookie("c")] })
+          : json({ resultId: "result:1" }),
+      );
+      await postComment({ shareUrl: SHARE, briefingId: "briefing:abc123", quote: exact, body: "Why empty?", name: "" });
+      const annotation = JSON.parse((calls[1].body as { review: string }).review);
+      expect(annotation.selectors).toEqual([{ type: "TextQuoteSelector", exact: "a\n" }]);
+    } finally {
+      await state.cleanup();
+    }
+  });
+
+  it("N1: an empty row with nothing unique above it is not placed", () => {
+    const blocks = splitBlocks("| H |\n|---|\n| a |\n|  |\n\n| H |\n|---|\n| a |\n|  |");
+    expect(rowQuote(blocks, blocks[0], 2)).toEqual({ exact: "", placed: false });
   });
 });

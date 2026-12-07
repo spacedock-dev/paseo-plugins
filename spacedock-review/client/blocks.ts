@@ -340,8 +340,12 @@ function starts(hay: string, needle: string): number[] {
  * counted by the full matcher instead, since Web counts each position inside a whitespace run.
  */
 function matchesIn(model: AnchorModel, exact: string): number[] | number {
-  if (exact === "" || isSpace(exact[0])) return quoteMatchCount(model.text, exact);
-  return starts(model.collapsed, collapse(exact));
+  if (exact === "") return 0;
+  if (!isSpace(exact[0])) return starts(model.collapsed, collapse(exact));
+  const count = quoteMatchCount(model.text, exact);
+  // One match: then the whitespace before it is a single character, and the collapsed text has it once.
+  const at = count === 1 ? starts(model.collapsed, collapse(exact)) : [];
+  return at.length === 1 ? at : count;
 }
 
 const countIn = (model: AnchorModel, exact: string) => {
@@ -364,7 +368,7 @@ export interface Quote {
 export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quote {
   const rows = tableRows(block).map((text) => text.trim());
   const alone = rows[row] ?? "";
-  if (!alone) return { exact: "", placed: false };
+  if (!alone) return emptyRowQuote(blocks, rows, row);
   const { collapsed } = anchorModel(blocks);
   let exact = alone;
   let candidates = starts(collapsed, collapse(alone));
@@ -386,17 +390,35 @@ export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quot
   return { exact: alone, placed: false };
 }
 
+/**
+ * An empty row has no text of its own to quote. It is quoted as the rows above it followed by the
+ * line break that ends them, widened upwards like any repeated row until that occurs once.
+ */
+function emptyRowQuote(blocks: DocBlock[], rows: string[], row: number): Quote {
+  const model = anchorModel(blocks);
+  let above = "";
+  for (let top = row - 1; top >= 0; top -= 1) {
+    if (!rows[top]) continue;
+    above = above ? `${rows[top]}\n${above}` : rows[top];
+    const exact = `${above}\n`;
+    if (exact.length > MAX_QUOTE_LENGTH) break;
+    if (countIn(model, exact) === 1) return { exact, placed: true };
+  }
+  return { exact: "", placed: false };
+}
+
 /** Whether Review Web will place a quote: it occurs exactly once in the document's text. */
 export function isPlaced(blocks: DocBlock[], exact: string): boolean {
   return countIn(anchorModel(blocks), exact) === 1;
 }
 
 /**
- * The exact quote sent for a comment on `block`. A diagram or code quote goes as written, its
- * whitespace included; any other quote loses the whitespace around it.
+ * The exact quote sent for a comment on `block`. A diagram, code or table quote goes as written, its
+ * whitespace included (an empty row's quote ends in the line break that marks it); a heading's or
+ * paragraph's quote loses the whitespace around it.
  */
 export function sentQuote(block: DocBlock, quote: string): string {
-  return isFence(block) ? quote : quote.trim();
+  return isFence(block) || block.kind === "table" ? quote : quote.trim();
 }
 
 /**
@@ -423,23 +445,32 @@ export function commentsByBlock<C extends { quote: string | null }>(blocks: DocB
   const byKey = new Map<string, C[]>(blocks.map((block) => [block.key, []]));
   const plain = new Map(blocks.map((block) => [block, plainText(block.source)]));
   for (const comment of comments) {
-    const quote = comment.quote?.trim();
+    // The saved exact is matched as saved: its own whitespace can be what makes it unique.
+    const exact = comment.quote ?? "";
+    const quote = exact.trim();
     if (!quote) continue;
-    const found = matchesIn(model, quote);
+    const found = matchesIn(model, exact);
     const only = Array.isArray(found) && found.length === 1 ? found[0] : null;
+    // A trailing whitespace run may match the line break after the block; it does not count as outside.
+    const reach = collapse(exact).trimEnd().length;
+    const lead = collapse(exact).length - collapse(exact).trimStart().length;
     const wanted = collapse(quote).trim();
+    const inside = (block: DocBlock) => {
+      const span = model.spans.get(block);
+      return only !== null && span !== undefined && only + lead >= span.start && only + reach <= span.end;
+    };
+    // Web places a comment that matches once inside a fence there, and only there.
+    const placedInFence = blocks.some((block) => isFence(block) && inside(block));
     for (const block of blocks) {
       let on: boolean;
       if (isFence(block)) {
-        const span = model.spans.get(block);
-        on =
-          collapse(blockText(block)).trim() === wanted ||
-          (only !== null && span !== undefined && only >= span.start && only + collapse(quote).length <= span.end);
+        on = collapse(blockText(block)).trim() === wanted || inside(block);
       } else {
         on =
-          (block.kind === "table" && collapse(blockText(block)).includes(collapse(quote))) ||
-          (plain.get(block) ?? "").includes(quote) ||
-          (block.kind === "heading" && quote === block.heading);
+          !placedInFence &&
+          ((block.kind === "table" && collapse(blockText(block)).includes(collapse(quote))) ||
+            (plain.get(block) ?? "").includes(quote) ||
+            (block.kind === "heading" && quote === block.heading));
       }
       if (on) byKey.get(block.key)?.push(comment);
     }
