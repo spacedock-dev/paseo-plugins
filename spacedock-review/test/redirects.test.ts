@@ -4,6 +4,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Call, enterAnswer, httpRedirect, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
 
@@ -129,39 +130,91 @@ describe("an HTTP redirect is refused, not followed", () => {
   });
 });
 
-/** The argument text of every `fetch(` call in `source`, found by matching its parentheses. */
-function fetchCalls(source: string): string[] {
-  const out: string[] = [];
-  const pattern = /(?<![\w$])fetch\s*\(/g;
-  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
-    let depth = 1;
-    let i = match.index + match[0].length;
-    for (; i < source.length && depth > 0; i += 1) {
-      if (source[i] === "(") depth += 1;
-      if (source[i] === ")") depth -= 1;
-    }
-    out.push(source.slice(match.index, i));
+interface FetchCall {
+  line: number;
+  text: string;
+  /** The second argument is an object literal with a top-level `redirect: "manual"` or `"error"`. */
+  setsRedirect: boolean;
+}
+
+/** True for an object literal whose own top-level `redirect` is "manual" or "error", after any spread. */
+function setsRedirect(options: ts.Expression | undefined): boolean {
+  if (!options || !ts.isObjectLiteralExpression(options)) return false;
+  let ok = false;
+  for (const property of options.properties) {
+    // A later spread may override an earlier setting.
+    if (ts.isSpreadAssignment(property)) ok = false;
+    if (!ts.isPropertyAssignment(property)) continue;
+    const name = property.name;
+    const key = ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null;
+    if (key !== "redirect") continue;
+    const value = property.initializer;
+    ok = ts.isStringLiteralLike(value) && (value.text === "manual" || value.text === "error");
   }
+  return ok;
+}
+
+/** Every call of `fetch` (or `<anything>.fetch`) in TypeScript `source`, read with the compiler's parser. */
+function fetchCalls(source: string, fileName = "source.ts"): FetchCall[] {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out: FetchCall[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : null;
+      if (name === "fetch") {
+        out.push({
+          line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+          text: node.getText(file),
+          setsRedirect: setsRedirect(node.arguments[1]),
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
   return out;
 }
 
 describe("every request sets a redirect mode", () => {
-  it("lists each fetch( call in server/ and finds `redirect:` in its arguments", async () => {
+  it("lists each fetch( call in server/ and requires a top-level redirect: \"manual\" or \"error\"", async () => {
     const dir = fileURLToPath(new URL("../server/", import.meta.url));
-    const found: Array<{ file: string; call: string }> = [];
+    const found: Array<{ file: string } & FetchCall> = [];
     for (const file of (await readdir(dir, { recursive: true })).filter((f) => /\.tsx?$/.test(f)).sort()) {
-      for (const call of fetchCalls(await readFile(join(dir, file), "utf8"))) found.push({ file, call });
+      for (const call of fetchCalls(await readFile(join(dir, file), "utf8"), file)) found.push({ file, ...call });
     }
     // relay.ts's request() and home.ts's briefings list are the only two; a new one is checked too.
     expect(found.map((f) => f.file)).toEqual(expect.arrayContaining(["home.ts", "relay.ts"]));
-    const missing = found.filter((f) => !/\bredirect\s*:\s*"(error|manual)"/.test(f.call));
+    const missing = found.filter((f) => !f.setsRedirect).map((f) => `${f.file}:${f.line} ${f.text}`);
     expect(missing).toEqual([]);
   });
 
-  it("the scan finds a call with no redirect setting", () => {
-    expect(fetchCalls('await fetch(`${a}/x`, { headers: f(b) });\nfoo.fetch(url)')).toEqual([
-      "fetch(`${a}/x`, { headers: f(b) })",
-      "fetch(url)",
-    ]);
+  it.each([
+    ["a commented-out option", 'fetch(url, { headers: { accept: "application/json" }, // redirect: "manual"\n});'],
+    ["redirect inside a nested object", 'fetch(url, { headers: { redirect: "manual" } });'],
+    ["no second argument", "fetch(url);"],
+    ["an identifier as the options", "fetch(url, init);"],
+    ["only a spread", "fetch(url, { ...init });"],
+    ["a spread after the setting", 'fetch(url, { redirect: "manual", ...init });'],
+    ["redirect: \"follow\"", 'fetch(url, { redirect: "follow" });'],
+    ["a call on an object", "globalThis.fetch(url, { headers });"],
+  ])("the scan reports %s", (_, source) => {
+    const calls = fetchCalls(source);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].setsRedirect).toBe(false);
+  });
+
+  it.each([
+    ['redirect: "manual"', 'fetch(url, { headers, redirect: "manual" });'],
+    ['redirect: "error"', 'fetch(`${origin}/x`, { redirect: "error", signal });'],
+    ["a spread before the setting", 'fetch(url, { ...init, redirect: "manual" });'],
+  ])("the scan passes %s", (_, source) => {
+    const calls = fetchCalls(source);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].setsRedirect).toBe(true);
+  });
+
+  it("the scan ignores names that only end in fetch", () => {
+    expect(fetchCalls("query.refetch(); prefetch(url);")).toEqual([]);
   });
 });
