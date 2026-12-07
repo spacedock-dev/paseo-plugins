@@ -1,9 +1,9 @@
 // Which share links count, end to end: review.spacedock.md, and origins rr on this computer is paired
 // with. Hosts are example hosts; credentials are fake and live in a temp XDG_STATE_HOME.
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enterAnswer, json, mockFetch, roomCookie, tempState, writeCredential } from "./helpers";
+import { enterAnswer, json, mockFetch, rrDir, roomCookie, tempState, writeCredential } from "./helpers";
 
 const REDDIT = "https://www.reddit.com/r/programming";
 const PUBLIC_SHARE = "https://review.spacedock.md/r/abc123";
@@ -233,5 +233,151 @@ describe("case 5: a pairing made while Paseo runs counts without a restart", () 
     } as never);
     expect(open).toHaveBeenCalledWith({ panelId: "review-panel" }, { placement: { type: "beside" } });
     expect(links.isReviewLink(PAIRED_SHARE)).toBe(true);
+  });
+});
+
+const MESSAGE =
+  "other.example.test is not a Spacedock Review service this computer knows. " +
+  "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo.";
+const sessionsFile = () => join(state.dir, "paseo-spacedock-review", "sessions.json");
+async function writeSessions(sessions: Record<string, unknown>) {
+  await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true });
+  await writeFile(sessionsFile(), JSON.stringify(sessions));
+}
+const held = { cookie: "relay_room_session=fake", csrf: "csrf-fake" };
+
+describe("a saved Room session does not make an origin count", () => {
+  // Each saved entry is for other.example.test, with no rr credential for it: one with no link it was
+  // reached from, one naming a link on an origin that does not count, and one naming an allowed link
+  // with another share id.
+  const sessionCases: Array<[string, Record<string, unknown>]> = [
+    ["no link it came from", held],
+    ["a link on an origin that does not count", { ...held, from: "https://third.example.test/r/abc123" }],
+    ["an allowed link with another share id", { ...held, from: "https://review.spacedock.md/r/other" }],
+  ];
+
+  for (const [label, session] of sessionCases) {
+    it(`refuses every entry point, with 0 fetches, for a session with ${label}`, async () => {
+      await writeSessions({ [OTHER_SHARE]: session });
+      await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true });
+      await writeFile(
+        join(state.dir, "paseo-spacedock-review", "opened.json"),
+        JSON.stringify([{ shareUrl: OTHER_SHARE, title: "t", documentName: null, openedAt: "2026-12-05T00:00:00Z" }]),
+      );
+      vi.resetModules();
+      const relay = await import("../server/relay");
+      const { listHome } = await import("../server/home");
+      const { showReviewTool } = await import("../server/card-tool");
+      const links = await import("../client/links");
+      const calls = mockFetch(() => json(enterAnswer(), { cookies: [roomCookie()] }));
+
+      await expect(relay.openReview(OTHER_SHARE)).rejects.toThrow(MESSAGE);
+      await expect(
+        relay.postComment({ shareUrl: OTHER_SHARE, briefingId: "briefing:abc123", quote: "q", body: "b", name: "" }),
+      ).rejects.toThrow(MESSAGE);
+      expect((await listHome()).rows).toEqual([]);
+      expect(await showReviewTool.execute({ url: OTHER_SHARE }, { agent: { id: "a1" } } as never)).toEqual({
+        isError: true,
+        text: MESSAGE,
+      });
+      const open = vi.fn();
+      await expect(
+        links.reviewCommand("review-panel").onSubmit({
+          args: OTHER_SHARE,
+          rpc: async () => ({ paired: [] }),
+          workspace: { id: "w1", directory: "/tmp/w" },
+          workspaceLayout: { open },
+        } as never),
+      ).rejects.toThrow(MESSAGE);
+      expect(open).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+    });
+  }
+
+  it("lets a redirect continue only while the link it came from still counts", async () => {
+    await writeCredential(state.dir, PAIRED);
+    const { openReview, postComment } = await loadRelay();
+    const calls = mockFetch((call, i) =>
+      i === 0
+        ? json({ redirect: "https://other.example.test/" })
+        : (call.body as { action?: string }).action === "enter"
+          ? json(enterAnswer(), { cookies: [roomCookie()] })
+          : json({ resultId: "result:1" }),
+    );
+    const snap = await openReview(PAIRED_SHARE);
+    expect(snap.shareUrl).toBe(OTHER_SHARE);
+    const saved = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, { from?: string }>;
+    expect(saved[OTHER_SHARE].from).toBe(PAIRED_SHARE);
+    // While relay.example.test is paired, the redirected review reopens and takes comments.
+    await expect(openReview(OTHER_SHARE)).resolves.toMatchObject({ shareUrl: OTHER_SHARE });
+    await expect(
+      postComment({ shareUrl: OTHER_SHARE, briefingId: "briefing:abc123", quote: "q", body: "b", name: "" }),
+    ).resolves.toMatchObject({ resultId: "result:1" });
+    // Its from survives a re-enter on the redirected link.
+    const again = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, { from?: string }>;
+    expect(again[OTHER_SHARE].from).toBe(PAIRED_SHARE);
+
+    // `rr unpair`: the link it came from no longer counts, so neither does the redirected review.
+    await rm(join(rrDir(state.dir), `${encodeURIComponent(PAIRED)}.json`));
+    const before = calls.length;
+    await expect(openReview(OTHER_SHARE)).rejects.toThrow(MESSAGE);
+    expect(calls).toHaveLength(before);
+  });
+});
+
+describe("only regular files pair an origin", () => {
+  it("ignores a folder named like a credential file", async () => {
+    await mkdir(join(rrDir(state.dir), `${encodeURIComponent(PAIRED)}.json`), { recursive: true });
+    const { openReview, pairedOrigins } = await loadRelay();
+    expect(await pairedOrigins()).toEqual([]);
+    const calls = mockFetch(() => json({}));
+    await expect(openReview(PAIRED_SHARE)).rejects.toThrow(REFUSAL);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("the origins watch leaves no timer behind", () => {
+  it("starts no timer when the subscriber leaves during the first event", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      const { watchOrigins } = await import("../server/origins");
+      const abort = new AbortController();
+      await watchOrigins(async () => abort.abort(), abort.signal);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops its timer on an ordinary unsubscribe", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      const { watchOrigins } = await import("../server/origins");
+      const abort = new AbortController();
+      await watchOrigins(async () => {}, abort.signal);
+      expect(vi.getTimerCount()).toBe(1);
+      abort.abort();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does nothing for a subscriber that already left", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      const { watchOrigins } = await import("../server/origins");
+      const push = vi.fn(async () => {});
+      const gone = new AbortController();
+      gone.abort();
+      await watchOrigins(push, gone.signal);
+      expect(push).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -2,7 +2,7 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 
 ## Home and navigation
 
-- The Review tab opens on **Reviews**, its Home: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; pasting a share link opens it.
+- The Review tab opens on **Reviews**, its Home: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; pasting a review link opens it.
 - Every card, link and `/review` opens in the same Review tab. **Back** returns to where you were, **Home** shows the list and **Refresh** fetches again. The button at the right of the top bar opens the review in a second tab for reading side by side.
 
 ## Opening a review
@@ -13,7 +13,7 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 - When a chat message, from an agent or from you, contains a review link (`https://review.spacedock.md/r/...`, or one on a paired server), pressing the link opens the document in the side panel instead of the browser. An **Open review** card under the message does the same. A message of yours with an image attached is left as it is, so its link opens the browser; use `/review <share link>` for that one.
 - Type `/review <share link>` in the composer to open one directly. A link on a host that does not count gets a short message instead, and nothing opens.
 - Type `/review <file.md> [question]` to publish a Markdown file with `rr` and open it. A relative path is resolved from the workspace folder.
-- Home's search box also takes a pasted share link.
+- Home's search box also takes a pasted review link.
 
 ## What it can do
 
@@ -26,8 +26,8 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 
 Only the daemon side of the plugin uses the network or the disk; the tab talks to it through Paseo.
 
-- **Network.** Requests start at the Review service a share link names, over HTTPS: `https://review.spacedock.md`, or one that `rr` on this computer is paired with. A link on any other host is refused before any request. Opening a review enters its Room as a guest reviewer, the way a browser does. If the service answers with a redirect to another origin, the plugin makes one follow-up request there and keeps using that origin for the review; it does not check that origin's scheme or whether `rr` is paired with it. Commenting sends the quote, your comment and the "Comment as" name to the review's origin. Home asks each paired service for this device's reviews with `GET /api/briefings`. For reviews this device published, it also reads every comment and the decision with the `rr` device credential.
-- **Files it writes** in `~/.local/state/paseo-spacedock-review/` (or `$XDG_STATE_HOME/paseo-spacedock-review/`; folder mode 700, files mode 600): `sessions.json` keeps the Room session per review, so reopening a review resumes the same reviewer instead of starting a new one; `opened.json` remembers the reviews opened here for Home.
+- **Network.** Requests start at the Review service a share link names, over HTTPS: `https://review.spacedock.md`, or one that `rr` on this computer is paired with. A link on any other host is refused before any request; a saved session does not change that. Opening a review enters its Room as a guest reviewer, the way a browser does. If the service answers with a redirect to another origin, the plugin makes one follow-up request there and keeps using that origin for the review, but only while the link you opened still counts; it does not check that origin's scheme or whether `rr` is paired with it. Commenting sends the quote, your comment and the "Comment as" name to the review's origin. Home asks each paired service for this device's reviews with `GET /api/briefings`. For reviews this device published, it also reads every comment and the decision with the `rr` device credential.
+- **Files it writes** in `~/.local/state/paseo-spacedock-review/` (or `$XDG_STATE_HOME/paseo-spacedock-review/`; folder mode 700, files mode 600): `sessions.json` keeps the Room session per review, so reopening a review resumes the same reviewer instead of starting a new one, and for a redirected review the link it was opened from; `opened.json` remembers the reviews opened here for Home.
 - **Files it reads.** `rr`'s device credentials in `~/.local/state/subspace/relay/`, and `rr`'s publish records there, including the snapshot each one embeds; of those it uses only the share link, source path, expiry, question and file name, so listing Home opens no Room. A credential is sent only to its own Review service, and credentials and session cookies are never logged.
 - **Commands it runs.** Publishing a Markdown file (`/review <file.md>`, or an agent's `spacedock_review_show` with a `path`) runs `rr publish <file>` without a shell, and `rr` uploads that file to the Review service.
 

@@ -12,6 +12,11 @@ import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refus
 interface RoomSession {
   cookie: string;
   csrf: string;
+  /**
+   * For a review the service redirected to: the share link the person opened, on review.spacedock.md or a
+   * paired origin. The redirected review may be used only while that link's origin still counts.
+   */
+  from?: string;
 }
 
 // Paths are computed per call so XDG_STATE_HOME is read when they are used, not at import.
@@ -39,9 +44,11 @@ export function rrCredentialDir(): string {
  */
 export async function pairedOrigins(): Promise<string[]> {
   try {
-    const names = await readdir(rrCredentialDir());
-    return names
-      .filter((n) => n.endsWith(".json"))
+    const entries = await readdir(rrCredentialDir(), { withFileTypes: true });
+    return entries
+      // A credential is a regular file; a folder or link with such a name pairs nothing.
+      .filter((e) => e.isFile() && e.name.endsWith(".json"))
+      .map((e) => e.name)
       .map((n) => {
         try {
           return decodeURIComponent(n.slice(0, -5));
@@ -82,22 +89,33 @@ async function saveSessions(): Promise<void> {
 export class ReviewError extends Error {}
 
 /**
- * True when the plugin may send requests for `url`: a share link on review.spacedock.md or on an origin rr
- * here is paired with, or one this plugin already holds a Room session for (a review the service
- * redirected to from such a link).
+ * The allowed share link a request for `url` rests on, or null when it may not be made. That is `url`
+ * itself when its origin counts now (review.spacedock.md, or an origin with an rr credential now).
+ * A review the service redirected to rests on the link the person opened: it counts only when its saved
+ * session names that link, the link has the same share id, and the link's origin still counts. A saved
+ * session alone counts for nothing.
  */
-export async function mayRequest(url: string): Promise<boolean> {
-  if (!hasShareShape(url)) return false;
-  if (isShareUrl(url, await pairedOrigins())) return true;
-  return (await loadSessions()).has(url);
+async function allowedLinkFor(url: string): Promise<string | null> {
+  if (!hasShareShape(url)) return null;
+  const paired = await pairedOrigins();
+  if (isShareUrl(url, paired)) return url;
+  const from = (await loadSessions()).get(url)?.from;
+  if (typeof from !== "string" || !isShareUrl(from, paired)) return null;
+  return new URL(from).pathname === new URL(url).pathname ? from : null;
 }
 
-/** The share link's origin and address; refused, before any request, when mayRequest says no. */
-async function shareParts(shareUrl: string): Promise<{ origin: string; url: string }> {
+/** True when the plugin may send requests for `url`; see allowedLinkFor. */
+export async function mayRequest(url: string): Promise<boolean> {
+  return (await allowedLinkFor(url)) !== null;
+}
+
+/** The share link's origin and address, and the allowed link it rests on; refused before any request. */
+async function shareParts(shareUrl: string): Promise<{ origin: string; url: string; from: string }> {
   const url = shareUrl.trim().replace(/#.*$/, "");
   if (!hasShareShape(url)) throw new ReviewError("That is not a Spacedock Review share link.");
-  if (!(await mayRequest(url))) throw new ReviewError(notReviewOriginMessage(url));
-  return { origin: new URL(url).origin, url };
+  const from = await allowedLinkFor(url);
+  if (!from) throw new ReviewError(notReviewOriginMessage(url));
+  return { origin: new URL(url).origin, url, from };
 }
 
 /** `text` with every credential in `secrets` replaced, for text that may go into an error message. */
@@ -171,7 +189,8 @@ interface RoomRead {
 }
 
 async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: string; origin: string }> {
-  let { origin, url } = await shareParts(shareUrl);
+  const parts = await shareParts(shareUrl);
+  let { origin, url } = parts;
   const store = await loadSessions();
   for (let hop = 0; hop < 2; hop += 1) {
     const held = store.get(url);
@@ -208,7 +227,8 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: stri
       .find((value) => value.startsWith("relay_room_session="));
     const cookie = setCookie ? setCookie.split(";")[0] : held?.cookie;
     if (!cookie) throw new ReviewError("Review did not start a session.");
-    store.set(url, { cookie, csrf: answer.csrfToken });
+    // A redirected review keeps the allowed link it was reached from.
+    store.set(url, { cookie, csrf: answer.csrfToken, ...(url === parts.from ? {} : { from: parts.from }) });
     await saveSessions();
     return { answer, url, origin };
   }

@@ -12,8 +12,12 @@ export async function watchOrigins(
   signal: AbortSignal,
   refreshMs: number = ORIGINS_REFRESH_MS,
 ): Promise<void> {
+  if (signal.aborted) return;
   let last = await pairedOrigins();
+  if (signal.aborted) return;
   await push({ paired: last });
+  // The subscriber may have left while the first event was on its way: start no timer then.
+  if (signal.aborted) return;
   const timer = setInterval(() => {
     void pairedOrigins().then(async (now) => {
       if (signal.aborted || now.join("\n") === last.join("\n")) return;
