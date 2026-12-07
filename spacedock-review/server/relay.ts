@@ -198,6 +198,21 @@ interface RoomRead {
 }
 
 /**
+ * Every request to a Review service goes through here. An HTTP redirect (3xx) is refused with an error,
+ * never followed, so a request and what it carries (a comment, the session cookie and CSRF token, the
+ * device credential) reach only the address it was made for. The service's own redirect, in its `enter`
+ * answer, is a JSON field and is handled in `enter`.
+ */
+async function request(url: string, init: RequestInit): Promise<Response> {
+  const response = await fetch(url, { ...init, redirect: "manual" });
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ReviewError("Review answered with an HTTP redirect, which the plugin does not follow.");
+  }
+  return response;
+}
+
+/**
  * Enters the Room of the review `shareUrl` names. Returns the link (the review's identity, as given) and
  * the origin its Room is at, which differs after a redirect.
  */
@@ -210,7 +225,7 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; link: str
     const origin = new URL(url).origin;
     // The cookie goes only to the address it was issued for.
     const sent = held && url === roomUrl(link, held) ? held : undefined;
-    const response = await fetch(url, {
+    const response = await request(url, {
       method: "POST",
       headers: {
         Origin: origin,
@@ -262,7 +277,7 @@ async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
     if (!held) throw new ReviewError("No Review session.");
     const url = roomUrl(link, held);
     const origin = new URL(url).origin;
-    const response = await fetch(url, {
+    const response = await request(url, {
       method: "POST",
       headers: {
         Origin: origin,
@@ -350,7 +365,7 @@ async function publisherRead(
   // Relay takes the Briefing id with its colon as is; a percent-encoded colon is refused.
   if (!/^briefing:[A-Za-z0-9_-]+$/.test(briefingId)) return null;
   const base = `${origin}/api/briefing/${briefingId}`;
-  const list = await fetch(`${base}/results`, { headers });
+  const list = await request(`${base}/results`, { headers });
   if (list.status === 401 || list.status === 403 || list.status === 404) return null;
   if (!list.ok) throw new ReviewError(`Could not list comments: ${await errorText(list, [credential.secret])}`);
   const { results } = (await list.json()) as { results: ResultSummary[] };
@@ -358,7 +373,7 @@ async function publisherRead(
   let decision: ReviewSnapshot["decision"] = null;
   const bodies = await Promise.all(
     results.map(async (summary) => {
-      const response = await fetch(
+      const response = await request(
         `${base}/result/${encodeURIComponent(summary.resultId)}/result.json`,
         { headers },
       );
