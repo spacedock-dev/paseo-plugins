@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { flushCards, showReviewTool } from "./server/card-tool";
+import { flushCards, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
 import { pairSessions } from "./server/pair";
 import { flushPairCards, pairTool } from "./server/pair-tool";
@@ -44,11 +44,12 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pairCheckRpc, ({ sessionId }) => pairSessions.check(sessionId));
   server.handle(pairAgainRpc, ({ sessionId }) => pairSessions.again(sessionId));
 
-  // Every agent gets spacedock_review_show, which puts a Review card in its chat, and
-  // spacedock_review_pair, which puts a pairing card there.
+  // Every agent gets spacedock_review_show, which puts a Review card in its chat, with a short
+  // instruction saying when to call it, and spacedock_review_pair, which puts a pairing card there.
   const pair = pairTool();
   server.addHook("agent.open.before", async ({ request }) => ({
     ...request,
+    appendSystemPrompt: [...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS],
     tools: [...request.tools, showReviewTool, pair],
   }));
   server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {

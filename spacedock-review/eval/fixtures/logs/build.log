@@ -1,0 +1,7 @@
+$ npm run build
+> demo-notes@1.0.0 build
+> tsc -p . && esbuild src/index.ts --bundle --outfile=dist/app.js
+
+src/sync.ts(42,7): error TS2322: Type 'string | undefined' is not assignable to type 'string'.
+src/sync.ts(88,3): warning: unused variable 'retries'
+Build failed with 1 error. Exit code 2.
