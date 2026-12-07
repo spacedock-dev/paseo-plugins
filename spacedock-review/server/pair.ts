@@ -200,15 +200,21 @@ export class PairSessions {
     // Never two rr pair runs for one origin at once. This is the only place a run starts, so every entry
     // point (the tool, the card, Home, "Get a new link") waits here until each earlier run for this origin
     // has exited, after stop()'s SIGTERM-then-SIGKILL. Starts in the meantime share this session.
-    const earlier = [...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin);
-    for (const s of earlier) if (s.ignoring || !LIVE.has(s.state)) this.stop(s);
-    await Promise.all(earlier.map((s) => s.exited));
-    // Cancelled while waiting: nothing was created, so nothing is run.
-    if (session.state !== "starting") return;
+    const rr = await findRr();
+    for (;;) {
+      const earlier = [...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin);
+      for (const s of earlier) if (s.ignoring || !LIVE.has(s.state)) this.stop(s);
+      const running = earlier.filter((s) => s.child && s.child.exitCode === null && s.child.signalCode === null);
+      if (running.length === 0) break;
+      await Promise.all(running.map((s) => s.exited));
+    }
+    // From this check to the spawn there is no await: a session cancelled or replaced during any wait
+    // above never runs rr.
+    if (session.state !== "starting" || this.liveFor(session.origin) !== session) return;
     const args = pairArgs(session.origin);
     let child: ChildProcess;
     try {
-      child = spawn(await findRr(), args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
+      child = spawn(rr, args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
     } catch {
       this.update(session, { state: "unavailable", notice: NOTICE.noRr });
       return;
