@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterSend, type Focus, revealOffset, tapBubble } from "../client/scroll";
+import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "../client/scroll";
 
 // A panel 800 px tall; the composer, when open, takes about 250 px of it.
 const PANEL = 800;
@@ -43,8 +43,42 @@ describe("revealOffset", () => {
     expect(revealOffset({ blockY: 450, blockHeight: 100, viewportHeight: 550, offset: 0, margin: MARGIN })).toBeNull();
     // One pixel hidden: scrolls that pixel plus the margin.
     expect(revealOffset({ blockY: 451, blockHeight: 100, viewportHeight: 550, offset: 0, margin: MARGIN })).toBe(1 + MARGIN);
-    // Scrolled past its top but bottom still visible: nothing moves up or down.
-    expect(revealOffset({ blockY: 100, blockHeight: 300, viewportHeight: 550, offset: 200, margin: MARGIN })).toBeNull();
+    // A passage that exactly fills the view does not move either.
+    expect(revealOffset({ blockY: 200, blockHeight: 550, viewportHeight: 550, offset: 200, margin: MARGIN })).toBeNull();
+  });
+
+  it("scrolls up to a passage cut off above, or left entirely above after a long thread closed", () => {
+    // Top cut off by 100 px: scroll up to its top, MARGIN above it.
+    expect(revealOffset({ blockY: 100, blockHeight: 300, viewportHeight: 550, offset: 200, margin: MARGIN })).toBe(
+      100 - MARGIN,
+    );
+    // Passage A (y=1000) had a 900 px thread open; the reader scrolled to 1700 and tapped passage B
+    // just below it. A's thread closes, so B moves up from y=1960 to y=1060, above the view at 1700.
+    expect(revealOffset({ blockY: 1060, blockHeight: 60, viewportHeight: 550, offset: 1700, margin: MARGIN })).toBe(
+      1060 - MARGIN,
+    );
+  });
+
+  it("never cuts the top of a passage that fits to make room for the margin", () => {
+    // A 545 px passage in a 550 px view, hidden below: only 5 px of margin fit, so its top stays in.
+    const y = revealOffset({ blockY: 1000, blockHeight: 545, viewportHeight: 550, offset: 0, margin: MARGIN })!;
+    expect(y).toBe(1000 + 545 + 5 - 550);
+    expect(y).toBeLessThanOrEqual(1000);
+    // The same, hidden above: its bottom stays in.
+    const up = revealOffset({ blockY: 1000, blockHeight: 545, viewportHeight: 550, offset: 1200, margin: MARGIN })!;
+    expect(up).toBe(1000 - 5);
+    expect(up + 550).toBeGreaterThanOrEqual(1000 + 545);
+  });
+
+  it("shows the top of a passage taller than the view", () => {
+    // Hidden below.
+    expect(revealOffset({ blockY: 1000, blockHeight: 900, viewportHeight: 550, offset: 0, margin: MARGIN })).toBe(1000);
+    // Top visible, bottom cut off.
+    expect(revealOffset({ blockY: 1000, blockHeight: 900, viewportHeight: 550, offset: 700, margin: MARGIN })).toBe(1000);
+    // Hidden above.
+    expect(revealOffset({ blockY: 1000, blockHeight: 900, viewportHeight: 550, offset: 2500, margin: MARGIN })).toBe(1000);
+    // Already filling the view while the reader is inside it: no move.
+    expect(revealOffset({ blockY: 1000, blockHeight: 900, viewportHeight: 550, offset: 1200, margin: MARGIN })).toBeNull();
   });
 
   it("waits for real measurements", () => {
@@ -62,10 +96,22 @@ describe("focus", () => {
   });
 
   it("after Send the passage stays open with its comments shown and the composer closed", () => {
-    const sent = afterSend({ key: "b7", composing: true });
+    const sent = afterSend({ key: "b7", composing: true }, "b7");
     expect(sent).toEqual({ key: "b7", composing: false });
     // Tapping the same bubble again opens the composer, it does not close the passage.
     expect(tapBubble(sent, "b7")).toEqual({ key: "b7", composing: true });
-    expect(afterSend(null as Focus)).toBeNull();
+    expect(afterSend(null as Focus, "b7")).toBeNull();
+  });
+
+  it("a send that finishes after the reader moved to another passage leaves that passage alone", () => {
+    // Sent on b7, then opened b2 and started writing before b7's request finished.
+    const writingB2 = tapBubble({ key: "b7", composing: true }, "b2");
+    expect(isComposing(writingB2, "b7")).toBe(false);
+    expect(isComposing(writingB2, "b2")).toBe(true);
+    expect(afterSend(writingB2, "b7")).toEqual({ key: "b2", composing: true });
+    // Closed everything meanwhile: stays closed.
+    expect(afterSend(null, "b7")).toBeNull();
+    // Still on b7: its composer closes and b7 stays open.
+    expect(isComposing({ key: "b7", composing: true }, "b7")).toBe(true);
   });
 });

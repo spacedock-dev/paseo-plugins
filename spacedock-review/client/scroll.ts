@@ -19,16 +19,27 @@ export interface ScrollFrame {
 }
 
 /**
- * The offset that brings the passage's bottom (and the comments under it) into view with `margin`
- * below it, or null when its bottom is already visible and nothing should move. Only ever scrolls down, by the least needed.
+ * The offset that brings the passage, its comments included, into view, or null when nothing should
+ * move.
+ * - A passage that is fully visible never moves, however little room is left around it.
+ * - A passage that fits but is cut off below scrolls down until its bottom shows; one cut off above
+ *   (or entirely above, as after a long thread above it closed) scrolls up until its top shows.
+ *   Either way `margin` is left beside the edge brought in, but never so much that the other edge is cut.
+ * - A passage taller than the view shows its top, unless it already fills the whole view.
  */
 export function revealOffset({ blockY, blockHeight, viewportHeight, offset, margin }: ScrollFrame): number | null {
   if (viewportHeight <= 0 || blockHeight <= 0) return null;
+  const top = blockY;
   const bottom = blockY + blockHeight;
-  // Fully visible, however little room is left below it: nothing moves.
-  if (bottom <= offset + viewportHeight) return null;
-  // Hidden: bring it in with the margin below it.
-  return Math.max(0, bottom + margin - viewportHeight);
+  const viewBottom = offset + viewportHeight;
+  if (top >= offset && bottom <= viewBottom) return null;
+  if (blockHeight >= viewportHeight) {
+    if (top <= offset && bottom >= viewBottom) return null;
+    return Math.max(0, top);
+  }
+  const room = Math.min(margin, viewportHeight - blockHeight);
+  if (top < offset) return Math.max(0, top - room);
+  return Math.max(0, bottom + room - viewportHeight);
 }
 
 /**
@@ -43,7 +54,16 @@ export function tapBubble(focus: Focus, key: string): Focus {
   return { key, composing: true };
 }
 
-/** After a comment is sent: close the composer but keep the passage open, so its comments, the new one included, stay in view. */
-export function afterSend(focus: Focus): Focus {
-  return focus ? { key: focus.key, composing: false } : null;
+/** Whether `key` is the passage being written on now. */
+export function isComposing(focus: Focus, key: string): boolean {
+  return focus?.key === key && focus.composing;
+}
+
+/**
+ * After a comment on `sentKey` is sent: when that passage is still the one being written on, close
+ * the composer but keep the passage open, so its comments, the new one included, stay in view. When
+ * the reader has moved on to another passage meanwhile, leave that one as it is.
+ */
+export function afterSend(focus: Focus, sentKey: string): Focus {
+  return isComposing(focus, sentKey) ? { key: sentKey, composing: false } : focus;
 }

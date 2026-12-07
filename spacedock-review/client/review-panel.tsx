@@ -15,7 +15,7 @@ import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
-import { afterSend, type Focus, revealOffset, tapBubble } from "./scroll";
+import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
 
@@ -283,8 +283,13 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // Selection, the composer opening or closing, and a new comment arriving after Send.
   useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
 
+  // The focus as of now, for a send that finishes after the reader moved to another passage.
+  const focusNow = useRef<Focus>(null);
+  useEffect(() => {
+    focusNow.current = focus;
+  }, [focus]);
   const comment = useMutation({
-    mutationFn: () =>
+    mutationFn: (_sent: { key: string }) =>
       sendComment({
         shareUrl,
         briefingId: snapshot?.briefingId ?? "",
@@ -292,10 +297,11 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         body,
         name: name ?? snapshot?.reviewerName ?? "",
       }),
-    onSuccess: (result) => {
+    onSuccess: (result, sent) => {
       toast.show(`Comment sent as ${result.as}`, { variant: "success" });
-      setFocus(afterSend);
-      setBody("");
+      // Only the passage that was sent on closes its composer and drops its draft.
+      if (isComposing(focusNow.current, sent.key)) setBody("");
+      setFocus((now) => afterSend(now, sent.key));
       void queryClient.invalidateQueries({ queryKey: ["spacedock-review", shareUrl] });
     },
   });
@@ -391,6 +397,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     const next = tapBubble(focus, block.key);
     if (next) {
       setQuote(defaultQuote(block));
+      // A draft still being sent belongs to the passage it was written on, not to this one.
+      if (comment.isPending && next.key !== focus?.key) setBody("");
       comment.reset();
     }
     setFocus(next);
@@ -580,7 +588,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 icon="Send"
                 primary
                 disabled={comment.isPending || !body.trim() || !quote.trim()}
-                onPress={() => comment.mutate()}
+                onPress={() => comment.mutate({ key: selected.key })}
               />
             </View>
           </View>
