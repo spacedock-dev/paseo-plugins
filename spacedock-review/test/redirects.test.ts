@@ -259,7 +259,7 @@ describe("every request sets a redirect mode", () => {
   });
 });
 
-describe("ESLint allows fetch only in relay.ts and home.ts", () => {
+describe("ESLint allows fetch only in relay.ts and home.ts, in every plugin source file", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const MESSAGE = "Use request() in relay.ts; plugin requests must refuse HTTP redirects.";
 
@@ -282,6 +282,11 @@ describe("ESLint allows fetch only in relay.ts and home.ts", () => {
     ["fetch in a .tsx file", "server/probe.tsx", 'export const probe = () => fetch("https://x.example.test", { redirect: "manual" });\n'],
     ["fetch in a .cts file", "server/probe.cts", 'export const probe = () => fetch("https://x.example.test");\n'],
     ["fetch in index.server.ts", "index.server.ts", "export const probe = (url: string) => fetch(url);\n"],
+    ["fetch in a shared/ helper", "shared/load-json.ts", "export const loadJson = async (url: string) => (await fetch(url)).json();\n"],
+    ["fetch in a client/ file", "client/probe.tsx", "export const probe = (url: string) => fetch(url);\n"],
+    ["fetch in index.client.tsx", "index.client.tsx", "export const probe = (url: string) => globalThis.fetch(url);\n"],
+    ["fetch in a new top-level folder", "lib/probe.ts", "export const probe = (url: string) => fetch(url);\n"],
+    ["fetch in scripts/", "scripts/probe.mjs", "export const probe = (url) => fetch(url);\n"],
     ["fetch in a .mjs file", "server/probe.mjs", 'export const probe = () => self.fetch("https://x.example.test");\n'],
   ])("reports %s", async (_, path, code) => {
     const messages = await lint(path, code);

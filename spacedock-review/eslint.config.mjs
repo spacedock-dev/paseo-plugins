@@ -24,8 +24,9 @@ export default tseslint.config(
   {
     // Every plugin request must refuse HTTP redirects, so only the two files that make requests may call
     // fetch: relay.ts (through its request()) and home.ts. test/redirects.test.ts checks those two calls.
-    // index.server.ts runs in the daemon too, so it is covered like server/.
-    files: ["server/**/*.{ts,tsx,mts,cts,js,mjs,cjs}", "index.server.{ts,tsx,mts,cts,js,mjs,cjs}"],
+    // Covers every source file in the package, shipped or not; only tests and tool config are left out.
+    files: ["**/*.{ts,tsx,mts,cts,js,mjs,cjs}"],
+    ignores: ["test/**", "*.config.{ts,mts,cts,js,mjs,cjs}"],
     rules: {
       "no-restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
       "no-restricted-properties": [
