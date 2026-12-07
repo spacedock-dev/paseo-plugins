@@ -281,6 +281,7 @@ describe("ESLint allows fetch only in relay.ts and home.ts", () => {
     ["window.fetch", "server/nested/probe.cjs", 'module.exports = () => window.fetch("https://x.example.test");\n'],
     ["fetch in a .tsx file", "server/probe.tsx", 'export const probe = () => fetch("https://x.example.test", { redirect: "manual" });\n'],
     ["fetch in a .cts file", "server/probe.cts", 'export const probe = () => fetch("https://x.example.test");\n'],
+    ["fetch in index.server.ts", "index.server.ts", "export const probe = (url: string) => fetch(url);\n"],
     ["fetch in a .mjs file", "server/probe.mjs", 'export const probe = () => self.fetch("https://x.example.test");\n'],
   ])("reports %s", async (_, path, code) => {
     const messages = await lint(path, code);
