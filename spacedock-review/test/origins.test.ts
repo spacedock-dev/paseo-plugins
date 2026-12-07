@@ -38,6 +38,15 @@ function transformBoth(links: Links, text: string) {
     user: user.transform({ item: { type: "user_message", text, messageId: "m1" } as never, phase: "complete" }),
   };
 }
+/** Feeds `paired` to the client the only way it learns it: an event from the daemon's watch. */
+function watchSends(links: Links, paired: string[]) {
+  links.watchPairedOrigins({
+    subscribe: (_contract: unknown, _input: unknown, onEvent: (event: { paired: string[] }) => void) => {
+      onEvent({ paired });
+      return Object.assign(() => {}, { ready: Promise.resolve(), release: async () => {} });
+    },
+  } as never);
+}
 const card = (role: string, text: string, shareUrls: string[]) => ({
   items: [{ type: "plugin", kind: "review-message", version: 1, data: { text, shareUrls, role } }],
 });
@@ -47,7 +56,7 @@ describe("chat messages (client transformers)", () => {
     const links = await loadClient();
     const text = `Have a look at ${REDDIT} later.`;
     expect(transformBoth(links, text)).toEqual({ assistant: undefined, user: undefined });
-    links.setPairedOrigins([PAIRED]);
+    watchSends(links, [PAIRED]);
     expect(transformBoth(links, text)).toEqual({ assistant: undefined, user: undefined });
   });
 
@@ -68,7 +77,7 @@ describe("chat messages (client transformers)", () => {
     expect(paired).toEqual([PAIRED]);
 
     const links = await loadClient();
-    links.setPairedOrigins(paired);
+    watchSends(links, paired);
     const text = `Paired ${PAIRED_SHARE}`;
     expect(transformBoth(links, text)).toEqual({
       assistant: card("assistant", text, [PAIRED_SHARE]),
@@ -232,7 +241,8 @@ describe("case 5: a pairing made while Paseo runs counts without a restart", () 
       workspaceLayout: { open },
     } as never);
     expect(open).toHaveBeenCalledWith({ panelId: "review-panel" }, { placement: { type: "beside" } });
-    expect(links.isReviewLink(PAIRED_SHARE)).toBe(true);
+    // The fresh answer served this command only; chat cards wait for the watch.
+    expect(links.isReviewLink(PAIRED_SHARE)).toBe(false);
   });
 });
 
@@ -281,7 +291,7 @@ describe("a review the service redirects keeps the link that was opened", () => 
       } as never),
     ).rejects.toThrow(message);
     expect(open).not.toHaveBeenCalled();
-    links.setPairedOrigins(await relay.pairedOrigins());
+    watchSends(links, await relay.pairedOrigins());
     expect(links.isReviewLink(url)).toBe(false);
     expect(links.reviewLinkTransformers[0].transform({ item: { type: "assistant_message", text: url } as never, phase: "complete" })).toBeUndefined();
   }
@@ -421,7 +431,7 @@ describe("a link the person types is checked with the daemon, not the client's c
     vi.resetModules();
     const relay = await import("../server/relay");
     const links = await import("../client/links");
-    links.setPairedOrigins(await relay.pairedOrigins());
+    watchSends(links, await relay.pairedOrigins());
     expect(links.isReviewLink(PAIRED_SHARE)).toBe(true);
     await rm(join(rrDir(state.dir), `${encodeURIComponent(PAIRED)}.json`));
     // What the review.origins RPC answers: the daemon's list now.
@@ -473,5 +483,95 @@ describe("a link the person types is checked with the daemon, not the client's c
       workspaceLayout: { open },
     } as never);
     expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the watch is the only writer of the chat list", () => {
+  it("a late answer with the old list does not undo an unpair the watch sent", async () => {
+    const links = await loadClient();
+    // The chat list can be written by nothing but the watch.
+    expect(Object.keys(links).filter((name) => /^set/.test(name))).toEqual([]);
+    let onEvent: ((event: { paired: string[] }) => void) | undefined;
+    links.watchPairedOrigins({
+      subscribe: (_c: unknown, _i: unknown, handler: typeof onEvent) => {
+        onEvent = handler;
+        return Object.assign(() => {}, { ready: Promise.resolve(), release: async () => {} });
+      },
+    } as never);
+    onEvent?.({ paired: [PAIRED] });
+    const text = `See ${PAIRED_SHARE}`;
+    expect(transformBoth(links, text).assistant).toEqual(card("assistant", text, [PAIRED_SHARE]));
+
+    // Home's list (and a typed-link check) asked before the unpair; its answer arrives after it.
+    let answerLate: (value: { paired: string[] }) => void = () => {};
+    const late = new Promise<{ paired: string[] }>((resolve) => (answerLate = resolve));
+    const check = links.checkTypedLink(PAIRED_SHARE, () => late);
+    onEvent?.({ paired: [] }); // the watch sends the unpair
+    answerLate({ paired: [PAIRED] }); // the old list arrives late
+    await expect(check).resolves.toBeUndefined(); // that answer served its own check only
+    expect(links.isReviewLink(PAIRED_SHARE)).toBe(false);
+    expect(transformBoth(links, text)).toEqual({ assistant: undefined, user: undefined });
+  });
+});
+
+describe("a link the URL parser refuses", () => {
+  const BAD = "https://example.test:65536/r/a";
+
+  it("does not stop the message's valid review link from getting its card", async () => {
+    const links = await loadClient();
+    const text = `Broken ${BAD} and good ${PUBLIC_SHARE}`;
+    expect(() => transformBoth(links, text)).not.toThrow();
+    expect(transformBoth(links, text)).toEqual({
+      assistant: card("assistant", text, [PUBLIC_SHARE]),
+      user: card("user", text, [PUBLIC_SHARE]),
+    });
+  });
+
+  it("is not a review link anywhere, and is refused plainly before any request", async () => {
+    const links = await loadClient();
+    expect(links.isReviewLink(BAD)).toBe(false);
+    const { openReview } = await loadRelay();
+    const calls = mockFetch(() => json({}));
+    await expect(openReview(BAD)).rejects.toThrow(REFUSAL);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("the origins watch retries a failed push", () => {
+  it("sends the change again on the next look after a push rejects once", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      const { watchOrigins } = await import("../server/origins");
+      const { ORIGINS_REFRESH_MS } = await import("../shared/review");
+      const sent: string[][] = [];
+      let failNext = false;
+      const push = vi.fn(async (event: { paired: string[] }) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("subscriber busy");
+        }
+        sent.push(event.paired);
+      });
+      const abort = new AbortController();
+      await watchOrigins(push, abort.signal);
+      expect(sent).toEqual([[]]);
+
+      await writeCredential(state.dir, PAIRED);
+      failNext = true;
+      await vi.advanceTimersByTimeAsync(ORIGINS_REFRESH_MS);
+      await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(2), { timeout: 2000, interval: 10 });
+      expect(sent).toEqual([[]]); // the push rejected
+
+      await vi.advanceTimersByTimeAsync(ORIGINS_REFRESH_MS);
+      await vi.waitFor(() => expect(sent).toEqual([[], [PAIRED]]), { timeout: 2000, interval: 10 });
+
+      // Once delivered, no repeat.
+      await vi.advanceTimersByTimeAsync(ORIGINS_REFRESH_MS * 2);
+      expect(push).toHaveBeenCalledTimes(3);
+      abort.abort();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

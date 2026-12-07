@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { hasShareShape, type HomeRow, homeRpc, originsRpc } from "../shared/review";
-import { checkTypedLink, setPairedOrigins } from "./links";
+import { checkTypedLink } from "./links";
 import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, until } from "./ui";
 
 export const HOME_QUERY_KEY = ["spacedock-review", "home"] as const;
@@ -73,11 +73,7 @@ function Row({ look, row, onOpen }: { look: Look; row: HomeRow; onOpen(shareUrl:
 export function HomeView({ look, compact, onOpen }: { look: Look; compact: boolean; onOpen(shareUrl: string): void }) {
   const c = look.theme.colors;
   const listHome = useRpc(homeRpc);
-  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: async () => {
-      const list = await listHome({});
-      setPairedOrigins(list.paired);
-      return list;
-    }, staleTime: 30_000 });
+  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
   const askOrigins = useRpc(originsRpc);
   const [keyword, setKeyword] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);

@@ -1,6 +1,7 @@
 // Which links in chat are review links. The client knows review.spacedock.md, and learns the origins rr
-// on the daemon host is paired with from the daemon: once when the plugin loads, again whenever the
-// daemon sees them change (it looks every ORIGINS_REFRESH_MS), and whenever Home or /review asks.
+// on the daemon host is paired with from the daemon's watch: once when the plugin loads and again whenever
+// the daemon sees them change (it looks every ORIGINS_REFRESH_MS). The watch is the only writer of this
+// list. Links the person types (/review, Home's Open) are checked against a fresh answer of their own.
 import type {
   PluginClientContext,
   PluginClientSlashCommandContribution,
@@ -24,7 +25,8 @@ export function pairedOrigins(): readonly string[] {
   return paired;
 }
 
-export function setPairedOrigins(origins: readonly string[]): void {
+/** Only the watch calls this, so an older answer fetched elsewhere can never overwrite a newer event. */
+function setPairedOrigins(origins: readonly string[]): void {
   paired = [...origins];
 }
 
@@ -89,8 +91,9 @@ export const reviewLinkTransformers: [
  * copy, which can lag a pairing or an unpairing. Throws the plain refusal when the link does not count.
  */
 export async function checkTypedLink(url: string, askDaemon: () => Promise<{ paired: string[] }>): Promise<void> {
-  setPairedOrigins((await askDaemon()).paired);
-  if (!isReviewLink(url)) throw new Error(notReviewOriginMessage(url));
+  // Used for this check only: the chat list stays the watch's.
+  const now = (await askDaemon()).paired;
+  if (!isShareUrl(url, now)) throw new Error(notReviewOriginMessage(url));
 }
 
 /**

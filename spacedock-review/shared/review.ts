@@ -37,18 +37,29 @@ export function hasShareShape(value: string): boolean {
  * on an origin in `paired` (the origins rr on this computer is paired with).
  */
 export function isShareUrl(value: string, paired: readonly string[]): boolean {
-  return hasShareShape(value) && allowedOrigins(paired).has(new URL(value).origin);
+  if (!hasShareShape(value)) return false;
+  // The shape admits some addresses URL refuses (a port above 65535); those are not links.
+  const origin = normalOrigin(value);
+  return origin !== null && allowedOrigins(paired).has(origin);
 }
 
 /** The share links in `text`, in order and without repeats; links on other origins are left out. */
 export function findShareUrls(text: string, paired: readonly string[]): string[] {
   const allowed = allowedOrigins(paired);
-  return [...new Set(text.match(SHARE_URL_PATTERN) ?? [])].filter((url) => allowed.has(new URL(url).origin));
+  return [...new Set(text.match(SHARE_URL_PATTERN) ?? [])].filter((url) => {
+    const origin = normalOrigin(url);
+    return origin !== null && allowed.has(origin);
+  });
 }
 
 /** What the plugin says about a link of the share shape on an origin that does not count. */
 export function notReviewOriginMessage(url: string): string {
-  const host = hasShareShape(url) ? new URL(url).host : url;
+  let host = url;
+  try {
+    if (hasShareShape(url)) host = new URL(url).host;
+  } catch {
+    // Not a valid address after all; name it as given.
+  }
   return (
     `${host} is not a Spacedock Review service this computer knows. ` +
     "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo."

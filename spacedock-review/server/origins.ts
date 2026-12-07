@@ -21,8 +21,13 @@ export async function watchOrigins(
   const timer = setInterval(() => {
     void pairedOrigins().then(async (now) => {
       if (signal.aborted || now.join("\n") === last.join("\n")) return;
-      last = now;
-      await push({ paired: now }).catch(() => {});
+      // Counted as sent only once it was; a failed push is tried again on the next look.
+      await push({ paired: now }).then(
+        () => {
+          last = now;
+        },
+        () => {},
+      );
     });
   }, refreshMs);
   signal.addEventListener("abort", () => clearInterval(timer), { once: true });
