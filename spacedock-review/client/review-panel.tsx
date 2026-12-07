@@ -7,14 +7,15 @@ import {
 } from "@getpaseo/plugin/client";
 import { copyText, Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type LayoutChangeEvent, type ScrollView as NativeScrollView, Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
+import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
 
@@ -237,7 +238,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const queryClient = useQueryClient();
   const toast = useToast();
   const [tab, setTab] = useState<"document" | "comments">("document");
-  const [selected, setSelected] = useState<DocBlock | null>(null);
+  const [focus, setFocus] = useState<Focus>(null);
   const [quote, setQuote] = useState("");
   const [body, setBody] = useState("");
   const [name, setName] = useState<string | null>(null);
@@ -250,9 +251,45 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   });
   const snapshot = query.data;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
+  const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
+  const openCount = selected && snapshot ? commentsOn(selected, snapshot.comments).length : 0;
 
+  // Keeps the open passage's bottom, and its comments, above the composer. The ScrollView's height
+  // (already short of the composer) comes from its layout, the offset from its scroll events, and the
+  // passage's place is measured against the scroll content when needed: a layout event alone misses
+  // a passage that moved without changing size.
+  const scrollRef = useRef<NativeScrollView>(null);
+  const contentRef = useRef<View>(null);
+  const selectedRow = useRef<View>(null);
+  const viewportHeight = useRef(0);
+  const scrollOffset = useRef(0);
+  const reveal = useCallback(() => {
+    const row = selectedRow.current;
+    const content = contentRef.current;
+    if (!row || !content) return;
+    row.measureLayout(content, (_x, blockY, _width, blockHeight) => {
+      const y = revealOffset({
+        blockY,
+        blockHeight,
+        viewportHeight: viewportHeight.current,
+        offset: scrollOffset.current,
+        margin: SPACE.lg,
+      });
+      if (y === null) return;
+      scrollOffset.current = y;
+      scrollRef.current?.scrollTo({ y, animated: true });
+    });
+  }, []);
+  // Selection, the composer opening or closing, and a new comment arriving after Send.
+  useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
+
+  // The focus as of now, for a send that finishes after the reader moved to another passage.
+  const focusNow = useRef<Focus>(null);
+  useEffect(() => {
+    focusNow.current = focus;
+  }, [focus]);
   const comment = useMutation({
-    mutationFn: () =>
+    mutationFn: (_sent: { key: string }) =>
       sendComment({
         shareUrl,
         briefingId: snapshot?.briefingId ?? "",
@@ -260,23 +297,24 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         body,
         name: name ?? snapshot?.reviewerName ?? "",
       }),
-    onSuccess: (result) => {
+    onSuccess: (result, sent) => {
       toast.show(`Comment sent as ${result.as}`, { variant: "success" });
-      setSelected(null);
-      setBody("");
+      // Only the passage that was sent on closes its composer and drops its draft.
+      if (isComposing(focusNow.current, sent.key)) setBody("");
+      setFocus((now) => afterSend(now, sent.key));
       void queryClient.invalidateQueries({ queryKey: ["spacedock-review", shareUrl] });
     },
   });
 
   const go = (url: string) => {
-    setSelected(null);
+    setFocus(null);
     setTab("document");
     setTabState(push(tabState, url));
   };
   const goHome = shareUrl ? () => go(HOME) : undefined;
   const goBack = canGoBack
     ? () => {
-        setSelected(null);
+        setFocus(null);
         setTabState({ ...tabState, history: tabState.history.slice(0, -1) });
       }
     : undefined;
@@ -355,10 +393,15 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     );
   }
 
-  const pick = (block: DocBlock) => {
-    setSelected(block);
-    setQuote(defaultQuote(block));
-    comment.reset();
+  const tap = (block: DocBlock) => {
+    const next = tapBubble(focus, block.key);
+    if (next) {
+      setQuote(defaultQuote(block));
+      // A draft still being sent belongs to the passage it was written on, not to this one.
+      if (comment.isPending && next.key !== focus?.key) setBody("");
+      comment.reset();
+    }
+    setFocus(next);
   };
 
   return (
@@ -376,121 +419,137 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         onNewTab={() => openBeside(snapshot.shareUrl)}
       />
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: SPACE.xxxl }}>
-        <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.md }]}>
-          <Text
-            selectable
-            style={{
-              color: c.foreground,
-              fontSize: layout.compact ? 19 : 22,
-              fontWeight: "700",
-              lineHeight: layout.compact ? 26 : 30,
-              letterSpacing: -0.2,
-            }}
-          >
-            {snapshot.question ?? snapshot.documentName}
-          </Text>
-          <View
-            style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
-          >
-            <DecisionPill look={look} snapshot={snapshot} />
-          </View>
-          <Facts look={look} snapshot={snapshot} />
-          <View
-            style={{ marginTop: SPACE.sm, paddingBottom: SPACE.lg, borderBottomWidth: 1, borderBottomColor: c.border }}
-          >
-            <Segmented
-              look={look}
-              value={tab}
-              onChange={(v) => {
-                setTab(v);
-                if (v === "comments") setSelected(null);
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: SPACE.xxxl }}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          scrollOffset.current = e.nativeEvent.contentOffset.y;
+        }}
+        onLayout={(e: LayoutChangeEvent) => {
+          viewportHeight.current = e.nativeEvent.layout.height;
+          reveal();
+        }}
+      >
+        <View ref={contentRef}>
+          <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.md }]}>
+            <Text
+              selectable
+              style={{
+                color: c.foreground,
+                fontSize: layout.compact ? 19 : 22,
+                fontWeight: "700",
+                lineHeight: layout.compact ? 26 : 30,
+                letterSpacing: -0.2,
               }}
-              options={[
-                { value: "document", label: "Document" },
-                { value: "comments", label: `Comments ${snapshot.comments.length}` },
-              ]}
-            />
-          </View>
-        </View>
-
-        {tab === "document" ? (
-          <View style={[column, { paddingTop: SPACE.sm }]}>
-            {blocks.map((block) => {
-              const on = commentsOn(block, snapshot.comments);
-              const isSelected = selected?.key === block.key;
-              return (
-                <View
-                  key={block.key}
-                  style={{
-                    flexDirection: "row",
-                    borderRadius: 8,
-                    paddingLeft: SPACE.md,
-                    marginLeft: -SPACE.md,
-                    paddingVertical: SPACE.xs,
-                    marginVertical: 2,
-                    backgroundColor: isSelected ? look.brand.selection : "transparent",
-                    borderLeftWidth: 3,
-                    borderLeftColor: isSelected ? look.brand.accent : "transparent",
-                  }}
-                >
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    {block.kind === "heading" ? (
-                      <Heading look={look} source={block.source} />
-                    ) : (
-                      <Markdown>{block.source}</Markdown>
-                    )}
-                    {isSelected && on.length > 0 ? (
-                      <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
-                        {on.map((cm, i) => (
-                          <CommentCard key={cm.id ?? i} look={look} comment={cm} />
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                  <Gutter
-                    look={look}
-                    count={on.length}
-                    selected={isSelected}
-                    onPress={() => (isSelected ? setSelected(null) : pick(block))}
-                  />
-                </View>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={[column, { paddingTop: SPACE.xl, gap: SPACE.md }]}>
-            <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-              {snapshot.commentSource === "publisher"
-                ? "Every reviewer's comments. This computer published this review."
-                : "Your comments, and others' when the owner shares them."}
+            >
+              {snapshot.question ?? snapshot.documentName}
             </Text>
-            {snapshot.publisherReadError ? (
-              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-                {`Could not list every comment: ${snapshot.publisherReadError}`}
-              </Text>
-            ) : null}
-            {snapshot.comments.length === 0 ? (
-              <Text style={{ color: c.foreground, fontSize: 13 }}>
-                {snapshot.publisherReadError ? "No comments visible in this session." : "No comments yet."}
-              </Text>
-            ) : null}
-            {snapshot.comments.map((cm, i) => (
-              <CommentCard key={cm.id ?? i} look={look} comment={cm} />
-            ))}
-            {snapshot.decision?.reason ? (
-              <View
-                style={{ borderWidth: 1, borderColor: look.brand.accent, borderRadius: 10, padding: 14, gap: SPACE.xs }}
-              >
-                <Text style={{ color: look.brand.ink, fontWeight: "700", fontSize: 12.5 }}>Owner's reason</Text>
-                <Text style={{ color: c.foreground, fontSize: 13.5 }}>{snapshot.decision.reason}</Text>
-              </View>
-            ) : null}
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
+            >
+              <DecisionPill look={look} snapshot={snapshot} />
+            </View>
+            <Facts look={look} snapshot={snapshot} />
+            <View
+              style={{ marginTop: SPACE.sm, paddingBottom: SPACE.lg, borderBottomWidth: 1, borderBottomColor: c.border }}
+            >
+              <Segmented
+                look={look}
+                value={tab}
+                onChange={(v) => {
+                  setTab(v);
+                  if (v === "comments") setFocus(null);
+                }}
+                options={[
+                  { value: "document", label: "Document" },
+                  { value: "comments", label: `Comments ${snapshot.comments.length}` },
+                ]}
+              />
+            </View>
           </View>
-        )}
+
+          {tab === "document" ? (
+            <View style={[column, { paddingTop: SPACE.sm }]}>
+              {blocks.map((block) => {
+                const on = commentsOn(block, snapshot.comments);
+                const isSelected = selected?.key === block.key;
+                return (
+                  <View
+                    key={block.key}
+                    ref={isSelected ? selectedRow : undefined}
+                    onLayout={isSelected ? reveal : undefined}
+                    style={{
+                      flexDirection: "row",
+                      borderRadius: 8,
+                      paddingLeft: SPACE.md,
+                      marginLeft: -SPACE.md,
+                      paddingVertical: SPACE.xs,
+                      marginVertical: 2,
+                      backgroundColor: isSelected ? look.brand.selection : "transparent",
+                      borderLeftWidth: 3,
+                      borderLeftColor: isSelected ? look.brand.accent : "transparent",
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      {block.kind === "heading" ? (
+                        <Heading look={look} source={block.source} />
+                      ) : (
+                        <Markdown>{block.source}</Markdown>
+                      )}
+                      {isSelected && on.length > 0 ? (
+                        <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
+                          {on.map((cm, i) => (
+                            <CommentCard key={cm.id ?? i} look={look} comment={cm} />
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                    <Gutter
+                      look={look}
+                      count={on.length}
+                      selected={isSelected}
+                      onPress={() => tap(block)}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            <View style={[column, { paddingTop: SPACE.xl, gap: SPACE.md }]}>
+              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                {snapshot.commentSource === "publisher"
+                  ? "Every reviewer's comments. This computer published this review."
+                  : "Your comments, and others' when the owner shares them."}
+              </Text>
+              {snapshot.publisherReadError ? (
+                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                  {`Could not list every comment: ${snapshot.publisherReadError}`}
+                </Text>
+              ) : null}
+              {snapshot.comments.length === 0 ? (
+                <Text style={{ color: c.foreground, fontSize: 13 }}>
+                  {snapshot.publisherReadError ? "No comments visible in this session." : "No comments yet."}
+                </Text>
+              ) : null}
+              {snapshot.comments.map((cm, i) => (
+                <CommentCard key={cm.id ?? i} look={look} comment={cm} />
+              ))}
+              {snapshot.decision?.reason ? (
+                <View
+                  style={{ borderWidth: 1, borderColor: look.brand.accent, borderRadius: 10, padding: 14, gap: SPACE.xs }}
+                >
+                  <Text style={{ color: look.brand.ink, fontWeight: "700", fontSize: 12.5 }}>Owner's reason</Text>
+                  <Text style={{ color: c.foreground, fontSize: 13.5 }}>{snapshot.decision.reason}</Text>
+                </View>
+              ) : null}
+            </View>
+          )}
+        </View>
       </ScrollView>
 
-      {selected ? (
+      {selected && focus?.composing ? (
         <View
           style={{
             borderTopWidth: 1,
@@ -522,14 +581,14 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 onChangeText={setName}
                 accessibilityLabel="Comment as"
               />
-              <Button look={look} label="Cancel" onPress={() => setSelected(null)} />
+              <Button look={look} label="Cancel" onPress={() => setFocus(null)} />
               <Button
                 look={look}
                 label={comment.isPending ? "Sending…" : "Send"}
                 icon="Send"
                 primary
                 disabled={comment.isPending || !body.trim() || !quote.trim()}
-                onPress={() => comment.mutate()}
+                onPress={() => comment.mutate({ key: selected.key })}
               />
             </View>
           </View>
