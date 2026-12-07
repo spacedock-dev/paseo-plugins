@@ -18,7 +18,7 @@ import {
   type ReviewComment,
   type ReviewSnapshot,
 } from "../shared/review";
-import { commentsOn, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
+import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
@@ -305,7 +305,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const snapshot = query.data;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
   const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
-  const openCount = selected && snapshot ? commentsOn(selected, snapshot.comments).length : 0;
+  // Worked out once per document and comment list, not on every keystroke in the composer.
+  const listed = useMemo(() => commentsByBlock(blocks, snapshot?.comments ?? []), [blocks, snapshot?.comments]);
+  const openCount = selected ? (listed.get(selected.key)?.length ?? 0) : 0;
   const problem = useMemo(() => (selected ? quoteProblem(blocks, selected, quote) : null), [selected, blocks, quote]);
   const quoteTooLong = problem === "too-long";
   const notPlaced = problem === "not-placed";
@@ -536,7 +538,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
           {tab === "document" ? (
             <View style={[column, { paddingTop: SPACE.sm }]}>
               {blocks.map((block) => {
-                const on = commentsOn(block, snapshot.comments);
+                const on = listed.get(block.key) ?? [];
                 const isSelected = selected?.key === block.key;
                 return (
                   <View

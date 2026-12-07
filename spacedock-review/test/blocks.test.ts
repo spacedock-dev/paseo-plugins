@@ -94,9 +94,9 @@ describe("defaultQuote", () => {
   });
 
   it("quotes the whole body of mermaid and code blocks, as Review Web does", () => {
-    expect(defaultQuote(block("```mermaid\ngraph TD\nA-->B\n```", "mermaid", "Flow"))).toBe("graph TD\nA-->B");
-    expect(defaultQuote(block("```\ncode\n```", "code", "Setup"))).toBe("code");
-    expect(defaultQuote(block("```\ncode\n```", "code", null))).toBe("code");
+    expect(defaultQuote(splitBlocks("## Flow\n```mermaid\ngraph TD\nA-->B\n```")[1])).toBe("graph TD\nA-->B");
+    expect(defaultQuote(splitBlocks("```\ncode\n```")[0])).toBe("code");
+    expect(defaultQuote({ ...block("```\ncode\n```", "code", null), closed: true })).toBe("code");
   });
 
   it("quotes a heading block's own text", () => {

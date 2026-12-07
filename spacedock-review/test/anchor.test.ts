@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   anchorText,
+  commentsByBlock,
   commentsOn,
   defaultQuote,
   fenceBody,
@@ -139,7 +140,7 @@ describe("comment on a table row", () => {
   it("lists a row comment, widened or not, under its table", () => {
     const blocks = splitBlocks("| Q | A |\n|---|---|\n| Yes | No |\n| y | Yes |\n| Yes | No |\n\nAfter.");
     const comments = [{ quote: "y Yes\nYes No" }, { quote: "Yes No" }, { quote: "After." }];
-    expect(commentsOn(blocks[0], comments)).toEqual(comments.slice(0, 2));
+    expect(commentsOn(blocks, blocks[0], comments)).toEqual(comments.slice(0, 2));
   });
 });
 
@@ -175,9 +176,12 @@ describe("comment on a whole diagram or code block", () => {
     // source as its quote, with any label in the body, so it lists there too.
     const mine = { quote: exact, body: "Too many steps." };
     const fromWeb = { quote: `${mermaid}\n`, body: 'Diagram label "Ship": why here?' };
-    expect(commentsOn(diagram, [mine, fromWeb])).toEqual([mine, fromWeb]);
-    expect(blocks.filter((b) => b !== diagram && commentsOn(b, [mine]).length > 0)).toEqual([]);
-    expect(commentsOn(diagram, [{ quote: "graph TD" }])).toEqual([]);
+    expect(commentsOn(blocks, diagram, [mine, fromWeb])).toEqual([mine, fromWeb]);
+    expect(blocks.filter((b) => b !== diagram && commentsOn(blocks, b, [mine]).length > 0)).toEqual([]);
+    // A part of the source that occurs once in the document lists under the diagram too (review F5);
+    // "B" alone occurs many times, so it lists nowhere as a diagram comment.
+    expect(commentsOn(blocks, diagram, [{ quote: "graph TD" }])).toHaveLength(1);
+    expect(commentsOn(blocks, diagram, [{ quote: "B" }])).toEqual([]);
   });
 
   it("case 6: a ts code block does the same", () => {
@@ -191,7 +195,7 @@ describe("comment on a whole diagram or code block", () => {
     expect(defaultQuote(block)).toBe(code);
     expect(quoteProblem(blocks, block, code)).toBeNull();
     expect(webMatches(web, code)).toHaveLength(1);
-    expect(commentsOn(block, [{ quote: code }])).toHaveLength(1);
+    expect(commentsOn(blocks, block, [{ quote: code }])).toHaveLength(1);
   });
 
   it("case 6: a body of 4001 characters is refused, not cut", () => {
@@ -258,10 +262,10 @@ describe("case 7: paragraph and heading comments are unchanged", () => {
   const blocks = splitBlocks("# Title\n\nDo it. Then **stop** here.\n\n- one\n- two");
 
   it("lists them as before and never warns about them", () => {
-    expect(commentsOn(blocks[1], [{ quote: "Then stop here." }, { quote: "nope" }])).toEqual([
+    expect(commentsOn(blocks, blocks[1], [{ quote: "Then stop here." }, { quote: "nope" }])).toEqual([
       { quote: "Then stop here." },
     ]);
-    expect(commentsOn(blocks[0], [{ quote: "Title" }])).toHaveLength(1);
+    expect(commentsOn(blocks, blocks[0], [{ quote: "Title" }])).toHaveLength(1);
     // A paragraph quote that repeats is left as it always was: no warning.
     expect(quoteProblem(blocks, blocks[2], "o")).toBeNull();
   });
@@ -274,5 +278,74 @@ describe("quoteMatchCount", () => {
     expect(quoteMatchCount("ab", "a b")).toBe(0);
     expect(quoteMatchCount("x", "")).toBe(0);
     expect(quoteMatchCount("😀 a 😀 a", "😀 a")).toBe(2);
+  });
+});
+
+describe("review round 1", () => {
+  it("F1: a row has the header's number of cells, extra ones dropped and missing ones empty", () => {
+    const md = "| H1 | H2 |\n|---|---|\n| A | B | C |\n| D |";
+    const blocks = splitBlocks(md);
+    expect(tableRows(blocks[0])).toEqual(["H1 H2", "A B", "D "]);
+    expect(anchorText(blocks)).toBe("H1 H2\nA B\nD ");
+    expect(rowQuote(blocks, blocks[0], 1)).toEqual({ exact: "A B", placed: true });
+    expect(rowQuote(blocks, blocks[0], 2)).toEqual({ exact: "D", placed: true });
+  });
+
+  it("F2: widening the last of 500 identical rows scans the document once", () => {
+    const md = `| Q | A |\n|---|---|\n${"| x | y |\n".repeat(500)}`;
+    // Warm up on a copy first, so the timing below measures the work and not the first compile.
+    const warm = splitBlocks(md);
+    rowQuote(warm, warm[0], 500);
+    const blocks = splitBlocks(md);
+    const started = performance.now();
+    const quote = rowQuote(blocks, blocks[0], 500);
+    const took = performance.now() - started;
+    expect(quote.placed).toBe(true);
+    // All 500 rows together occur once, so the header is not needed.
+    expect(quote.exact).toBe(Array(500).fill("x y").join("\n"));
+    expect(quoteMatchCount(anchorText(blocks), quote.exact)).toBe(1);
+    // It took about 310 ms before; scanning once it takes a few (about 5 ms here, parsing included).
+    expect(took).toBeLessThan(100);
+  });
+
+  it("F3: entities in headings and paragraphs count as Web shows them; their quotes stay as before", () => {
+    const md = "# &copy;\n\n| A |\n|---|\n| © |";
+    const blocks = splitBlocks(md);
+    expect(anchorText(blocks)).toBe("©\nA\n©");
+    expect(rowQuote(blocks, blocks[1], 1)).toEqual({ exact: "A\n©", placed: true });
+    expect(defaultQuote(blocks[0])).toBe("&copy;");
+    expect(anchorText(splitBlocks("Fish &amp; chips, \\*not\\* `&amp;`."))).toBe("Fish & chips, *not* &amp;.");
+  });
+
+  it("F4: an unclosed fence keeps its last line and its trailing spaces", () => {
+    expect(fenceBody(splitBlocks("```\ncode\n~~~")[0])).toBe("code\n~~~");
+    expect(fenceBody(splitBlocks("```\ncode  ")[0])).toBe("code  ");
+    expect(fenceBody(splitBlocks("```\ncode  \n")[0])).toBe("code  ");
+    // A fence line with an info string, or a shorter one, does not close it.
+    expect(fenceBody(splitBlocks("````\n```ts\n```\nx")[0])).toBe("```ts\n```\nx");
+    expect(splitBlocks("```\na\n```  \nafter").map((b) => b.kind)).toEqual(["code", "text"]);
+  });
+
+  it("F5: a part of a code block that occurs once is listed under that block", () => {
+    const blocks = splitBlocks("Intro.\n\n```ts\nlet pear = 3;\nlet fig = 4;\n```\n\nlet pear = 3; again");
+    const part = { quote: " let fig = 4; " };
+    const twice = { quote: "let pear = 3;" };
+    const listed = commentsByBlock(blocks, [part, twice]);
+    expect(listed.get(blocks[1].key)).toEqual([part]);
+    expect(listed.get(blocks[2].key)).toEqual([twice]);
+  });
+
+  it("F6: block text is worked out once per block, and comments once per list", () => {
+    const blocks = splitBlocks("| a | b |\n|---|---|\n| c | d |");
+    expect(tableRows(blocks[0])).toBe(tableRows(blocks[0]));
+    const comments = Array.from({ length: 200 }, (_, i) => ({ quote: i % 2 ? "c d" : "zzz" }));
+    const listed = commentsByBlock(blocks, comments);
+    expect(listed.get(blocks[0].key)).toHaveLength(100);
+  });
+
+  it("F7: decoded text and private-use characters never read as a code-span placeholder", () => {
+    expect(inlineText("&#xE000;0&#xE001; and `c`")).toBe("\ue0000\ue001 and c");
+    expect(inlineText("\ue0000\ue001 `c`")).toBe("\ue0000\ue001 c");
+    expect(inlineText("`\ue0000\ue001` \\&copy;")).toBe("\ue0000\ue001 &copy;");
   });
 });
