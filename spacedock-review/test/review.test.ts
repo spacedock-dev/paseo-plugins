@@ -133,6 +133,7 @@ describe("schemas", () => {
     publisherAccess: false,
     commentSource: "session",
     publisherReadError: null,
+    decideUrl: null,
     comments: [
       {
         id: null,

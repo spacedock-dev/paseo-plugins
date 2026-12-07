@@ -21,7 +21,9 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 - **Read**: the document, its question, version and the owner's decision state.
 - **Comment**: press the speech bubble beside a passage, adjust the quote, write the comment and send it. Comments are sent as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it). The name is self-declared and not verified.
 - **See comments**: your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
-- **Decide**: not inline. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link. The tab shows the decision once it is made.
+- **Decide**: on the signed-in page, never in the plugin. When this computer's `rr` device published the review, the view shows one button, **Decide on the page**. It opens the owner's decision link (the share link plus `#decide`) in your browser, where Spacedock Review opens its Finish step with nothing chosen. You pick the decision and type the reason there, signed in as the owner. After you decide, the view shows the decision at its next refresh. Anyone else sees "Only the owner decides; pair this computer to decide here." instead of a button.
+
+  Why the plugin does not decide: the `rr` device key on this computer can be read and used by every process of your user, including the agents whose work is waiting for your decision. If the key could decide, an agent could approve its own work. So the device key only publishes and reads; it never decides. For the same reason the plugin never signs in: a session it held would sit beside the key, where agents could use it too. The decision is your press on Spacedock Review's page, in your own signed-in browser.
 
 ## Data and access
 
