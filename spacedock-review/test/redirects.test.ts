@@ -111,14 +111,56 @@ describe("an HTTP redirect is refused, not followed", () => {
     },
   );
 
-  it("Home's briefings list: a redirect sets listError and is not followed", async () => {
+  it.each([
+    ["with a Location", () => httpRedirect(ELSEWHERE)],
+    ["without a Location", () => new Response(JSON.stringify({ error: "moved" }), { status: 307 })],
+  ])("Home's briefings list: a 307 %s sets listError to the refusal and is not followed", async (_, answer) => {
     await writeCredential(state.dir, ORIGIN, { deviceId: "dev_1", secret: "sec_1" });
     vi.resetModules();
     const { listHome } = await import("../server/home");
-    const calls = serve(() => httpRedirect(ELSEWHERE));
-    expect((await listHome()).listError).toBe("fetch failed");
+    const calls = serve(answer);
+    expect((await listHome()).listError).toBe(REFUSED);
     expect(calls.map((c) => c.url)).toEqual([`${ORIGIN}/api/briefings`]);
-    expect(calls[0].redirect).toBe("error");
+    expect(calls[0].redirect).toBe("manual");
+  });
+
+  it("publisher result bodies: a refused redirect wins over another failure that comes first", async () => {
+    await writeCredential(state.dir, ORIGIN, { deviceId: "dev_1", secret: "sec_1" });
+    const { openReview } = await loadRelay();
+    const base = `${ORIGIN}/api/briefing/briefing:abc123`;
+    let jsonFailed = false;
+    const calls = serve((call) => {
+      if (call.method === "POST") return entered();
+      if (call.url === `${base}/results`) {
+        return json({
+          results: [
+            { resultId: "r1", receivedAt: "2026-12-01T11:00:00Z" },
+            { resultId: "r2", receivedAt: "2026-12-01T12:00:00Z", owner: true },
+          ],
+        });
+      }
+      if (call.url.endsWith("/result/r1/result.json")) {
+        jsonFailed = true;
+        return new Response("not json", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return httpRedirect(ELSEWHERE);
+    });
+    // r2's redirect answers only after r1's body has failed to parse.
+    const inner = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        if (String(input).endsWith("/result/r2/result.json")) {
+          while (!jsonFailed) await new Promise((done) => setTimeout(done, 1));
+          await new Promise((done) => setTimeout(done, 10));
+        }
+        return inner(input, init);
+      }),
+    );
+    const snap = await openReview(SHARE);
+    expect(snap.commentSource).toBe("session");
+    expect(snap.publisherReadError).toBe(REFUSED);
+    expectOnly(calls, ORIGIN);
   });
 
   it("the service's own redirect in its answer is still followed once; an HTTP redirect at the target is not", async () => {
@@ -205,8 +247,8 @@ const missingIn = (found: Array<{ file: string } & FetchCall>) =>
 describe("every request sets a redirect mode", () => {
   it("lists each fetch( call in server/ and requires a top-level redirect: \"manual\" or \"error\"", async () => {
     const found = await scanDir(fileURLToPath(new URL("../server/", import.meta.url)));
-    // relay.ts's request() and home.ts's briefings list are the only two; a new one is checked too.
-    expect(found.map((f) => f.file)).toEqual(expect.arrayContaining(["home.ts", "relay.ts"]));
+    // relay.ts's request() is the only one; a new one is checked too.
+    expect(found.map((f) => f.file)).toEqual(expect.arrayContaining(["relay.ts"]));
     expect(missingIn(found)).toEqual([]);
   });
 
@@ -259,7 +301,7 @@ describe("every request sets a redirect mode", () => {
   });
 });
 
-describe("ESLint allows fetch only in relay.ts and home.ts, in every plugin source file", () => {
+describe("ESLint allows fetch only in relay.ts, in every plugin source file", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const MESSAGE = "Use request() in relay.ts; plugin requests must refuse HTTP redirects.";
 
@@ -300,10 +342,15 @@ describe("ESLint allows fetch only in relay.ts and home.ts, in every plugin sour
     expect(await lint(path, "export const probe = (url) => fetch(url);\n")).toEqual([]);
   }, 30_000);
 
-  it.each(["server/relay.ts", "server/home.ts"])("allows a request in %s", async (path) => {
-    const code =
-      'export async function request(url: string, init: RequestInit): Promise<Response> {\n' +
-      '  return fetch(url, { ...init, redirect: "manual" });\n}\n';
-    expect(await lint(path, code)).toEqual([]);
+  const requestCode =
+    'export async function request(url: string, init: RequestInit): Promise<Response> {\n' +
+    '  return fetch(url, { ...init, redirect: "manual" });\n}\n';
+
+  it("allows request() in server/relay.ts", async () => {
+    expect(await lint("server/relay.ts", requestCode)).toEqual([]);
+  }, 30_000);
+
+  it("reports the same code in server/home.ts, which now uses request()", async () => {
+    expect(await lint("server/home.ts", requestCode)).toEqual([expect.stringContaining(MESSAGE)]);
   }, 30_000);
 });

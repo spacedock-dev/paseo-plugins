@@ -201,12 +201,12 @@ interface RoomRead {
 }
 
 /**
- * Every request to a Review service goes through here. An HTTP redirect (3xx) is refused with an error,
+ * Every request to a Review service goes through here, Home's briefings list included. An HTTP redirect (3xx) is refused with an error,
  * never followed, so a request and what it carries (a comment, the session cookie and CSRF token, the
  * device credential) reach only the address it was made for. The service's own redirect, in its `enter`
  * answer, is a JSON field and is handled in `enter`.
  */
-async function request(url: string, init: RequestInit): Promise<Response> {
+export async function request(url: string, init: RequestInit): Promise<Response> {
   const response = await fetch(url, { ...init, redirect: "manual" });
   if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
     await response.body?.cancel().catch(() => undefined);
@@ -374,7 +374,7 @@ async function publisherRead(
   const { results } = (await list.json()) as { results: ResultSummary[] };
   const comments: ReviewComment[] = [];
   let decision: ReviewSnapshot["decision"] = null;
-  const bodies = await Promise.all(
+  const settled = await Promise.allSettled(
     results.map(async (summary) => {
       const response = await request(
         `${base}/result/${encodeURIComponent(summary.resultId)}/result.json`,
@@ -384,6 +384,10 @@ async function publisherRead(
       return { summary, result: (await response.json()) as StoredResult };
     }),
   );
+  // A refused redirect wins over any other failure, so the reader is told about it whatever failed first.
+  const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [entry.reason as unknown] : []));
+  if (failures.length) throw failures.find((reason) => reason instanceof RedirectRefused) ?? failures[0];
+  const bodies = settled.map((entry) => (entry.status === "fulfilled" ? entry.value : null));
   for (const entry of bodies) {
     if (!entry) continue;
     const { summary, result } = entry;

@@ -143,7 +143,7 @@ async function check(kind, entry, platform) {
     }
   }
   const local = inputs.filter((i) => !i.startsWith("node_modules/"));
-  // Only relay.ts's request() and home.ts may make requests, and ESLint enforces that only on the files its
+  // Only relay.ts's request() may make requests, and ESLint enforces that only on the files its
   // fetch ban lints. Every bundled file must be one of them, or a fetch in it would ship unchecked.
   for (const input of local) {
     const reason = fetchBanGap(input);

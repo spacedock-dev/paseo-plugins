@@ -37,7 +37,7 @@ export default tseslint.config(
   },
   {
     // Every plugin request must refuse HTTP redirects, so only the two files that make requests may call
-    // fetch: relay.ts (through its request()) and home.ts. test/redirects.test.ts checks those two calls.
+    // fetch: relay.ts, in its request(), which every other request goes through. test/redirects.test.ts checks it.
     // Covers every source file in the package, shipped or not; only tests and the tool config files are left out.
     files: [`**/*.{${FETCH_BAN.extensions.join(",")}}`],
     ignores: [`${FETCH_BAN.testDir}**`, ...FETCH_BAN.toolConfig],
@@ -50,7 +50,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["server/relay.ts", "server/home.ts"],
+    files: ["server/relay.ts"],
     rules: { "no-restricted-globals": "off", "no-restricted-properties": "off" },
   },
   {
