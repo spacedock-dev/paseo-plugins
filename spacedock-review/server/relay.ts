@@ -3,15 +3,34 @@
 // Room session cookie and CSRF token, and the device secret. None of them is logged, returned to
 // the client, or put in an error message.
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ReviewComment, ReviewSnapshot } from "../shared/review";
-import { isShareUrl, linkRefusalIn, refusalMessage } from "../shared/review";
+import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
 
+/**
+ * One review's Room session, stored under the share link the person opened. When the service redirected
+ * that link, `target` is where the Room really is: requests for the review go there. `target` is never
+ * accepted as a link of its own.
+ */
 interface RoomSession {
   cookie: string;
   csrf: string;
+  target?: string;
+}
+
+/** A stored entry as this version writes it, or null. Anything else (an older shape) is dropped. */
+function sessionOf(link: string, value: unknown): RoomSession | null {
+  if (!value || typeof value !== "object") return null;
+  if (Object.keys(value).some((key) => key !== "cookie" && key !== "csrf" && key !== "target")) return null;
+  const { cookie, csrf, target } = value as Record<string, unknown>;
+  if (typeof cookie !== "string" || typeof csrf !== "string") return null;
+  if (target === undefined) return { cookie, csrf };
+  if (typeof target !== "string" || !hasShareShape(target) || !hasShareShape(link)) return null;
+  // A redirect keeps the share id; a target with another one is not this review's.
+  if (new URL(target).pathname !== new URL(link).pathname) return null;
+  return { cookie, csrf, target };
 }
 
 // Paths are computed per call so XDG_STATE_HOME is read when they are used, not at import.
@@ -33,13 +52,42 @@ export function rrCredentialDir(): string {
   return join(stateHome(), "subspace", "relay");
 }
 
+/**
+ * The Review origins rr on this computer is paired with: one credential file per origin. Read from disk
+ * on every call, so a pairing made while Paseo runs counts at once.
+ */
+export async function pairedOrigins(): Promise<string[]> {
+  try {
+    const entries = await readdir(rrCredentialDir(), { withFileTypes: true });
+    return entries
+      // A credential is a regular file; a folder or link with such a name pairs nothing.
+      .filter((e) => e.isFile() && e.name.endsWith(".json"))
+      .map((e) => e.name)
+      .map((n) => {
+        try {
+          return decodeURIComponent(n.slice(0, -5));
+        } catch {
+          return "";
+        }
+      })
+      .filter((o) => /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?$/.test(o))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 let sessions: Map<string, RoomSession> | null = null;
 
 async function loadSessions(): Promise<Map<string, RoomSession>> {
   if (sessions) return sessions;
   try {
-    const raw = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, RoomSession>;
-    sessions = new Map(Object.entries(raw));
+    const raw = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, unknown>;
+    sessions = new Map();
+    for (const [link, value] of Object.entries(raw ?? {})) {
+      const session = sessionOf(link, value);
+      if (session) sessions.set(link, session);
+    }
   } catch {
     sessions = new Map();
   }
@@ -58,10 +106,25 @@ async function saveSessions(): Promise<void> {
 
 export class ReviewError extends Error {}
 
-function shareParts(shareUrl: string): { origin: string; url: string } {
+/**
+ * True when `url` is a share link the plugin may act on now: on review.spacedock.md, or on an origin with
+ * an rr credential file now. Nothing saved by this plugin changes the answer.
+ */
+export async function countsNow(url: string): Promise<boolean> {
+  return hasShareShape(url) && isShareUrl(url, await pairedOrigins());
+}
+
+/** The share link as given (fragment dropped); refused, before any request, unless it counts now. */
+async function checkedLink(shareUrl: string): Promise<string> {
   const url = shareUrl.trim().replace(/#.*$/, "");
-  if (!isShareUrl(url)) throw new ReviewError("That is not a Spacedock Review share link.");
-  return { origin: new URL(url).origin, url };
+  if (!hasShareShape(url)) throw new ReviewError("That is not a Spacedock Review share link.");
+  if (!(await countsNow(url))) throw new ReviewError(notReviewOriginMessage(url));
+  return url;
+}
+
+/** Where a review's Room requests go: its redirect target when it has one, else the link itself. */
+function roomUrl(link: string, held: RoomSession | undefined): string {
+  return held?.target ?? link;
 }
 
 /** `text` with every credential in `secrets` replaced, for text that may go into an error message. */
@@ -134,17 +197,25 @@ interface RoomRead {
   feedbackSharing?: { peersAvailable?: boolean };
 }
 
-async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: string; origin: string }> {
-  let { origin, url } = shareParts(shareUrl);
+/**
+ * Enters the Room of the review `shareUrl` names. Returns the link (the review's identity, as given) and
+ * the origin its Room is at, which differs after a redirect.
+ */
+async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; link: string; origin: string }> {
+  const link = await checkedLink(shareUrl);
   const store = await loadSessions();
+  const held = store.get(link);
+  let url = roomUrl(link, held);
   for (let hop = 0; hop < 2; hop += 1) {
-    const held = store.get(url);
+    const origin = new URL(url).origin;
+    // The cookie goes only to the address it was issued for.
+    const sent = held && url === roomUrl(link, held) ? held : undefined;
     const response = await fetch(url, {
       method: "POST",
       headers: {
         Origin: origin,
         "Content-Type": "application/json",
-        ...(held ? { Cookie: held.cookie } : {}),
+        ...(sent ? { Cookie: sent.cookie } : {}),
       },
       body: JSON.stringify({ action: "enter" }),
     });
@@ -155,40 +226,42 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; url: stri
     if (response.status === 429) {
       const wait = response.headers.get("retry-after");
       throw new ReviewError(
-        `Review refused a new session: ${await errorText(response, sessionSecrets(held))}${wait ? ` (retry in ${wait}s)` : ""}`,
+        `Review refused a new session: ${await errorText(response, sessionSecrets(sent))}${wait ? ` (retry in ${wait}s)` : ""}`,
       );
     }
     if (!response.ok) {
-      throw new ReviewError(`Could not open the review: ${await errorText(response, sessionSecrets(held))}`);
+      throw new ReviewError(`Could not open the review: ${await errorText(response, sessionSecrets(sent))}`);
     }
     const answer = (await response.json()) as EnterAnswer;
     if (answer.redirect) {
-      origin = new URL(answer.redirect).origin;
-      url = `${origin}${new URL(url).pathname}`;
+      url = `${new URL(answer.redirect).origin}${new URL(link).pathname}`;
       continue;
     }
     const setCookie = response.headers
       .getSetCookie()
       .find((value) => value.startsWith("relay_room_session="));
-    const cookie = setCookie ? setCookie.split(";")[0] : held?.cookie;
+    const cookie = setCookie ? setCookie.split(";")[0] : sent?.cookie;
     if (!cookie) throw new ReviewError("Review did not start a session.");
-    store.set(url, { cookie, csrf: answer.csrfToken });
+    // Stored under the link the person opened; a redirect target is only where its requests go.
+    store.set(link, { cookie, csrf: answer.csrfToken, ...(url === link ? {} : { target: url }) });
     await saveSessions();
-    return { answer, url, origin };
+    return { answer, link, origin };
   }
   throw new ReviewError("Review redirected more than once.");
 }
 
 async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
-  const { origin, url } = shareParts(shareUrl);
+  const link = await checkedLink(shareUrl);
   const store = await loadSessions();
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    let held = store.get(url);
+    let held = store.get(link);
     if (!held) {
-      await enter(url);
-      held = store.get(url);
+      await enter(link);
+      held = store.get(link);
     }
     if (!held) throw new ReviewError("No Review session.");
+    const url = roomUrl(link, held);
+    const origin = new URL(url).origin;
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -204,7 +277,7 @@ async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
     // Re-enter only for a refused CSRF token, as the Room page does; a revoked session is not
     // silently replaced.
     if (attempt === 0 && /csrf/i.test(text)) {
-      await enter(url);
+      await enter(link);
       continue;
     }
     throw new ReviewError(`Review refused (${response.status}): ${text}`);
@@ -326,7 +399,7 @@ async function publisherRead(
 // ---------------------------------------------------------------- operations
 
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
-  const { answer, url, origin } = await enter(shareUrl);
+  const { answer, link, origin } = await enter(shareUrl);
   const read = answer.read;
   if (!read) throw new ReviewError("Review answered without the document.");
   const document = Buffer.from(read.artifactBytesBase64 ?? "", "base64").toString("utf8");
@@ -375,7 +448,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
             quote?: string;
             mine?: boolean;
           }>;
-        }>(url, { action: "reviewer-feedback", after: null });
+        }>(link, { action: "reviewer-feedback", after: null });
         for (const peer of peers.feedback ?? []) {
           if (peer.mine) continue;
           const { author, kind } = authorOf(peer.by);
@@ -397,7 +470,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   }
 
   return {
-    shareUrl: url,
+    shareUrl: link,
     briefingId: answer.briefingId,
     version: read.version,
     question: read.question ?? null,
@@ -429,7 +502,7 @@ export async function postComment(input: {
   if (!body) throw new ReviewError("Write a comment first.");
   if (!quote) throw new ReviewError("A comment needs a quote from the document.");
 
-  const { answer, url } = await enter(input.shareUrl);
+  const { answer, link } = await enter(input.shareUrl);
   const read = answer.read;
   if (!read) throw new ReviewError("Review answered without the document.");
   if (answer.briefingId !== input.briefingId) {
@@ -438,7 +511,7 @@ export async function postComment(input: {
   let label = read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "";
   const wanted = input.name.trim();
   if (wanted && wanted !== label) {
-    const set = await roomAction<{ reviewer?: { displayName?: string }; displayName?: string }>(url, {
+    const set = await roomAction<{ reviewer?: { displayName?: string }; displayName?: string }>(link, {
       action: "reviewer",
       name: wanted,
     });
@@ -471,7 +544,7 @@ export async function postComment(input: {
     annotations: [annotation],
     actor: by,
   };
-  const accepted = await roomAction<{ resultId: string }>(url, {
+  const accepted = await roomAction<{ resultId: string }>(link, {
     review: `${JSON.stringify(annotation)}\n`,
     result: JSON.stringify(result),
   });

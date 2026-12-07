@@ -6,8 +6,8 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HomeList, HomeRow, ReviewSnapshot } from "../shared/review";
-import { isShareUrl } from "../shared/review";
-import { deviceCredential, errorText, rrCredentialDir, stateDir } from "./relay";
+import { hasShareShape, isShareUrl } from "../shared/review";
+import { deviceCredential, errorText, pairedOrigins, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
 const OPENED_LIMIT = 50;
@@ -22,7 +22,7 @@ interface Opened {
 async function readOpened(): Promise<Opened[]> {
   try {
     const raw = JSON.parse(await readFile(openedFile(), "utf8")) as unknown;
-    return Array.isArray(raw) ? (raw as Opened[]).filter((o) => isShareUrl(o?.shareUrl ?? "")) : [];
+    return Array.isArray(raw) ? (raw as Opened[]).filter((o) => hasShareShape(o?.shareUrl ?? "")) : [];
   } catch {
     return [];
   }
@@ -76,7 +76,7 @@ async function localPublishes(): Promise<Map<string, LocalPublish>> {
           snapshot?: string;
         };
         const shareUrl = rec.accepted?.shareUrl ?? rec.shareUrl;
-        if (!shareUrl || !isShareUrl(shareUrl)) return;
+        if (!shareUrl || !hasShareShape(shareUrl)) return;
         let title: string | null = null;
         let documentName = rec.accepted?.manifest?.files?.[0]?.uri ?? null;
         if (rec.snapshot) {
@@ -105,18 +105,6 @@ async function localPublishes(): Promise<Map<string, LocalPublish>> {
   return out;
 }
 
-async function pairedOrigins(): Promise<string[]> {
-  try {
-    const names = await readdir(rrCredentialDir());
-    return names
-      .filter((n) => n.endsWith(".json"))
-      .map((n) => decodeURIComponent(n.slice(0, -5)))
-      .filter((o) => /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?$/.test(o));
-  } catch {
-    return [];
-  }
-}
-
 interface DeviceBriefing {
   shareUrl: string;
   createdAt: string | null;
@@ -124,7 +112,7 @@ interface DeviceBriefing {
   revokedAt: string | null;
 }
 
-async function deviceBriefings(origin: string): Promise<DeviceBriefing[] | null> {
+async function deviceBriefings(origin: string, paired: readonly string[]): Promise<DeviceBriefing[] | null> {
   const credential = await deviceCredential(origin);
   if (!credential) return null;
   const abort = new AbortController();
@@ -143,7 +131,7 @@ async function deviceBriefings(origin: string): Promise<DeviceBriefing[] | null>
   }
   const body = (await response.json()) as { briefings?: Array<Partial<DeviceBriefing>> };
   return (body.briefings ?? [])
-    .filter((b): b is DeviceBriefing => typeof b.shareUrl === "string" && isShareUrl(b.shareUrl))
+    .filter((b): b is DeviceBriefing => typeof b.shareUrl === "string" && isShareUrl(b.shareUrl, paired))
     .map((b) => ({
       shareUrl: b.shareUrl,
       createdAt: b.createdAt ?? null,
@@ -166,7 +154,7 @@ export async function listHome(): Promise<HomeList> {
   await Promise.all(
     paired.map(async (origin) => {
       try {
-        for (const b of (await deviceBriefings(origin)) ?? []) listed.set(b.shareUrl, b);
+        for (const b of (await deviceBriefings(origin, paired)) ?? []) listed.set(b.shareUrl, b);
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
       }
@@ -209,9 +197,12 @@ export async function listHome(): Promise<HomeList> {
       state: "active",
     });
   }
+  // Only review links count: review.spacedock.md and the origins rr is paired with now.
   const at = (r: HomeRow) => r.createdAt ?? r.openedAt ?? "";
   return {
-    rows: [...rows.values()].sort((a, b) => at(b).localeCompare(at(a)) || a.shareUrl.localeCompare(b.shareUrl)),
+    rows: [...rows.values()]
+      .filter((row) => isShareUrl(row.shareUrl, paired))
+      .sort((a, b) => at(b).localeCompare(at(a)) || a.shareUrl.localeCompare(b.shareUrl)),
     paired,
     listError: errors.length ? errors.join("; ") : null,
     fetchedAt: new Date().toISOString(),

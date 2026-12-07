@@ -8,8 +8,8 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { createContext, type ReactNode, useCallback, useContext } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { isShareUrl } from "../shared/review";
 import { splitBlocks } from "./blocks";
+import { isReviewLink } from "./links";
 import { requestReview } from "./pending";
 
 export const REVIEW_PANEL_ID = "review";
@@ -77,7 +77,7 @@ function InlineText({ text, theme }: { text: string; theme: PluginTheme }) {
         url = shareUrlOf(bare);
         trail = bare.slice(url.length);
       }
-      const review = isShareUrl(shareUrlOf(url));
+      const review = isReviewLink(shareUrlOf(url));
       parts.push(
         <Text
           key={key++}

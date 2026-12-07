@@ -2,21 +2,23 @@ import { describe, expect, it } from "vitest";
 import {
   commentRpc,
   findShareUrls,
+  hasShareShape,
   homeRpc,
   isShareUrl,
+  notReviewOriginMessage,
   openReviewRpc,
   publishRpc,
   reviewCardSchema,
   reviewSnapshot,
 } from "../shared/review";
 
-describe("isShareUrl", () => {
+describe("hasShareShape", () => {
   it.each([
     "https://review.spacedock.md/r/abc",
     "https://review.spacedock.md/r/A-b_9",
     "https://localhost:8443/r/x",
     `https://review.spacedock.md/r/${"a".repeat(128)}`,
-  ])("accepts %s", (url) => expect(isShareUrl(url)).toBe(true));
+  ])("accepts %s", (url) => expect(hasShareShape(url)).toBe(true));
 
   it.each([
     "http://review.spacedock.md/r/abc",
@@ -31,40 +33,88 @@ describe("isShareUrl", () => {
     `https://review.spacedock.md/r/${"a".repeat(129)}`,
     " https://review.spacedock.md/r/abc",
     "",
-  ])("rejects %j", (url) => expect(isShareUrl(url)).toBe(false));
+  ])("rejects %j", (url) => expect(hasShareShape(url)).toBe(false));
+});
+
+describe("isShareUrl: which origins count", () => {
+  const PAIRED = ["https://relay.example.test"];
+
+  it("always takes review.spacedock.md", () => {
+    expect(isShareUrl("https://review.spacedock.md/r/abc123", [])).toBe(true);
+  });
+
+  it("refuses an /r/ link on any other host", () => {
+    expect(isShareUrl("https://www.reddit.com/r/programming", [])).toBe(false);
+    expect(isShareUrl("https://www.reddit.com/r/programming", PAIRED)).toBe(false);
+  });
+
+  it("takes a paired origin and only that origin", () => {
+    expect(isShareUrl("https://relay.example.test/r/abc123", PAIRED)).toBe(true);
+    expect(isShareUrl("https://relay.example.test/r/abc123", [])).toBe(false);
+    expect(isShareUrl("https://other.example.test/r/abc123", PAIRED)).toBe(false);
+    expect(isShareUrl("https://relay.example.test:8443/r/abc123", PAIRED)).toBe(false);
+  });
+
+  it("compares origins as URL origins: host case and the default port do not matter", () => {
+    expect(isShareUrl("https://Relay.Example.test:443/r/abc123", PAIRED)).toBe(true);
+    expect(isShareUrl("https://relay.example.test/r/abc123", ["https://RELAY.example.test:443"])).toBe(true);
+  });
+
+  it("ignores a paired entry that is not an https origin", () => {
+    expect(isShareUrl("https://relay.example.test/r/abc123", ["http://relay.example.test", "not a url"])).toBe(false);
+  });
+
+  it("names the host and what counts in its refusal", () => {
+    expect(notReviewOriginMessage("https://www.reddit.com/r/x")).toBe(
+      "www.reddit.com is not a Spacedock Review service this computer knows. " +
+        "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo.",
+    );
+  });
 });
 
 describe("findShareUrls", () => {
   it("finds links in prose and drops trailing punctuation", () => {
     expect(
-      findShareUrls("See https://review.spacedock.md/r/abc. Also (https://review.spacedock.md/r/def), ok?"),
+      findShareUrls("See https://review.spacedock.md/r/abc. Also (https://review.spacedock.md/r/def), ok?", []),
     ).toEqual(["https://review.spacedock.md/r/abc", "https://review.spacedock.md/r/def"]);
   });
 
   it("keeps ports and stops at a fragment", () => {
-    expect(findShareUrls("at https://localhost:8443/r/x_1#comment-2!")).toEqual(["https://localhost:8443/r/x_1"]);
+    expect(findShareUrls("at https://localhost:8443/r/x_1#comment-2!", ["https://localhost:8443"])).toEqual([
+      "https://localhost:8443/r/x_1",
+    ]);
   });
 
   it("dedupes and keeps first-seen order", () => {
     const a = "https://review.spacedock.md/r/a";
     const b = "https://review.spacedock.md/r/b";
-    expect(findShareUrls(`${b} ${a} ${b} ${a}`)).toEqual([b, a]);
+    expect(findShareUrls(`${b} ${a} ${b} ${a}`, [])).toEqual([b, a]);
   });
 
   it("ignores http links, other paths and bad hosts", () => {
     expect(
-      findShareUrls("http://review.spacedock.md/r/abc https://review.spacedock.md/x/abc https://bad_host/r/abc"),
+      findShareUrls("http://review.spacedock.md/r/abc https://review.spacedock.md/x/abc https://bad_host/r/abc", []),
     ).toEqual([]);
   });
 
   it("is stable across calls (global regex state does not leak)", () => {
     const text = "https://review.spacedock.md/r/abc";
-    expect(findShareUrls(text)).toEqual([text]);
-    expect(findShareUrls(text)).toEqual([text]);
+    expect(findShareUrls(text, [])).toEqual([text]);
+    expect(findShareUrls(text, [])).toEqual([text]);
   });
 
   it("returns an empty list for text without links", () => {
-    expect(findShareUrls("nothing here")).toEqual([]);
+    expect(findShareUrls("nothing here", [])).toEqual([]);
+  });
+
+  it("leaves out /r/ links on origins that do not count, keeping the rest", () => {
+    const text =
+      "https://www.reddit.com/r/programming then https://relay.example.test/r/abc123 and https://review.spacedock.md/r/abc123";
+    expect(findShareUrls(text, [])).toEqual(["https://review.spacedock.md/r/abc123"]);
+    expect(findShareUrls(text, ["https://relay.example.test"])).toEqual([
+      "https://relay.example.test/r/abc123",
+      "https://review.spacedock.md/r/abc123",
+    ]);
   });
 });
 

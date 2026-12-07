@@ -159,7 +159,8 @@ describe("openReview (Room side)", () => {
     const snap = await openReview(SHARE);
     expect(calls.map((c) => c.url)).toEqual([SHARE, "https://other.example/r/share_ONE"]);
     expect(calls[1].headers.origin).toBe("https://other.example");
-    expect(snap.shareUrl).toBe("https://other.example/r/share_ONE");
+    // The review keeps the link that was opened; the redirect target is only where its Room is.
+    expect(snap.shareUrl).toBe(SHARE);
   });
 
   it("refuses a second redirect", async () => {

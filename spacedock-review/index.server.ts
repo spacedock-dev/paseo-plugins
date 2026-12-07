@@ -2,8 +2,9 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { flushCards, showReviewTool } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
 import { publishMarkdown } from "./server/publish";
-import { openReview, postComment } from "./server/relay";
-import { commentRpc, homeRpc, openReviewRpc, publishRpc } from "./shared/review";
+import { watchOrigins } from "./server/origins";
+import { openReview, pairedOrigins, postComment } from "./server/relay";
+import { commentRpc, homeRpc, openReviewRpc, originsRpc, originsSubscription, publishRpc } from "./shared/review";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(openReviewRpc, async ({ shareUrl }) => {
@@ -13,6 +14,11 @@ export default function contribute(server: PluginServerContext) {
     return snapshot;
   });
   server.handle(homeRpc, () => listHome());
+  server.handle(originsRpc, async () => ({ paired: await pairedOrigins() }));
+  // Returns at once: a settled promise would close the subscription.
+  server.handle(originsSubscription, (_input, { push, signal }) => {
+    void watchOrigins(push, signal).catch(() => {});
+  });
   server.handle(commentRpc, (input) => postComment(input));
   server.handle(publishRpc, ({ path, question }) => publishMarkdown(path, question));
   // Every agent gets spacedock_review_show, which puts a Review card in its chat.

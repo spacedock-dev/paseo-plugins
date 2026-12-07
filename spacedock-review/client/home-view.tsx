@@ -4,7 +4,8 @@ import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type HomeRow, homeRpc, isShareUrl } from "../shared/review";
+import { hasShareShape, type HomeRow, homeRpc, originsRpc } from "../shared/review";
+import { checkTypedLink } from "./links";
 import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, until } from "./ui";
 
 export const HOME_QUERY_KEY = ["spacedock-review", "home"] as const;
@@ -73,7 +74,9 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
   const c = look.theme.colors;
   const listHome = useRpc(homeRpc);
   const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
+  const askOrigins = useRpc(originsRpc);
   const [keyword, setKeyword] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
   const typedLink = keyword.trim().replace(/#.*$/, "");
   const rows = useMemo(() => (home.data?.rows ?? []).filter((r) => matches(r, keyword)), [home.data, keyword]);
   const published = rows.filter((r) => r.source === "published");
@@ -130,14 +133,34 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
           <TextInput
             style={{ flex: 1, color: c.foreground, paddingVertical: 10, fontSize: 13.5 }}
             value={keyword}
-            onChangeText={setKeyword}
+            onChangeText={(text) => {
+              setKeyword(text);
+              setLinkError(null);
+            }}
             placeholder="Search titles and files, or paste a share link"
             placeholderTextColor={c.foregroundMuted}
             autoCapitalize="none"
           />
         </View>
-        {isShareUrl(typedLink) ? <Button look={look} label="Open" primary onPress={() => onOpen(typedLink)} /> : null}
+        {hasShareShape(typedLink) ? (
+          <Button
+            look={look}
+            label="Open"
+            primary
+            onPress={() => {
+              // Asks the daemon which origins count now; a link that does not count shows why.
+              setLinkError(null);
+              checkTypedLink(typedLink, () => askOrigins({})).then(
+                () => onOpen(typedLink),
+                (error: unknown) => setLinkError(error instanceof Error ? error.message : String(error)),
+              );
+            }}
+          />
+        ) : null}
       </View>
+      {linkError ? (
+        <Text style={[column, { color: c.statusDanger, fontSize: 13, marginTop: SPACE.md }]}>{linkError}</Text>
+      ) : null}
       {home.isPending ? (
         <View style={{ padding: SPACE.xxxl, alignItems: "center" }}>
           <Loading />
@@ -155,7 +178,7 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
           {section("Opened in Paseo", opened)}
           {rows.length === 0 ? (
             <Text style={[column, { color: c.foregroundMuted, fontSize: 13.5, lineHeight: 20, marginTop: SPACE.xxl }]}>
-              {keyword && !isShareUrl(typedLink)
+              {keyword && !hasShareShape(typedLink)
                 ? "Nothing matches."
                 : "No reviews yet. Publish one with /review <file.md>, or paste a share link above."}
             </Text>
