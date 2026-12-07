@@ -209,7 +209,10 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [tabState, setTabState] = useTabState(paseoTab, tabStateSchema, { history: [], shared: true, seen: 0 });
   const mountedAt = useRef(Date.now());
   const requested = usePendingReview(workspaceId);
-  useEffect(() => (tabState.shared ? registerSharedTab(workspaceId) : undefined), [tabState.shared, workspaceId]);
+  useEffect(
+    () => (tabState.shared ? registerSharedTab(workspaceId, paseoTab.id) : undefined),
+    [tabState.shared, workspaceId, paseoTab.id],
+  );
   useEffect(() => {
     if (tabState.own) markOwnTab(paseoTab.id);
   }, [tabState.own, paseoTab.id]);

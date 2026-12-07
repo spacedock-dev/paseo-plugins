@@ -27,6 +27,7 @@ const latest = new Map<string, ReviewRequest>();
 const claimed = new Set<number>();
 const sharedTabs = new Map<string, number>();
 const ownTabs = new Set<string>();
+const sharedTabIds = new Set<string>();
 const listeners = new Set<() => void>();
 let nextId = 1;
 
@@ -43,9 +44,18 @@ export function claimRequest(id: number): boolean {
 }
 
 /** Counts the workspace's shared tabs, so a side tab takes ordinary requests when none is open. */
-export function registerSharedTab(workspaceId: string): () => void {
+export function registerSharedTab(workspaceId: string, tabId?: string): () => void {
   sharedTabs.set(workspaceId, (sharedTabs.get(workspaceId) ?? 0) + 1);
-  return () => sharedTabs.set(workspaceId, Math.max(0, (sharedTabs.get(workspaceId) ?? 1) - 1));
+  if (tabId) sharedTabIds.add(tabId);
+  return () => {
+    sharedTabs.set(workspaceId, Math.max(0, (sharedTabs.get(workspaceId) ?? 1) - 1));
+    if (tabId) sharedTabIds.delete(tabId);
+  };
+}
+
+/** True for a mounted shared tab: the tab an ordinary request goes to. */
+export function isSharedTab(tabId: string): boolean {
+  return sharedTabIds.has(tabId);
 }
 
 export function sharedTabCount(workspaceId: string): number {

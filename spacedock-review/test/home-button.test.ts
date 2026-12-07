@@ -3,7 +3,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { addHeaderButtons, HOME_BUTTON_ID } from "../client/header-buttons";
 import { openHome, openReviewBeside } from "../client/open";
-import { claimRequest, latestRequest, nextTabState, type ReviewRequest, requestReview, type TabFollow } from "../client/pending";
+import {
+  claimRequest,
+  latestRequest,
+  nextTabState,
+  registerSharedTab,
+  type ReviewRequest,
+  requestReview,
+  sharedTabCount,
+  type TabFollow,
+} from "../client/pending";
 
 type Update = { kind: "upsert"; workspace: { id: string } } | { kind: "remove"; id: string };
 const page = (ids: string[], nextCursor: string | null = null) => ({
@@ -177,6 +186,31 @@ describe("case 3: a card still opens its review in the side pane", () => {
     openReviewBeside(layout, "w-card-2", "https://review.spacedock.md/r/demo");
     expect(layout.focus).toHaveBeenCalledWith("t-side");
     expect(layout.open).not.toHaveBeenCalled();
+  });
+
+  it("with a Home tab, a reader and a shared tab open, it focuses the tab that shows the card's review", () => {
+    const setup = fakeLayout();
+    setup.open.mockReturnValueOnce({ tabId: "home-v1", paneId: "main-1" });
+    openHome(setup, "w-card-4");
+    // The shared tab is mounted; the side-by-side reader (shared: false) is listed before it.
+    const unregister = registerSharedTab("w-card-4", "t-shared");
+    const layout = fakeLayout([
+      { id: "home-v1", panelId: "spacedock-review/review" },
+      { id: "t-reader", panelId: "spacedock-review/review" },
+      { id: "t-shared", panelId: "spacedock-review/review" },
+    ]);
+    const demo = "https://review.spacedock.md/r/demo-card";
+    openReviewBeside(layout, "w-card-4", demo);
+    expect(layout.focus).toHaveBeenCalledTimes(1);
+    const focused = layout.focus.mock.calls[0][0];
+    expect(focused).toBe("t-shared");
+    // What each tab does with the card's request: only the focused tab shows the card's review.
+    const card = latestRequest("w-card-4");
+    const reader: TabFollow = { history: ["https://review.spacedock.md/r/older"], shared: false, seen: 0 };
+    const shared: TabFollow = { history: ["https://review.spacedock.md/r/older"], shared: true, seen: 0 };
+    expect(step(reader, card, 0, sharedTabCount("w-card-4"))).toBeNull();
+    expect(step(shared, card, 0, sharedTabCount("w-card-4"))?.history.at(-1)).toBe(demo);
+    unregister();
   });
 
   it("with only a Home tab open, it opens a new Review tab beside", () => {
