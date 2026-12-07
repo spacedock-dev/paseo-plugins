@@ -132,6 +132,7 @@ describe("schemas", () => {
     reviewerName: "Guest",
     publisherAccess: false,
     commentSource: "session",
+    publisherReadError: null,
     comments: [
       {
         id: null,

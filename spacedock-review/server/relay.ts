@@ -106,6 +106,9 @@ async function saveSessions(): Promise<void> {
 
 export class ReviewError extends Error {}
 
+/** A Review request stopped at an HTTP redirect, which the plugin does not follow. */
+class RedirectRefused extends ReviewError {}
+
 /**
  * True when `url` is a share link the plugin may act on now: on review.spacedock.md, or on an origin with
  * an rr credential file now. Nothing saved by this plugin changes the answer.
@@ -207,7 +210,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   const response = await fetch(url, { ...init, redirect: "manual" });
   if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
     await response.body?.cancel().catch(() => undefined);
-    throw new ReviewError("Review answered with an HTTP redirect, which the plugin does not follow.");
+    throw new RedirectRefused("Review answered with an HTTP redirect, which the plugin does not follow.");
   }
   return response;
 }
@@ -421,7 +424,13 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const reviewerName =
     read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "Guest";
 
-  const publisher = await publisherRead(origin, answer.briefingId).catch(() => null);
+  // A failed publisher read falls back to this session's comments. Only a refused HTTP redirect is told to
+  // the reader; any other failure stays silent, as before.
+  let publisherReadError: string | null = null;
+  const publisher = await publisherRead(origin, answer.briefingId).catch((error: unknown) => {
+    if (error instanceof RedirectRefused) publisherReadError = error.message;
+    return null;
+  });
   // This session's own comments come back on every enter; the publisher's listing can lag them.
   const own: ReviewComment[] = [];
   for (const submission of read.submissions ?? []) {
@@ -497,6 +506,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     reviewerName,
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
+    publisherReadError,
     comments,
     decision:
       publisher?.decision ??

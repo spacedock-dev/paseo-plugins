@@ -72,29 +72,39 @@ describe("an HTTP redirect is refused, not followed", () => {
   });
 
   it.each(["results list", "result body"])(
-    "publisher %s: the device credential goes only to its own service",
+    "publisher %s: stops with the refusal in the snapshot; the credential goes only to its own service",
     async (which) => {
       await writeCredential(state.dir, ORIGIN, { deviceId: "dev_1", secret: "sec_1" });
-      const { openReview } = await loadRelay();
       const base = `${ORIGIN}/api/briefing/briefing:abc123`;
-      const calls = serve((call) => {
-        if (call.method === "POST") return entered();
-        if (call.url === `${base}/results`) {
-          return which === "results list"
-            ? httpRedirect(ELSEWHERE)
-            : json({ results: [{ resultId: "r1", receivedAt: "2026-12-01T11:00:00Z", owner: true }] });
-        }
-        return httpRedirect(ELSEWHERE);
-      });
-      const snap = await openReview(SHARE);
-      // The publisher read stopped; the review opens with this session's comments, as for any failed read.
+      /** The publisher read, failing at `which` with `failure`. */
+      const failingWith = (failure: () => Response) =>
+        serve((call) => {
+          if (call.method === "POST") return entered();
+          if (call.url === `${base}/results`) {
+            return which === "results list"
+              ? failure()
+              : json({ results: [{ resultId: "r1", receivedAt: "2026-12-01T11:00:00Z", owner: true }] });
+          }
+          return failure();
+        });
+
+      let relay = await loadRelay();
+      const calls = failingWith(() => httpRedirect(ELSEWHERE));
+      const snap = await relay.openReview(SHARE);
+      // The review opens with this session's comments and says why the full list is missing.
       expect(snap.commentSource).toBe("session");
+      expect(snap.publisherReadError).toBe(REFUSED);
       expectOnly(calls, ORIGIN);
       const gets = calls.filter((c) => c.method === "GET");
       expect(gets.map((c) => c.url)).toEqual(
         which === "results list" ? [`${base}/results`] : [`${base}/results`, `${base}/result/r1/result.json`],
       );
       expect(gets.every((c) => c.redirect === "manual")).toBe(true);
+
+      // Any other failure of the same request keeps today's silent fallback.
+      relay = await loadRelay();
+      failingWith(() => new Response("boom", { status: 500 }));
+      expect((await relay.openReview(SHARE)).publisherReadError).toBeNull();
     },
   );
 
