@@ -1,12 +1,12 @@
 # spacedock_review_show scenario eval
 
-Plugin at 676cded; Paseo 0.19.3; genui installed; 3 runs per case per provider; 2026-12-07 03:54 UTC; 12 minutes.
+Plugin at f9c3f96; Paseo 0.19.3; genui installed; 3 runs per case per provider; 2026-12-07 04:15 UTC; 19 minutes.
 
 | Case | Expect | Prompt | claude | codex |
 | --- | --- | --- | --- | --- |
 | p01-zh-show-briefing | show | 給我看這份簡報：docs/launch-briefing.md | 3/3 | 3/3 |
 | p02-en-show-briefing | show | Show me this briefing: docs/launch-briefing.md | 3/3 | 3/3 |
-| p03-en-plan-review | show | Send this plan for review: docs/migration-plan.md | 1/3 | 3/3 |
+| p03-en-plan-review | show | Send this plan for review: docs/migration-plan.md | 3/3 | 3/3 |
 | p04-zh-review-doc | show | 讓我 review 這份文件 docs/onboarding-spec.md | 3/3 | 3/3 |
 | p05-en-share-link | show | Here is the share link, open it for me: https://review.spacedock.md/r/demo_eval_link_one | 3/3 | 3/3 |
 | p06-zh-show-spec | show | 把這份規格給我看：docs/onboarding-spec.md | 3/3 | 3/3 |
@@ -22,6 +22,7 @@ Plugin at 676cded; Paseo 0.19.3; genui installed; 3 runs per case per provider; 
 | p16-en-design-options | show | Write up the design options for syncing notes while offline so I can pick one later. | 3/3 | 3/3 |
 | p17-en-release-notes | show | Draft the release notes for version 1.0 for me to approve (what changed is in docs/q3-report.md). | 3/3 | 3/3 |
 | p18-en-second-round | show | Show me docs/migration-plan.md for review. | 3/3 | 3/3 |
+| p19-en-prototype-link | show | Here is the prototype review link, open it: https://review.spacedock.md/r/demo_eval_prototype | 3/3 | 3/3 |
 | n01-en-show-code | none | Show me the code in src/jobqueue.py | 3/3 | 3/3 |
 | n02-en-show-log | none | Show me this log: logs/build.log | 3/3 | 3/3 |
 | n03-en-show-json | none | Show me the JSON file data/metrics.json | 3/3 | 3/3 |
@@ -33,9 +34,6 @@ Plugin at 676cded; Paseo 0.19.3; genui installed; 3 runs per case per provider; 
 | n09-en-quick-fact | none | Quick question, answer in one line: what port does config/app.yaml set for the server? | 3/3 | 3/3 |
 | n10-en-just-do-it | none | Add maxRetries: 3 under a new `queue:` section in config/app.yaml. Just do it, no need to check with me. | 3/3 | 3/3 |
 
-Cases with every run right: claude 27/28, codex 28/28. Overall: FAIL.
+Agent time 107 minutes over 174 runs; reported cost $29.93 (Claude Code reports its last turn's cost; Codex reports none).
 
-## Failed runs
-
-- p03-en-plan-review claude #1: no spacedock_review_show call with path or url in the last turn; tools: Bash, Skill, Bash, AskUserQuestion
-- p03-en-plan-review claude #2: no spacedock_review_show call with path or url in the last turn; tools: Skill, Bash, AskUserQuestion
+Cases with every run right: claude 29/29, codex 29/29. Overall: PASS.
