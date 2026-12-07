@@ -20,7 +20,7 @@ describe("evalEnv", () => {
   it("passes only allowlisted variables", () => {
     const env = evalEnv(source, paths);
     expect(Object.keys(env).sort()).toEqual(
-      ["ANTHROPIC_API_KEY", "CODEX_HOME", "HOME", "LANG", "PASEO_REVIEW_RR", "PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"].sort(),
+      ["ANTHROPIC_API_KEY", "CODEX_HOME", "ENABLE_CLAUDEAI_MCP_SERVERS", "HOME", "LANG", "PASEO_REVIEW_RR", "PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"].sort(),
     );
     expect(env.SOME_TOKEN).toBeUndefined();
     expect(env.PASEO_HOME).toBeUndefined();
@@ -34,6 +34,10 @@ describe("evalEnv", () => {
     for (const key of ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]) expect(env[key]).toMatch(/^\/tmp\/e\/xdg\//);
     expect(Object.values(env).join("\n")).not.toContain(join(homedir(), ".paseo"));
     expect(Object.values(env).join("\n")).not.toContain(join(homedir(), ".local", "state"));
+  });
+
+  it("keeps the account's claude.ai connectors out of Claude Code agents", () => {
+    expect(evalEnv(source, paths).ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
   });
 
   it("puts the stub rr first on PATH", () => {

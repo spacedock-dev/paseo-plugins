@@ -14,6 +14,7 @@
 //    CODEX_HOME for the daemon, the plugin and the agents. Their environment is an allowlist (PATH,
 //    locale, terminal, proxy, and provider API keys only if set), not a copy of this one. So the
 //    everyday ~/.paseo, its plugins, and rr's state in ~/.local/state/subspace are out of reach.
+//    Claude Code is told not to load the account's claude.ai connectors (ENABLE_CLAUDEAI_MCP_SERVERS).
 //    The providers' logins are made available by symbolic links in the temporary HOME to the existing
 //    credential files (~/.claude/.credentials.json, ~/.codex/auth.json); this script never reads
 //    them, and removes the links when it ends.
@@ -112,6 +113,9 @@ export function evalEnv(source, { home, xdg, stubDir }) {
   env.XDG_DATA_HOME = join(xdg, "data");
   env.CODEX_HOME = join(home, ".codex");
   env.PASEO_REVIEW_RR = join(stubDir, "rr");
+  // The Claude Code login also brings the account's claude.ai connectors (Docs, Drive, Gmail, ...);
+  // an eval agent must not reach them, so Claude Code is told not to load them.
+  env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
   return env;
 }
 
