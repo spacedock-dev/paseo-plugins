@@ -27,6 +27,8 @@ export interface Scenario {
   status?: { stdout: string; exit?: number };
   /** Lines printed when rr gets SIGTERM, before it exits. */
   onTerm?: string[];
+  /** rr ignores SIGTERM (only SIGKILL ends it). */
+  ignoreTerm?: boolean;
 }
 
 export const ev = {
@@ -50,8 +52,10 @@ const path = require("node:path");
 const scenario = JSON.parse(fs.readFileSync(process.env.FAKE_RR_SCENARIO, "utf8"));
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_RR_LOG, JSON.stringify(args) + "\\n");
+if (!args.includes("--status")) fs.appendFileSync(process.env.FAKE_RR_LOG + ".pids", process.pid + "\\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 process.on("SIGTERM", () => {
+  if (scenario.ignoreTerm) return;
   for (const line of scenario.onTerm || []) process.stdout.write(line + "\\n");
   process.stdout.write("", () => process.exit(0));
 });
@@ -81,7 +85,10 @@ main();
 `;
 
 /** Installs the fake rr in `dir` and points PASEO_REVIEW_RR at it. Returns a reader of its argv log. */
-export async function installFakeRr(dir: string, scenario: Scenario): Promise<{ calls: () => Promise<string[][]> }> {
+export async function installFakeRr(
+  dir: string,
+  scenario: Scenario,
+): Promise<{ calls: () => Promise<string[][]>; pids: () => Promise<number[]> }> {
   const bin = join(dir, "rr");
   const log = join(dir, "rr-calls.log");
   const file = join(dir, "rr-scenario.json");
@@ -92,7 +99,13 @@ export async function installFakeRr(dir: string, scenario: Scenario): Promise<{ 
   vi.stubEnv("PASEO_REVIEW_RR", bin);
   vi.stubEnv("FAKE_RR_LOG", log);
   vi.stubEnv("FAKE_RR_SCENARIO", file);
+  await writeFile(`${log}.pids`, "");
   return {
+    pids: async () =>
+      (await readFile(`${log}.pids`, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map(Number),
     calls: async () =>
       (await readFile(log, "utf8"))
         .split("\n")

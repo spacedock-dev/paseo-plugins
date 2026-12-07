@@ -430,3 +430,88 @@ describe("hygiene: nothing from rr is logged", () => {
     for (const e of errors) expect(JSON.stringify(e) + String((e as PromiseRejectedResult).reason)).not.toMatch(/ABCD-1234|pair\/demo/);
   });
 });
+
+/** True while a process with this PID exists. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("fix round 1: rr is gone after every final event and when uncertain", () => {
+  const finals: Array<[string, string, PairView["state"]]> = [
+    ["paired", ev.paired(), "paired"],
+    ["expired", ev.expired(), "expired"],
+    ["cancelled", ev.cancelled(), "cancelled"],
+    ["an unknown event (uncertain)", JSON.stringify({ event: "pair.something_new" }), "uncertain"],
+  ];
+  for (const [name, line, final] of finals) {
+    it(`stops a still-running rr after ${name}`, async () => {
+      const rr = await fake({ runs: [[{ out: ev.started() }, { waitFile: gate("go") }, { out: line }, { hold: true }]] });
+      const { sessionId } = await sessions.start(DEMO_ORIGIN);
+      const w = watch(sessionId);
+      await w.until(state_("waiting"));
+      const [pid] = await rr.pids();
+      expect(alive(pid)).toBe(true);
+      await open("go");
+      await w.until(state_(final));
+      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 1500 });
+    });
+  }
+
+  it("uses SIGKILL when rr ignores SIGTERM", async () => {
+    const rr = await fake({ runs: [[{ out: ev.started() }, { out: ev.expired() }, { hold: true }]], ignoreTerm: true });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    await watch(sessionId).until(state_("expired"));
+    const [pid] = await rr.pids();
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 4000 });
+  });
+
+  it("a new link starts only once the old rr is gone", async () => {
+    const rr = await fake({
+      runs: [[{ out: ev.started() }, { out: ev.expired() }, { hold: true }], [{ out: ev.started() }, { hold: true }]],
+      ignoreTerm: true,
+    });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    await watch(sessionId).until(state_("expired"));
+    const [oldPid] = await rr.pids();
+    const next = await sessions.again(sessionId);
+    expect(alive(oldPid)).toBe(false);
+    await watch(next.sessionId).until(state_("waiting"));
+    const pids = await rr.pids();
+    expect(pids).toHaveLength(2);
+    expect(alive(oldPid)).toBe(false);
+  }, 10_000);
+});
+
+describe("fix round 1: the first final event wins", () => {
+  it("expired, then paired: the card stays expired and claims no account", async () => {
+    await fake({ runs: [[{ out: ev.started() }, { out: ev.expired() }, { out: ev.paired("late@example.test") }, { exit: 0 }]] });
+    const overviews: PairOverview[] = [];
+    const abort = new AbortController();
+    sessions.watchOverview((o) => overviews.push(o), abort.signal);
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const w = watch(sessionId);
+    await w.until(state_("expired"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(w.views.map((v) => v.state)).not.toContain("paired");
+    expect(w.last().state).toBe("expired");
+    expect(w.last().account).toBeUndefined();
+    expect(JSON.stringify(overviews)).not.toContain("late@example.test");
+    expect(describePair(w.last()).actions).toEqual(["again"]);
+    abort.abort();
+  });
+
+  it("paired, then expired: the card stays paired", async () => {
+    await fake({ runs: [[{ out: ev.started() }, { credential: DEMO_ORIGIN }, { out: ev.paired() }, { out: ev.expired() }, { exit: 0 }]] });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const w = watch(sessionId);
+    await w.until(state_("paired"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(w.views.map((v) => v.state)).not.toContain("expired");
+    expect(w.last()).toMatchObject({ state: "paired", account: DEMO_EMAIL });
+  });
+});

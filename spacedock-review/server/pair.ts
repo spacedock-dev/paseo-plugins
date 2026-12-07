@@ -24,6 +24,8 @@ export class PairError extends Error {}
 
 /** How the status check runs; tests may shorten it. */
 const STATUS_TIMEOUT_MS = 30_000;
+/** How long rr gets to exit after SIGTERM before SIGKILL. */
+export const KILL_GRACE_MS = 2_000;
 
 const NOTICE = {
   unexpectedAddress: "rr gave an unexpected address; nothing was opened.",
@@ -48,6 +50,10 @@ interface Session {
   /** rr was started for this session (it is started once, when the first client watches). */
   spawned: boolean;
   child?: ChildProcess;
+  /** Resolves once the rr child has exited (at once when there is none). */
+  exited: Promise<void>;
+  /** Set on the first final event (or once rr is stopped): later lines from rr are ignored. */
+  ignoring: boolean;
   createdAt: number;
 }
 
@@ -118,7 +124,7 @@ export class PairSessions {
   }
 
   private create(origin: string, id: string = `ps_${randomBytes(12).toString("base64url")}`): Session {
-    const session: Session = { id, origin, state: "starting", spawned: false, createdAt: Date.now() };
+    const session: Session = { id, origin, state: "starting", spawned: false, exited: Promise.resolve(), ignoring: false, createdAt: Date.now() };
     this.sessions.set(id, session);
     this.latest = id;
     this.emitOverview();
@@ -136,7 +142,16 @@ export class PairSessions {
     if (!session) {
       const origin = normalOrigin(originInput);
       if (!origin) throw new PairError("Give the Spacedock Review address as https://<host>.");
-      session = { id: sessionId, origin, state: "uncertain", notice: NOTICE.untracked, spawned: true, createdAt: Date.now() };
+      session = {
+        id: sessionId,
+        origin,
+        state: "uncertain",
+        notice: NOTICE.untracked,
+        spawned: true,
+        exited: Promise.resolve(),
+        ignoring: true,
+        createdAt: Date.now(),
+      };
       const live = this.liveFor(origin);
       if (live) session.next = live.id;
       this.sessions.set(sessionId, session);
@@ -171,6 +186,9 @@ export class PairSessions {
       delete session.code;
       delete session.link;
     }
+    // The first final event wins: rr is stopped and anything it prints later is ignored. An uncertain
+    // session stops rr too; only the read-only check settles it.
+    if (!LIVE.has(session.state) || session.state === "uncertain") this.stop(session);
     if (DONE_STATES.has(session.state) && session.account) this.accounts.set(session.origin, session.account);
     const view = this.view(session.id);
     if (view) for (const push of this.listeners.get(session.id) ?? []) push(view);
@@ -188,6 +206,10 @@ export class PairSessions {
       return;
     }
     session.child = child;
+    session.exited = new Promise<void>((resolve) => {
+      child.once("close", () => resolve());
+      child.once("error", () => resolve());
+    });
     // rr's stderr is read and dropped: it may hold the code or the link.
     child.stderr?.resume();
     let finished = false;
@@ -203,7 +225,7 @@ export class PairSessions {
     });
     const lines = createInterface({ input: child.stdout! });
     lines.on("line", (line) => {
-      if (finished) return;
+      if (finished || session.ignoring) return;
       const event = parsePairLine(line);
       if (event) this.apply(session, event);
     });
@@ -211,6 +233,7 @@ export class PairSessions {
       lines.close();
       if (finished) return;
       finish();
+      if (session.ignoring) return;
       // rr ended without a final event: whether a request exists is not known.
       if (LIVE.has(session.state) && session.state !== "pending") {
         this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
@@ -218,10 +241,16 @@ export class PairSessions {
     });
   }
 
+  /** Stops reading rr and makes sure its child is gone: SIGTERM, then SIGKILL after KILL_GRACE_MS. */
   private stop(session: Session): void {
+    session.ignoring = true;
     const child = session.child;
-    session.child = undefined;
-    if (child && child.exitCode === null) child.kill("SIGTERM");
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }, KILL_GRACE_MS);
+    child.once("close", () => clearTimeout(timer));
   }
 
   private apply(session: Session, event: PairEvent): void {
@@ -322,6 +351,10 @@ export class PairSessions {
     if (session.retryAt && Date.parse(session.retryAt) > Date.now()) {
       throw new PairError("Spacedock Review asked to wait before a new link.");
     }
+    if (session.next) return { sessionId: session.next };
+    // A new link never starts while the old rr is still running.
+    this.stop(session);
+    await session.exited;
     if (session.next) return { sessionId: session.next };
     const started = await this.start(session.origin);
     this.update(session, { next: started.sessionId });
