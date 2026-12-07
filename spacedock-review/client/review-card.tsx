@@ -10,9 +10,9 @@ import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { splitBlocks } from "./blocks";
 import { isReviewLink } from "./links";
-import { requestReview } from "./pending";
+import { openReviewBeside, REVIEW_PANEL_ID } from "./open";
 
-export const REVIEW_PANEL_ID = "review";
+export { REVIEW_PANEL_ID };
 
 export const reviewMessageSchema = z.object({
   text: z.string(),
@@ -30,8 +30,7 @@ export function useOpenReview(workspaceId: string | null): (shareUrl: string) =>
         void openExternalUrl(shareUrl);
         return;
       }
-      requestReview(workspaceId, shareUrl);
-      layout.open({ panelId: REVIEW_PANEL_ID }, { placement: { type: "beside" } });
+      openReviewBeside(layout, workspaceId, shareUrl);
     },
     [layout, workspaceId],
   );

@@ -7,7 +7,7 @@ import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import type { HomeList, HomeRow, ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl } from "../shared/review";
-import { deviceCredential, errorText, pairedOrigins, rrCredentialDir, stateDir } from "./relay";
+import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
 const OPENED_LIMIT = 50;
@@ -117,13 +117,13 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
   if (!credential) return null;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 10_000);
-  const response = await fetch(`${origin}/api/briefings`, {
+  // request() refuses an HTTP redirect with a plain error, which Home shows as its list error.
+  const response = await request(`${origin}/api/briefings`, {
     headers: {
       accept: "application/json",
       authorization: `Bearer ${credential.secret}`,
       "x-subspace-device": credential.deviceId,
     },
-    redirect: "error",
     signal: abort.signal,
   }).finally(() => clearTimeout(timer));
   if (!response.ok) {

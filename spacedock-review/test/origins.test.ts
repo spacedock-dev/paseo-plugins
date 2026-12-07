@@ -11,6 +11,8 @@ const PAIRED = "https://relay.example.test";
 const PAIRED_SHARE = `${PAIRED}/r/abc123`;
 const OTHER_SHARE = "https://other.example.test/r/abc123";
 const REFUSAL = /is not a Spacedock Review service this computer knows/;
+/** A workspace layout with no tabs open, as the fake layouts below report it. */
+const noTabs = () => ({ panes: [], tabs: [] });
 
 async function loadClient() {
   vi.resetModules();
@@ -152,7 +154,7 @@ describe("daemon refuses links on origins that do not count, before any request"
         args: "https://www.reddit.com/r/x",
         rpc,
         workspace: { id: "w1", directory: "/tmp/w" },
-        workspaceLayout: { open },
+        workspaceLayout: { open, get: noTabs },
       } as never),
     ).rejects.toThrow(
       "www.reddit.com is not a Spacedock Review service this computer knows. " +
@@ -238,7 +240,7 @@ describe("case 5: a pairing made while Paseo runs counts without a restart", () 
       args: PAIRED_SHARE,
       rpc,
       workspace: { id: "w1", directory: "/tmp/w" },
-      workspaceLayout: { open },
+      workspaceLayout: { open, get: noTabs },
     } as never);
     expect(open).toHaveBeenCalledWith({ panelId: "review-panel" }, { placement: { type: "beside" } });
     // The fresh answer served this command only; chat cards wait for the watch.
@@ -287,7 +289,7 @@ describe("a review the service redirects keeps the link that was opened", () => 
         args: url,
         rpc: async () => ({ paired: await relay.pairedOrigins() }),
         workspace: { id: "w1", directory: "/tmp/w" },
-        workspaceLayout: { open },
+        workspaceLayout: { open, get: noTabs },
       } as never),
     ).rejects.toThrow(message);
     expect(open).not.toHaveBeenCalled();
@@ -449,7 +451,7 @@ describe("a link the person types is checked with the daemon, not the client's c
         args: PAIRED_SHARE,
         rpc: askDaemon,
         workspace: { id: "w1", directory: "/tmp/w" },
-        workspaceLayout: { open },
+        workspaceLayout: { open, get: noTabs },
       } as never),
     ).rejects.toThrow(UNPAIRED);
     expect(askDaemon).toHaveBeenCalledTimes(1);
@@ -480,7 +482,7 @@ describe("a link the person types is checked with the daemon, not the client's c
       args: "https://review.spacedock.md/r/abc123",
       rpc: askDaemon,
       workspace: { id: "w1", directory: "/tmp/w" },
-      workspaceLayout: { open },
+      workspaceLayout: { open, get: noTabs },
     } as never);
     expect(open).toHaveBeenCalledTimes(1);
   });

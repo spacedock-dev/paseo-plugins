@@ -7,8 +7,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { FETCH_BAN } from "../eslint.config.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// The package to check: this one, or the folder given as the first argument (the tests use a copy).
+const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
 const problems = [];
 const fail = (message) => problems.push(message);
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -96,6 +98,17 @@ async function bundle(entry, platform) {
   return result.metafile;
 }
 
+/** Why lint's fetch ban does not cover bundled file `input`, or null when it does. */
+function fetchBanGap(input) {
+  if (input.startsWith("../") || input.startsWith("/")) return "it is outside the package";
+  if (FETCH_BAN.ignoredDirs.some((dir) => input.startsWith(dir))) return "ESLint ignores its folder";
+  if (input.startsWith(FETCH_BAN.testDir)) return "it is under test/";
+  if (FETCH_BAN.toolConfig.includes(input)) return "it is a tool config file";
+  const extension = /\.([^./]+)$/.exec(input)?.[1];
+  if (!extension || !FETCH_BAN.extensions.includes(extension)) return "it is not a source file the ban lints";
+  return null;
+}
+
 async function check(kind, entry, platform) {
   let metafile;
   try {
@@ -130,6 +143,17 @@ async function check(kind, entry, platform) {
     }
   }
   const local = inputs.filter((i) => !i.startsWith("node_modules/"));
+  // Only relay.ts's request() may make requests, and ESLint enforces that only on the files its
+  // fetch ban lints. Every bundled file must be one of them, or a fetch in it would ship unchecked.
+  for (const input of local) {
+    const reason = fetchBanGap(input);
+    if (reason) {
+      fail(
+        `${kind} bundle includes ${input}, which ESLint's fetch ban does not check (${reason}); ` +
+          "move the code into plugin source so its requests are held to request() in relay.ts",
+      );
+    }
+  }
   console.log(`${kind}: ${entry} bundled, ${local.length} files, imports ${[...externals].sort().join(", ") || "nothing"}`);
 }
 

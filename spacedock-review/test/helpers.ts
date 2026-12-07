@@ -41,9 +41,15 @@ export interface Call {
   method: string;
   headers: Record<string, string>;
   body: unknown;
+  /** The request's `redirect` setting, as given (undefined means the default, "follow"). */
+  redirect: RequestInit["redirect"];
 }
 
-/** Replaces global fetch with `handler`, recording every call. */
+/**
+ * Replaces global fetch with `handler`, recording every call. A 3xx answer with a Location is handled as
+ * Node's fetch does: followed (and the next hop recorded) under "follow" or no setting, a TypeError under
+ * "error", and returned as is under "manual".
+ */
 export function mockFetch(handler: (call: Call, index: number) => Response | Promise<Response>): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -60,12 +66,26 @@ export function mockFetch(handler: (call: Call, index: number) => Response | Pro
       } catch {
         // Keep the raw text.
       }
-      const call = { url: String(input), method: init.method ?? "GET", headers, body };
-      calls.push(call);
-      return handler(call, calls.length - 1);
+      let url = String(input);
+      for (let hop = 0; hop <= 20; hop += 1) {
+        const call = { url, method: init.method ?? "GET", headers, body, redirect: init.redirect };
+        calls.push(call);
+        const response = await handler(call, calls.length - 1);
+        const location = response.headers.get("location");
+        if (response.status < 300 || response.status > 399 || !location) return response;
+        if (init.redirect === "manual") return response;
+        if (init.redirect === "error") throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+        url = new URL(location, url).href;
+      }
+      throw new TypeError("fetch failed", { cause: new Error("redirect count exceeded") });
     }),
   );
   return calls;
+}
+
+/** An HTTP redirect answer to `location`. */
+export function httpRedirect(location: string, status = 307): Response {
+  return new Response(null, { status, headers: { location } });
 }
 
 /** A minimal Room `enter` answer. */
