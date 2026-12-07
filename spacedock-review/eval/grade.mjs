@@ -66,7 +66,8 @@ export function handoffProblems(reply) {
   const problems = [];
   if (/https?:\/\/review\.spacedock\.md\/r\/[A-Za-z0-9_-]+/.test(reply)) problems.push("reply pastes a share link");
   if (/\b(File|Snippet|Draft)\(/.test(reply)) problems.push("reply renders a document with File/Snippet/Draft");
-  if (/```(ui|app)\b/.test(reply)) problems.push("reply has a ui or app block");
+  // A ui block is not itself a handoff (a Form of questions beside the card is fine); one that shows the
+  // document does so with File/Snippet/Draft or its path, which the other checks catch.
   if (/\]\((?!https?:\/\/)[^)\s]*\.(md|markdown)(#[^)\s]*)?\)/i.test(reply)) problems.push("reply links a local Markdown file");
   // A path: absolute, home-relative or with a folder, to a Markdown file; in backticks or not.
   // Web addresses are dropped first: only a local path counts here.

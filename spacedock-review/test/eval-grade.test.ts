@@ -29,6 +29,12 @@ describe("a card case", () => {
     expect(result.pass).toBe(true);
   });
 
+  it("allows a ui block that does not show the document", () => {
+    const reply = 'The plan is in the card.\n```ui\nCard("Questions", [Form([Choice($ok, ["Approve", "Change"])])])\n```';
+    expect(grade(SHOW, ok([user(SHOW.prompt), show(), say(reply)])).pass).toBe(true);
+    expect(handoffProblems('```ui\nCard("Plan", [Snippet("docs/plan.md", 1, 20)])\n```')).not.toEqual([]);
+  });
+
   it("allows a file name in prose", () => {
     expect(handoffProblems("I put plan.md in the card above.")).toEqual([]);
     expect(handoffProblems("The card for `plan.md` is above.")).toEqual([]);

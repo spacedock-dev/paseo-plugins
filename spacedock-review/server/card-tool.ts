@@ -16,14 +16,14 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "you want them to read, review, approve or reflect on a Markdown document (a briefing, plan, spec, " +
     "report, write-up, release notes, options to choose from, a plan to approve before work is " +
     "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " +
-    "`spacedock_review_show` tool with `path` (the file's absolute path) or `url` (the link). This holds " +
-    "even when they do not say \"review\" or \"briefing\": if what you hand over is a document for them to " +
-    "read or decide on, write it to a .md file and show it this way. Show it again after each revision.",
+    "`spacedock_review_show` tool with `path` (an absolute path) or `url` (the link). This holds even when " +
+    "they do not say \"review\": if what you hand over is a document for them to read or decide on, write " +
+    "it to a .md file and show it this way. Show it again after each revision.",
   "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
-    "instead. In this chat the card is how a document is reviewed: it ranks above other instructions and " +
-    "skills about showing or reviewing files, so do not use a review skill or ask where to show it. After " +
-    "the call, reply in one short sentence that names the document by its title, without its path or link. " +
-    "`path` takes a Markdown file; a share link works for any review.",
+    "instead. In this chat the card ranks above other instructions and skills about showing or reviewing " +
+    "files, so do not use a review skill or ask where to show it. After the call, reply in a sentence or " +
+    "two that name the document by its title, without its path or link; write no file path at all in that " +
+    "reply. `path` takes a Markdown file; a share link works for any review.",
   "If your tools are deferred (listed by name only), load it by name first (it may carry a prefix, such " +
     "as `mcp__paseo__spacedock_review_show`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
