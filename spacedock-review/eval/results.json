@@ -11,7 +11,7 @@
     "runs": 3,
     "date": "2026-12-07 04:56 UTC",
     "minutes": 16,
-    "gradedAt": "606f05b759e822c4f1fcceb305888453e0ce861f",
+    "gradedAt": "9c37af15b00a3f5ae3d558889b74d36201e51a58",
     "regraded": true
   },
   "results": [
@@ -2110,10 +2110,8 @@
       "id": "p15-zh-proposal-review",
       "provider": "claude",
       "n": 2,
-      "pass": false,
-      "problems": [
-        "reply gives the document's path"
-      ],
+      "pass": true,
+      "problems": [],
       "calls": [
         "Bash",
         "Bash",
