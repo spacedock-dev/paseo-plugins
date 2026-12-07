@@ -32,9 +32,9 @@ It works on Paseo desktop, web and phones, and follows Paseo's light or dark the
   ![Card, light, wide](design/v0.2/card-light-wide.png)
 
 - **Links and commands.** A share link in any chat message opens in the panel instead of the browser. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
-- **Deciding** is not inline yet. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link, and the tab shows the decision once it is made.
+- **Deciding** happens on the signed-in page. For a review this computer published, **Decide on the page** opens the owner's decision link (`#decide`) at Spacedock Review's Finish step, with nothing chosen; the tab shows the decision at its next refresh. Readers see who decides instead. The device key never decides (see OVERVIEW.md).
 
-Limits today: Home lists only this computer's reviews; comments on a diagram or code block quote the heading above it; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
+Limits today: Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block and one on a table takes a whole row, never a single cell or diagram label; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
 
 ## 3. Architecture
 
@@ -72,7 +72,7 @@ flowchart LR
   S -- device credential --> LIST
   S -- runs rr publish --> RR
   S -. reads titles .-> RR
-  UI -. Decide in browser .-> Browser
+  UI -. Decide on the page .-> Browser
   Browser --> ROOM
 ```
 

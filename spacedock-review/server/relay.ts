@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ReviewComment, ReviewSnapshot } from "../shared/review";
+import { MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
 
 /**
@@ -354,11 +354,29 @@ interface StoredResult {
   actor?: string;
 }
 
-/** Every comment and the decision, read with this computer's rr device, or null if it may not. */
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A result.json body of the expected shape: an object, with an array of annotation objects and a resolution
+ * object if present.
+ */
+function isStoredResult(value: unknown): value is StoredResult {
+  if (!isPlainObject(value)) return false;
+  if (value.annotations !== undefined) {
+    if (!Array.isArray(value.annotations) || !value.annotations.every(isPlainObject)) return false;
+  }
+  return value.resolution === undefined || value.resolution === null || isPlainObject(value.resolution);
+}
+
+/**
+ * Every comment and the decision, read with this computer's rr device, or null if it may not. `complete` is
+ * false when a listed result could not be read, so the comments and decision may be missing a part.
+ */
 async function publisherRead(
   origin: string,
   briefingId: string,
-): Promise<{ comments: ReviewComment[]; decision: ReviewSnapshot["decision"] } | null> {
+): Promise<{ comments: ReviewComment[]; decision: ReviewSnapshot["decision"]; complete: boolean } | null> {
   const credential = await deviceCredential(origin);
   if (!credential) return null;
   const headers = {
@@ -388,8 +406,12 @@ async function publisherRead(
   const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [entry.reason as unknown] : []));
   if (failures.length) throw failures.find((reason) => reason instanceof RedirectRefused) ?? failures[0];
   const bodies = settled.map((entry) => (entry.status === "fulfilled" ? entry.value : null));
+  // A listed result that answered non-2xx is skipped, as before, but leaves the read incomplete; so does a
+  // body that is not a result object.
+  const complete = bodies.every((entry) => entry !== null && isStoredResult(entry.result));
   for (const entry of bodies) {
-    if (!entry) continue;
+    // A rejected body adds no comment and no decision.
+    if (!entry || !isStoredResult(entry.result)) continue;
     const { summary, result } = entry;
     for (const annotation of result.annotations ?? []) {
       const { author, kind } = authorOf(annotation.by);
@@ -415,10 +437,13 @@ async function publisherRead(
     }
   }
   comments.sort((a, b) => (a.receivedAt ?? "").localeCompare(b.receivedAt ?? ""));
-  return { comments, decision };
+  return { comments, decision, complete };
 }
 
 // ---------------------------------------------------------------- operations
+
+/** The owner's decision link: Review Web opens Finish for it, with nothing chosen. */
+const DECIDE_FRAGMENT = "#decide";
 
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const { answer, link, origin } = await enter(shareUrl);
@@ -511,6 +536,8 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
     publisherReadError,
+    // Only a complete publisher read is sure this computer owns the review; any uncertain part hides the button.
+    decideUrl: publisher?.complete && new URL(link).origin === origin ? `${link}${DECIDE_FRAGMENT}` : null,
     comments,
     decision:
       publisher?.decision ??
@@ -527,9 +554,12 @@ export async function postComment(input: {
   name: string;
 }): Promise<{ resultId: string; as: string }> {
   const body = input.body.trim();
-  const quote = input.quote.trim();
+  // The quote goes exactly as the panel gives it: a diagram or code body keeps its whitespace.
+  const quote = input.quote;
   if (!body) throw new ReviewError("Write a comment first.");
-  if (!quote) throw new ReviewError("A comment needs a quote from the document.");
+  if (!quote.trim()) throw new ReviewError("A comment needs a quote from the document.");
+  // Review refuses a longer quote; cutting it would quote something the person did not choose.
+  if (quote.length > MAX_QUOTE_LENGTH) throw new ReviewError(QUOTE_TOO_LONG);
 
   const { answer, link } = await enter(input.shareUrl);
   const read = answer.read;

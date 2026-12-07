@@ -26,7 +26,8 @@ describe("agent.open.before", () => {
       { tools: [{ name: "other_tool" }], appendSystemPrompt: ["Another plugin's instruction"] },
     ] satisfies OpenRequest[]) {
       const opened = await hook({ request: { ...request, env: {}, mcpServers: {} } });
-      expect(opened.tools).toEqual([...request.tools, showReviewTool]);
+      expect(opened.tools.slice(0, request.tools.length + 1)).toEqual([...request.tools, showReviewTool]);
+      expect(opened.tools.map((tool) => (tool as { name?: string }).name).slice(request.tools.length + 1)).toEqual(["spacedock_review_pair"]);
       expect(opened.appendSystemPrompt).toEqual([...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS]);
       expect(opened.env).toEqual({});
     }

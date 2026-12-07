@@ -15,7 +15,7 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 
 Every agent gets, when it opens:
 
-- the `spacedock_review_show` tool, and
+- the `spacedock_review_show` tool, the `spacedock_review_pair` tool (see Pairing), and
 - a short instruction appended to its system prompt. It covers only the handover of a finished document; checks or skills you asked for run first. When the agent hands you a finished Markdown document to read, review, approve or reflect on (a briefing, plan, spec, report, write-up, release notes, a plan to approve before work is dispatched), or has a share link, it calls `spacedock_review_show` with the file's `path` or the link's `url`, even when you did not say "review", and again after each revision, without asking where to show it. A document for you to read or approve, such as a plan you will approve, goes to a .md file and the card, not inline. Showing a `path` uploads the document to Spacedock Review, where anyone with the link can read it until it expires, so before a document's first upload the agent asks you once, in one short line. It does not ask again for revisions of that document. It does not ask at all when you asked for review (to review, approve, as in "draft ... for me to approve", comment on, send or share it), or for a share link (which uploads nothing). It must not paste the link, give a bare file path, or render the document inline with File(), Snippet() or Draft(). After a successful call its reply names the document by title, without its path or link; if the call fails, it says what failed and may give the local path. On hosts that list tools by name only (deferred tools), it loads the tool by name first. It does not use the tool for code, logs, data files, images, config, short answers, edits or running commands. `path` takes a Markdown file; `url` takes any share link.
 
 The exact text is `REVIEW_CARD_INSTRUCTIONS` in `server/card-tool.ts`.
@@ -28,9 +28,19 @@ The exact text is `REVIEW_CARD_INSTRUCTIONS` in `server/card-tool.ts`.
 ## What it can do
 
 - **Read**: the document, its question, version and the owner's decision state.
-- **Comment**: press the speech bubble beside a passage, adjust the quote, write the comment and send it. Comments are sent as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it). The name is self-declared and not verified.
+- **Comment**: press the speech bubble beside a passage, adjust the quote, write the comment and send it. On a table, pick the row first; when that row's text repeats in the document, the rows above it are added to the quote until it is unique, so the web page puts the comment on the right row. Comments are sent as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it). The name is self-declared and not verified.
 - **See comments**: your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
-- **Decide**: not inline. Spacedock Review accepts a decision only from a browser signed in to the owner's account, so **Decide in browser** opens the share link. The tab shows the decision once it is made.
+- **Decide**: on the signed-in page, never in the plugin. When this computer's `rr` device published the review, the view shows one button, **Decide on the page**. It opens the owner's decision link (the share link plus `#decide`) in your browser, where Spacedock Review opens its Finish step with nothing chosen. You pick the decision and type the reason there, signed in as the owner. After you decide, the view shows the decision at its next refresh. Anyone else sees "Only the owner decides; pair this computer to decide here." instead of a button.
+
+  Why the plugin does not decide: the `rr` device key on this computer can be read and used by every process of your user, including the agents whose work is waiting for your decision. If the key could decide, an agent could approve its own work. So the device key only publishes and reads; it never decides. For the same reason the plugin never signs in: a session it held would sit beside the key, where agents could use it too. The decision is your press on Spacedock Review's page, in your own signed-in browser.
+
+## Pairing this computer
+
+- **Start.** Press **Pair this computer** on Home, or let an agent call `spacedock_review_pair`. A pairing card appears in the chat, and Home shows the same live block. The agent gets a fixed sentence and never the code or the link.
+- **Finish in your own browser.** The card shows the pairing code. **Open Spacedock Review to pair** opens your usual browser at the pairing page; check that it shows the same code, then press Pair there. The card then reads "Paired as <your account>", and Home's line names the account.
+- **The link is never shown.** Whoever opens it while signed in could pair this computer to their account, so it is only opened by the button, and only when it is an https address on the server being paired. The code and the link stay in the plugin's daemon memory while the request waits, and go only to your Paseo app over the plugin's own channel: never to a tool result, a chat row, a log or a file. This keeps them out of transcripts; it is not a wall against another program running as your user, which can run `rr pair` itself.
+- **When something goes wrong.** A request that is still usable sends you back to the same link. **Get a new link** appears only once the last one has confirmed ended (expired, cancelled, refused). If it is not known whether pairing finished (rr stopped early, Paseo restarted), the card offers only **Check again**, which reads the pairing status and never starts a new pairing. Only one pairing per server runs at a time: a second start, from another agent or from Home, shows the same one. rr's first final word (paired, expired, cancelled) is the one the card keeps: rr is then stopped, and anything it prints later is ignored.
+- **Needs an rr that prints pairing events.** The plugin reads one JSON event per line from `rr pair`. Their names are placeholders until rr ships them, kept in one file (`server/rr-pair-events.ts`).
 
 ## Data and access
 
@@ -46,7 +56,7 @@ Only the daemon side of the plugin uses the network or the disk; the tab talks t
 - Publishing and the full comment list need `rr` (subspace-relay-client) on the daemon host. Reading and commenting on `review.spacedock.md` need only the share link; on another Review server they also need `rr` on the daemon host to be paired with it.
 - Requires Paseo 0.19.1 or later.
 - Home lists only this computer's reviews. Reviews published from your other computers appear once Spacedock Review offers an account list to paired devices.
-- Comments on a diagram or code block quote the heading above it.
+- A comment on a Mermaid diagram or code block quotes its whole source; one on a table quotes one row, its cells joined by spaces. A quote the web page cannot find exactly once is sent with the warning "This comment will not be placed on the web page"; a quote over 4000 characters is refused. A single table cell, or a label inside a diagram, cannot be picked yet.
 - To make the link open the panel, the plugin draws messages that hold a review link itself. Paseo has no hook on link presses inside its own Markdown. Messages that also carry another plugin's ```ui or ```app blocks are left to that plugin: their review links open the browser, and `/review <link>` opens the panel.
 - Document text, comments and names come from the Review service and are shown as data.
 
