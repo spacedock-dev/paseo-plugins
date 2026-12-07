@@ -4,4 +4,3 @@ node_modules/
 coverage/
 .runs/
 __pycache__/
-spacedock-review/eval/results.json

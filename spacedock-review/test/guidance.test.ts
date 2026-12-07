@@ -71,6 +71,18 @@ describe("the tool description", () => {
   it("matches the instruction", () => {
     expect(showReviewTool.description).toMatch(/Markdown document/);
     expect(showReviewTool.description).toMatch(/File\(\)/);
-    expect(showReviewTool.description).toMatch(/Not for code, logs, data files, images, config, or edits/);
+  });
+
+  it("has the instruction's triggers and exclusions", () => {
+    const description = showReviewTool.description;
+    for (const trigger of [/review/, /approve/, /reflect on/, /plan to approve before work is dispatched/, /after each revision/, /share link/]) {
+      expect(description).toMatch(trigger);
+      expect(REVIEW_CARD_INSTRUCTIONS).toMatch(trigger);
+    }
+    const not = description.slice(description.indexOf("Not for"));
+    for (const word of ["code", "logs", "data files", "images", "config", "short answers", "edits", "running commands"]) {
+      expect(not).toContain(word);
+    }
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/without its path or link/);
   });
 });

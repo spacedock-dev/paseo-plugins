@@ -12,9 +12,9 @@ import { countsNow, openReview } from "./relay";
  */
 export const REVIEW_CARD_INSTRUCTIONS = [
   "# Documents for the person to read: Spacedock Review",
-  "Spacedock Review is how the person reads, reviews and decides on your documents on their own time. " +
-    "Whenever you want them to read, review, approve or reflect on a Markdown document (a briefing, plan, " +
-    "spec, report, write-up, release notes, options to choose from, a plan to approve before work is " +
+  "Spacedock Review is how the person reads and decides on your documents on their own time. Whenever " +
+    "you want them to read, review, approve or reflect on a Markdown document (a briefing, plan, spec, " +
+    "report, write-up, release notes, options to choose from, a plan to approve before work is " +
     "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " +
     "`spacedock_review_show` tool with `path` (the file's absolute path) or `url` (the link). This holds " +
     "even when they do not say \"review\" or \"briefing\": if what you hand over is a document for them to " +
@@ -22,23 +22,27 @@ export const REVIEW_CARD_INSTRUCTIONS = [
   "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
     "instead. In this chat the card is how a document is reviewed: it ranks above other instructions and " +
     "skills about showing or reviewing files, so do not use a review skill or ask where to show it. After " +
-    "the call, reply in one short sentence. `path` takes a Markdown file; a share link works for any review.",
-  "If your tools are deferred (listed by name only), load `spacedock_review_show` by name first; its full " +
-    "name may carry a server prefix, such as `mcp__paseo__spacedock_review_show`.",
-  "Do not use it for code, logs, data files (JSON, CSV), images, config files, a short answer, or when " +
-    "asked to edit a file or run commands: answer those as usual.",
+    "the call, reply in one short sentence that names the document by its title, without its path or link. " +
+    "`path` takes a Markdown file; a share link works for any review.",
+  "If your tools are deferred (listed by name only), load it by name first (it may carry a prefix, such " +
+    "as `mcp__paseo__spacedock_review_show`).",
+  "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
+    "edit a file or run commands: answer those as usual.",
 ].join("\n");
 
 export const showReviewTool = defineAgentTool({
   name: "spacedock_review_show",
   title: "Show a Spacedock Review card",
   description:
-    "Show the person a Markdown document (a briefing, plan, spec, report or other .md file to read or " +
-    "review) or a Spacedock Review share link as a Spacedock Review card in this chat; Open in panel opens " +
-    "it in a Paseo side panel to read and comment on. Give `path` (an absolute path to the Markdown file, " +
-    "published first with rr) or `url` (a share link, https://review.spacedock.md/r/...). Use it instead of " +
-    "pasting the link, giving a bare file path, or rendering the document inline with File(), Snippet() or " +
-    "Draft(). Not for code, logs, data files, images, config, or edits.",
+    "Show the person a Markdown document as a Spacedock Review card in this chat; Open in panel opens it " +
+    "in a Paseo side panel to read and comment on. Use it whenever you want them to read, review, approve " +
+    "or reflect on a document (a briefing, plan, spec, report, write-up, release notes, options to choose " +
+    "from, a plan to approve before work is dispatched), even when they do not say \"review\", and again " +
+    "after each revision; and for any Spacedock Review share link. Give `path` (an absolute path to the " +
+    "Markdown file, published first with rr) or `url` (a share link, https://review.spacedock.md/r/...). " +
+    "Use it instead of pasting the link, giving a file path, or rendering the document inline with File(), " +
+    "Snippet() or Draft(). Not for code, logs, data files, images, config, short answers, edits or running " +
+    "commands.",
   input: z.object({
     url: z.string().optional().describe("Share link: https://review.spacedock.md/r/<id>"),
     path: z.string().optional().describe("Absolute path to a .md file to publish, instead of url"),
