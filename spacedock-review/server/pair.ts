@@ -197,6 +197,14 @@ export class PairSessions {
 
   private async run(session: Session): Promise<void> {
     session.spawned = true;
+    // Never two rr pair runs for one origin at once. This is the only place a run starts, so every entry
+    // point (the tool, the card, Home, "Get a new link") waits here until each earlier run for this origin
+    // has exited, after stop()'s SIGTERM-then-SIGKILL. Starts in the meantime share this session.
+    const earlier = [...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin);
+    for (const s of earlier) if (s.ignoring || !LIVE.has(s.state)) this.stop(s);
+    await Promise.all(earlier.map((s) => s.exited));
+    // Cancelled while waiting: nothing was created, so nothing is run.
+    if (session.state !== "starting") return;
     const args = pairArgs(session.origin);
     let child: ChildProcess;
     try {
@@ -309,7 +317,7 @@ export class PairSessions {
   /** Cancel: asks rr to cancel. Only rr's confirmation makes it cancelled; else it is uncertain. */
   cancel(sessionId: string): { state: PairState } {
     const session = this.must(sessionId);
-    if (session.state === "starting" && !session.spawned) {
+    if (session.state === "starting" && !session.child) {
       // Nothing was created at the service yet.
       this.update(session, { state: "cancelled" });
     } else if (session.child && LIVE.has(session.state)) {

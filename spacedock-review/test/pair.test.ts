@@ -515,3 +515,49 @@ describe("fix round 1: the first final event wins", () => {
     expect(w.last()).toMatchObject({ state: "paired", account: DEMO_EMAIL });
   });
 });
+
+describe("verify fix round 2: never two rr pair runs for one origin at once", () => {
+  it("a start right after a final event waits until the old rr has exited", async () => {
+    const rr = await fake({
+      runs: [
+        [{ out: ev.started() }, { waitFile: gate("go") }, { out: ev.cancelled() }, { hold: true }],
+        [{ out: ev.started(DEMO_LINK, "WXYZ-5678") }, { hold: true }],
+      ],
+      ignoreTerm: true,
+    });
+    const first = await sessions.start(DEMO_ORIGIN);
+    const a = watch(first.sessionId);
+    await a.until(state_("waiting"));
+    const [oldPid] = await rr.pids();
+    await open("go");
+    await a.until(state_("cancelled"));
+    expect(alive(oldPid)).toBe(true); // rr A ignores SIGTERM and still runs
+    // Ordinary starts at once, as from the tool, the card or Home; concurrent ones share one session.
+    const [b1, b2] = await Promise.all([sessions.start(DEMO_ORIGIN), sessions.start(DEMO_ORIGIN)]);
+    expect(b2.sessionId).toBe(b1.sessionId);
+    expect(b1.sessionId).not.toBe(first.sessionId);
+    const b = watch(b1.sessionId);
+    watch(b1.sessionId);
+    const waiting = await b.until(state_("waiting"));
+    expect(waiting.code).toBe("WXYZ-5678");
+    const pids = await rr.pids();
+    expect(pids).toHaveLength(2);
+    expect(pids.filter(alive)).toEqual([pids[1]]);
+  }, 10_000);
+
+  it("Cancel while the new run waits for the old one starts nothing", async () => {
+    const rr = await fake({
+      runs: [[{ out: ev.started() }, { out: ev.expired() }, { hold: true }], [{ out: ev.started() }, { hold: true }]],
+      ignoreTerm: true,
+    });
+    const first = await sessions.start(DEMO_ORIGIN);
+    await watch(first.sessionId).until(state_("expired"));
+    const next = await sessions.start(DEMO_ORIGIN);
+    const w = watch(next.sessionId);
+    expect(sessions.cancel(next.sessionId)).toEqual({ state: "cancelled" });
+    await vi.waitFor(() => expect(rr.pids().then((p) => p.filter(alive))).resolves.toEqual([]), { timeout: 4000 });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await rr.pids()).toHaveLength(1);
+    expect(w.last().state).toBe("cancelled");
+  }, 10_000);
+});
