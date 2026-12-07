@@ -354,6 +354,16 @@ interface StoredResult {
   actor?: string;
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A result.json body of the expected shape: an object, with an annotations array and a resolution object if present. */
+function isStoredResult(value: unknown): value is StoredResult {
+  if (!isPlainObject(value)) return false;
+  if (value.annotations !== undefined && !Array.isArray(value.annotations)) return false;
+  return value.resolution === undefined || value.resolution === null || isPlainObject(value.resolution);
+}
+
 /**
  * Every comment and the decision, read with this computer's rr device, or null if it may not. `complete` is
  * false when a listed result could not be read, so the comments and decision may be missing a part.
@@ -391,8 +401,9 @@ async function publisherRead(
   const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [entry.reason as unknown] : []));
   if (failures.length) throw failures.find((reason) => reason instanceof RedirectRefused) ?? failures[0];
   const bodies = settled.map((entry) => (entry.status === "fulfilled" ? entry.value : null));
-  // A listed result that answered non-2xx is skipped, as before, but leaves the read incomplete.
-  const complete = bodies.every((entry) => entry !== null);
+  // A listed result that answered non-2xx is skipped, as before, but leaves the read incomplete; so does a
+  // body that is not a result object.
+  const complete = bodies.every((entry) => entry !== null && isStoredResult(entry.result));
   for (const entry of bodies) {
     if (!entry) continue;
     const { summary, result } = entry;

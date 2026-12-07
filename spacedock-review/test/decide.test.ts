@@ -7,7 +7,7 @@ import { enterAnswer, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, wri
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon" }));
 
-const { DecideControl, DECIDE_LABEL, decideTarget, READER_NOTICE } = await import("../client/decide");
+const { DecideControl, decideTarget, READER_NOTICE } = await import("../client/decide");
 const { Button } = await import("../client/ui");
 type Look = Parameters<typeof DecideControl>[0]["look"];
 const look = {
@@ -35,15 +35,15 @@ const entered = (overrides?: Record<string, unknown>) =>
   json(enterAnswer(overrides), { cookies: [roomCookie()] });
 
 /** Every Button and every Text string the control draws. */
-function drawn(node: ReactNode): { buttons: Map<string, { onPress(): void }>; texts: string[] } {
-  const buttons = new Map<string, { onPress(): void }>();
+function drawn(node: ReactNode): { buttons: Array<{ label: string; onPress(): void }>; texts: string[] } {
+  const buttons: Array<{ label: string; onPress(): void }> = [];
   const texts: string[] = [];
   const walk = (n: ReactNode) => {
     if (Array.isArray(n)) return n.forEach(walk);
     if (typeof n === "string") return void texts.push(n);
     if (!isValidElement(n)) return;
-    const el = n as ReactElement<{ label?: string; onPress(): void; children?: ReactNode }>;
-    if (el.type === Button && el.props.label) buttons.set(el.props.label, el.props);
+    const el = n as ReactElement<{ label: string; onPress(): void; children?: ReactNode }>;
+    if (el.type === Button) buttons.push(el.props);
     walk(el.props.children);
   };
   walk(node);
@@ -107,6 +107,34 @@ describe("decideUrl from openReview", () => {
     expect(snap.commentSource).toBe("publisher");
     expect(snap.publisherReadError).toBeNull();
     expect(snap.comments.map((c) => c.body)).toEqual(["Readable"]);
+  });
+
+  it.each([
+    ["a JSON string", "temporarily unavailable"],
+    ["an array", []],
+    ["annotations that are not a list", { annotations: "none" }],
+    ["a resolution that is not an object", { resolution: "approve" }],
+  ])("is null when a listed result's body is %s", async (_, body) => {
+    await writeCredential(state.dir, ORIGIN);
+    const { openReview } = await loadRelay();
+    mockFetch((call) => {
+      if (call.method === "POST") return entered();
+      if (call.url.endsWith("/results")) {
+        return json({
+          results: [
+            { resultId: "demo_ok", receivedAt: "2026-12-07T09:00:00Z" },
+            { resultId: "demo_item", receivedAt: "2026-12-07T10:00:00Z", owner: true },
+          ],
+        });
+      }
+      if (call.url.includes("/result/demo_item/")) return json(body);
+      return json({ annotations: [{ id: "annotation:1", by: "person:Ann", body: "Readable" }] });
+    });
+    const snap = await openReview(SHARE);
+    expect(snap.decideUrl).toBeNull();
+    expect(snap.commentSource).toBe("publisher");
+    // A body with no annotations or resolution adds nothing, as before this check.
+    if (typeof body === "string" || Array.isArray(body)) expect(snap.comments.map((c) => c.body)).toEqual(["Readable"]);
   });
 
   it("is null when a listed result's body is malformed", async () => {
@@ -177,16 +205,16 @@ describe("DecideControl", () => {
   it("gives the owner one button that opens <shareUrl>#decide and nothing else", () => {
     const open = vi.fn();
     const { buttons, texts } = drawn(DecideControl({ look, snapshot: { shareUrl: SHARE, decideUrl: DECIDE }, open }));
-    expect([...buttons.keys()]).toEqual([DECIDE_LABEL]);
+    expect(buttons.map((b) => b.label)).toEqual(["Decide on the page"]);
     expect(texts).not.toContain(READER_NOTICE);
-    buttons.get(DECIDE_LABEL)?.onPress();
+    buttons[0].onPress();
     expect(open).toHaveBeenCalledExactlyOnceWith(DECIDE);
   });
 
   it("shows a reader the notice and no button", () => {
     const open = vi.fn();
     const { buttons, texts } = drawn(DecideControl({ look, snapshot: { shareUrl: SHARE, decideUrl: null }, open }));
-    expect(buttons.size).toBe(0);
+    expect(buttons).toHaveLength(0);
     expect(texts).toEqual([READER_NOTICE]);
     expect(open).not.toHaveBeenCalled();
   });
