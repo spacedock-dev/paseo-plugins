@@ -4,7 +4,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { hasShareShape, notReviewOriginMessage, REVIEW_CARD_KIND, type ReviewCardData } from "../shared/review";
 import { publishMarkdown } from "./publish";
-import { mayRequest, openReview } from "./relay";
+import { countsNow, openReview } from "./relay";
 
 export const showReviewTool = defineAgentTool({
   name: "spacedock_review_show",
@@ -29,7 +29,7 @@ export const showReviewTool = defineAgentTool({
       published = true;
     }
     if (!hasShareShape(shareUrl)) return { isError: true, text: `Not a Spacedock Review share link: ${shareUrl}` };
-    if (!(await mayRequest(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
+    if (!(await countsNow(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
 
     const data: ReviewCardData = {
       shareUrl,

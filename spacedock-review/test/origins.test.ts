@@ -244,84 +244,116 @@ async function writeSessions(sessions: Record<string, unknown>) {
   await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true });
   await writeFile(sessionsFile(), JSON.stringify(sessions));
 }
-const held = { cookie: "relay_room_session=fake", csrf: "csrf-fake" };
 
-describe("a saved Room session does not make an origin count", () => {
-  // Each saved entry is for other.example.test, with no rr credential for it: one with no link it was
-  // reached from, one naming a link on an origin that does not count, and one naming an allowed link
-  // with another share id.
-  const sessionCases: Array<[string, Record<string, unknown>]> = [
-    ["no link it came from", held],
-    ["a link on an origin that does not count", { ...held, from: "https://third.example.test/r/abc123" }],
-    ["an allowed link with another share id", { ...held, from: "https://review.spacedock.md/r/other" }],
-  ];
-
-  for (const [label, session] of sessionCases) {
-    it(`refuses every entry point, with 0 fetches, for a session with ${label}`, async () => {
-      await writeSessions({ [OTHER_SHARE]: session });
-      await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true });
-      await writeFile(
-        join(state.dir, "paseo-spacedock-review", "opened.json"),
-        JSON.stringify([{ shareUrl: OTHER_SHARE, title: "t", documentName: null, openedAt: "2026-12-05T00:00:00Z" }]),
-      );
-      vi.resetModules();
-      const relay = await import("../server/relay");
-      const { listHome } = await import("../server/home");
-      const { showReviewTool } = await import("../server/card-tool");
-      const links = await import("../client/links");
-      const calls = mockFetch(() => json(enterAnswer(), { cookies: [roomCookie()] }));
-
-      await expect(relay.openReview(OTHER_SHARE)).rejects.toThrow(MESSAGE);
-      await expect(
-        relay.postComment({ shareUrl: OTHER_SHARE, briefingId: "briefing:abc123", quote: "q", body: "b", name: "" }),
-      ).rejects.toThrow(MESSAGE);
-      expect((await listHome()).rows).toEqual([]);
-      expect(await showReviewTool.execute({ url: OTHER_SHARE }, { agent: { id: "a1" } } as never)).toEqual({
-        isError: true,
-        text: MESSAGE,
-      });
-      const open = vi.fn();
-      await expect(
-        links.reviewCommand("review-panel").onSubmit({
-          args: OTHER_SHARE,
-          rpc: async () => ({ paired: [] }),
-          workspace: { id: "w1", directory: "/tmp/w" },
-          workspaceLayout: { open },
-        } as never),
-      ).rejects.toThrow(MESSAGE);
-      expect(open).not.toHaveBeenCalled();
-      expect(calls).toHaveLength(0);
+describe("a review the service redirects keeps the link that was opened", () => {
+  // relay.example.test (paired) redirects review abc123 to other.example.test (not paired).
+  const DEST = OTHER_SHARE;
+  function redirecting() {
+    return mockFetch((call) => {
+      if (call.url === PAIRED_SHARE) return json({ redirect: "https://other.example.test/" });
+      return (call.body as { action?: string }).action === "enter"
+        ? json(enterAnswer(), { cookies: [roomCookie()] })
+        : json({ resultId: "result:1" });
     });
   }
+  const comment = (shareUrl: string) => ({ shareUrl, briefingId: "briefing:abc123", quote: "q", body: "b", name: "" });
 
-  it("lets a redirect continue only while the link it came from still counts", async () => {
+  /** Every entry point a link comes in by, each expected to refuse `url` with the plain message. */
+  async function expectEveryEntryRefuses(url: string, message: string) {
+    const relay = await import("../server/relay");
+    const { listHome } = await import("../server/home");
+    const { showReviewTool } = await import("../server/card-tool");
+    const links = await import("../client/links");
+    await expect(relay.openReview(url)).rejects.toThrow(message);
+    await expect(relay.postComment(comment(url))).rejects.toThrow(message);
+    expect(await showReviewTool.execute({ url }, { agent: { id: "a1" } } as never)).toEqual({
+      isError: true,
+      text: message,
+    });
+    expect((await listHome()).rows.map((r) => r.shareUrl)).not.toContain(url);
+    const open = vi.fn();
+    await expect(
+      links.reviewCommand("review-panel").onSubmit({
+        args: url,
+        rpc: async () => ({ paired: await relay.pairedOrigins() }),
+        workspace: { id: "w1", directory: "/tmp/w" },
+        workspaceLayout: { open },
+      } as never),
+    ).rejects.toThrow(message);
+    expect(open).not.toHaveBeenCalled();
+    links.setPairedOrigins(await relay.pairedOrigins());
+    expect(links.isReviewLink(url)).toBe(false);
+    expect(links.reviewLinkTransformers[0].transform({ item: { type: "assistant_message", text: url } as never, phase: "complete" })).toBeUndefined();
+  }
+
+  it("refuses the redirect destination as a link of its own, at every entry point, with 0 fetches", async () => {
+    await writeCredential(state.dir, PAIRED);
+    vi.resetModules();
+    const relay = await import("../server/relay");
+    const calls = redirecting();
+    const snap = await relay.openReview(PAIRED_SHARE);
+    expect(snap.shareUrl).toBe(PAIRED_SHARE);
+    expect(calls.map((c) => c.url)).toEqual([PAIRED_SHARE, DEST]);
+    const before = calls.length;
+    await expectEveryEntryRefuses(DEST, MESSAGE);
+    // The only request after that is Home asking the paired service for this device's list.
+    expect(calls.slice(before).map((c) => c.url)).toEqual([`${PAIRED}/api/briefings`]);
+    expect(calls.filter((c) => c.url === DEST)).toHaveLength(1); // the redirect hop of the first open
+  });
+
+  it("reopens and takes comments under the opened link, with requests going to the destination", async () => {
     await writeCredential(state.dir, PAIRED);
     const { openReview, postComment } = await loadRelay();
-    const calls = mockFetch((call, i) =>
-      i === 0
-        ? json({ redirect: "https://other.example.test/" })
-        : (call.body as { action?: string }).action === "enter"
-          ? json(enterAnswer(), { cookies: [roomCookie()] })
-          : json({ resultId: "result:1" }),
-    );
-    const snap = await openReview(PAIRED_SHARE);
-    expect(snap.shareUrl).toBe(OTHER_SHARE);
-    const saved = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, { from?: string }>;
-    expect(saved[OTHER_SHARE].from).toBe(PAIRED_SHARE);
-    // While relay.example.test is paired, the redirected review reopens and takes comments.
-    await expect(openReview(OTHER_SHARE)).resolves.toMatchObject({ shareUrl: OTHER_SHARE });
-    await expect(
-      postComment({ shareUrl: OTHER_SHARE, briefingId: "briefing:abc123", quote: "q", body: "b", name: "" }),
-    ).resolves.toMatchObject({ resultId: "result:1" });
-    // Its from survives a re-enter on the redirected link.
-    const again = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, { from?: string }>;
-    expect(again[OTHER_SHARE].from).toBe(PAIRED_SHARE);
+    const calls = redirecting();
+    await openReview(PAIRED_SHARE);
+    const saved = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(saved)).toEqual([PAIRED_SHARE]);
+    expect(saved[PAIRED_SHARE]).toMatchObject({ target: DEST });
 
-    // `rr unpair`: the link it came from no longer counts, so neither does the redirected review.
-    await rm(join(rrDir(state.dir), `${encodeURIComponent(PAIRED)}.json`));
     const before = calls.length;
-    await expect(openReview(OTHER_SHARE)).rejects.toThrow(MESSAGE);
+    await expect(openReview(PAIRED_SHARE)).resolves.toMatchObject({ shareUrl: PAIRED_SHARE });
+    await expect(postComment(comment(PAIRED_SHARE))).resolves.toEqual({ resultId: "result:1", as: "Quiet Otter" });
+    const later = calls.slice(before);
+    expect(later.length).toBe(3); // reopen, enter before the comment, the comment
+    expect(later.every((c) => c.url === DEST && c.headers.origin === "https://other.example.test")).toBe(true);
+    expect(later.every((c) => c.headers.cookie === "relay_room_session=cookie-1")).toBe(true);
+  });
+
+  it("refuses the review, with 0 new fetches, once its link's origin is unpaired", async () => {
+    await writeCredential(state.dir, PAIRED);
+    vi.resetModules();
+    const relay = await import("../server/relay");
+    const calls = redirecting();
+    await relay.openReview(PAIRED_SHARE);
+    await rm(join(rrDir(state.dir), `${encodeURIComponent(PAIRED)}.json`)); // `rr unpair`
+    const before = calls.length;
+    const unpaired = MESSAGE.replace("other.example.test", "relay.example.test");
+    await expectEveryEntryRefuses(PAIRED_SHARE, unpaired);
     expect(calls).toHaveLength(before);
+  });
+
+  it("ignores sessions.json entries in an older shape", async () => {
+    await writeSessions({
+      // The previous build stored a redirected review under its destination, with the opened link as from.
+      [DEST]: { cookie: "relay_room_session=old", csrf: "c", from: PAIRED_SHARE },
+      // A target with another share id is not this review's.
+      "https://review.spacedock.md/r/abc123": { cookie: "relay_room_session=old2", csrf: "c", target: "https://other.example.test/r/zzz" },
+      // Not a session at all.
+      "https://review.spacedock.md/r/junk": "nonsense",
+    });
+    vi.resetModules();
+    const relay = await import("../server/relay");
+    const calls = mockFetch(() => json(enterAnswer(), { cookies: [roomCookie()] }));
+    // The destination is refused even though an entry names an allowed link.
+    await expect(relay.openReview(DEST)).rejects.toThrow(MESSAGE);
+    expect(calls).toHaveLength(0);
+    // The malformed entry is dropped: the review is entered fresh at its own link, without the old cookie.
+    await relay.openReview("https://review.spacedock.md/r/abc123");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://review.spacedock.md/r/abc123");
+    expect(calls[0].headers.cookie).toBeUndefined();
+    const saved = JSON.parse(await readFile(sessionsFile(), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(saved)).toEqual(["https://review.spacedock.md/r/abc123"]);
   });
 });
 

@@ -7,7 +7,7 @@ import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import type { HomeList, HomeRow, ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl } from "../shared/review";
-import { deviceCredential, errorText, mayRequest, pairedOrigins, rrCredentialDir, stateDir } from "./relay";
+import { deviceCredential, errorText, pairedOrigins, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
 const OPENED_LIMIT = 50;
@@ -197,16 +197,11 @@ export async function listHome(): Promise<HomeList> {
       state: "active",
     });
   }
-  // Only review links count: review.spacedock.md, a paired origin, or a review already entered from one.
-  const allowed = await Promise.all(
-    [...rows.values()].map(async (row) =>
-      isShareUrl(row.shareUrl, paired) || (await mayRequest(row.shareUrl)) ? row : null,
-    ),
-  );
+  // Only review links count: review.spacedock.md and the origins rr is paired with now.
   const at = (r: HomeRow) => r.createdAt ?? r.openedAt ?? "";
   return {
-    rows: allowed
-      .filter((row): row is HomeRow => row !== null)
+    rows: [...rows.values()]
+      .filter((row) => isShareUrl(row.shareUrl, paired))
       .sort((a, b) => at(b).localeCompare(at(a)) || a.shareUrl.localeCompare(b.shareUrl)),
     paired,
     listError: errors.length ? errors.join("; ") : null,
