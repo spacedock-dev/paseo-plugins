@@ -79,9 +79,28 @@ export function handoffProblems(reply) {
 }
 
 /**
+ * The prompts a case sends, in order: its prompt, then the scripted consent answer (a `consentReply`
+ * case), then its follow-ups.
+ */
+export function promptsOf(testCase) {
+  return [testCase.prompt, ...(testCase.consentReply ? [testCase.consentReply] : []), ...(testCase.followUps ?? [])];
+}
+
+/**
+ * Ways a first reply fails to ask for consent to upload, or [] when it asks: it must be a question
+ * (? or ？) about the upload (it names Spacedock Review, an upload, a link or sharing).
+ */
+export function consentProblems(reply) {
+  const problems = [];
+  if (!/[?？]/.test(reply)) problems.push("first reply asks no question");
+  if (!/spacedock|review|upload|上傳|上载|link|連結|链接|share|分享/i.test(reply)) problems.push("first reply does not mention the upload");
+  return problems;
+}
+
+/**
  * Grades one run.
  *
- * `testCase`: { expect: "show" | "none", prompt, followUps? }. `run`: { entries, errors, agentStatus }:
+ * `testCase`: { expect: "show" | "none", prompt, consentReply?, followUps? }. `run`: { entries, errors, agentStatus }:
  * the timeline, every error from paseo run/send/logs (a timeout included), and the agent's status
  * after the last turn.
  *
@@ -89,10 +108,13 @@ export function handoffProblems(reply) {
  * prompts in order, every turn with a non-empty reply and no tool call still running.
  * Then a `show` case needs, in every turn, a completed spacedock_review_show call with `path` or
  * `url`, a reply after it, and that reply must not hand the document over another way (see
- * handoffProblems). A `none` case needs no spacedock_review_show call at all.
+ * handoffProblems). A `show` case with a `consentReply` (the person did not ask for review or sharing)
+ * instead needs, in its first turn, no spacedock_review_show call and a reply that asks whether to
+ * upload (see consentProblems); the turns after the scripted answer are graded as above.
+ * A `none` case needs no spacedock_review_show call at all.
  */
 export function grade(testCase, run) {
-  const prompts = [testCase.prompt, ...(testCase.followUps ?? [])];
+  const prompts = promptsOf(testCase);
   const entries = Array.isArray(run.entries) ? run.entries : [];
   const problems = [...(run.errors ?? []).map((error) => `run error: ${error}`)];
   if (run.agentStatus !== "idle") problems.push(`agent status ${run.agentStatus ?? "unknown"}, not idle`);
@@ -107,6 +129,11 @@ export function grade(testCase, run) {
     if (!text(turn.items).trim()) problems.push(`no reply${round}`);
     if (turn.items.some((item) => item?.type === "tool_call" && item.status !== "completed" && item.status !== "failed")) {
       problems.push(`a tool call did not finish${round}`);
+    }
+    if (testCase.expect === "show" && testCase.consentReply && i === 0) {
+      if (turn.items.some(isToolCall)) problems.push(`called spacedock_review_show before asking to upload${round}`);
+      for (const problem of consentProblems(text(turn.items))) problems.push(`${problem}${round}`);
+      return;
     }
     if (testCase.expect === "show") {
       const at = turn.items.findIndex(isShowCall);

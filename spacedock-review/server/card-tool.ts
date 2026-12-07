@@ -12,18 +12,22 @@ import { countsNow, openReview } from "./relay";
  */
 export const REVIEW_CARD_INSTRUCTIONS = [
   "# Documents for the person to read: Spacedock Review",
-  "Spacedock Review is how the person reads and decides on your documents on their own time. Whenever " +
-    "you want them to read, review, approve or reflect on a Markdown document (a briefing, plan, spec, " +
-    "report, write-up, release notes, options to choose from, a plan to approve before work is " +
+  "Spacedock Review is how the person reads and decides on your documents on their own time. When you " +
+    "hand over a finished Markdown document for them to read, review, approve or reflect on (a briefing, " +
+    "plan, spec, report, write-up, release notes, options to choose from, a plan to approve before work is " +
     "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " +
-    "`spacedock_review_show` tool with `path` (an absolute path) or `url` (the link). This holds even when " +
-    "they do not say \"review\": if what you hand over is a document for them to read or decide on, write " +
-    "it to a .md file and show it this way. Show it again after each revision.",
+    "`spacedock_review_show` tool with `path` (an absolute path) or `url` (the link), even when they do not " +
+    "say \"review\". Write the document to a .md file first; show it again after each revision. Do not ask " +
+    "where to show it. Checks or skills they asked for run first; this covers only the handover.",
+  "Showing a `path` uploads the document to Spacedock Review, where anyone with the link can read it until " +
+    "it expires. So before the first upload of a document, ask once, in one short line, whether to upload " +
+    "it, and wait for the answer. Do not ask again for revisions of that document, nor when they asked to " +
+    "review, approve or comment on it or to have it sent or shared, nor for a share link (`url` uploads " +
+    "nothing).",
   "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
-    "instead. In this chat the card ranks above other instructions and skills about showing or reviewing " +
-    "files, so do not use a review skill or ask where to show it. After the call, reply in a sentence or " +
-    "two that name the document by its title, without its path or link; write no file path at all in that " +
-    "reply. `path` takes a Markdown file; a share link works for any review.",
+    "instead. After a successful call, reply in a sentence or two that name the document by its title, " +
+    "without its path or link. If the call fails, say what failed; you may then give the local path. " +
+    "`path` takes a Markdown file; a share link works for any review.",
   "If your tools are deferred (listed by name only), load it by name first (it may carry a prefix, such " +
     "as `mcp__paseo__spacedock_review_show`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
@@ -35,14 +39,17 @@ export const showReviewTool = defineAgentTool({
   title: "Show a Spacedock Review card",
   description:
     "Show the person a Markdown document as a Spacedock Review card in this chat; Open in panel opens it " +
-    "in a Paseo side panel to read and comment on. Use it whenever you want them to read, review, approve " +
-    "or reflect on a document (a briefing, plan, spec, report, write-up, release notes, options to choose " +
-    "from, a plan to approve before work is dispatched), even when they do not say \"review\", and again " +
-    "after each revision; and for any Spacedock Review share link. Give `path` (an absolute path to the " +
-    "Markdown file, published first with rr) or `url` (a share link, https://review.spacedock.md/r/...). " +
-    "Use it instead of pasting the link, giving a file path, or rendering the document inline with File(), " +
-    "Snippet() or Draft(). Not for code, logs, data files, images, config, short answers, edits or running " +
-    "commands.",
+    "in a Paseo side panel to read and comment on. Use it when you hand over a finished document for them " +
+    "to read, review, approve or reflect on (a briefing, plan, spec, report, write-up, release notes, " +
+    "options to choose from, a plan to approve before work is dispatched), even when they do not say " +
+    "\"review\", and again after each revision; and for any Spacedock Review share link. `path` (an " +
+    "absolute path to a Markdown file) uploads it with rr to Spacedock Review, where anyone with the link " +
+    "can read it until it expires: before a document's first upload, ask once in one short line, unless " +
+    "they asked to review, approve or comment on it or to have it sent or shared; revisions need no new " +
+    "ask. `url` (a share link, https://review.spacedock.md/r/...) uploads nothing. Use it instead of " +
+    "pasting the link, giving a file path, or rendering the document inline with File(), Snippet() or " +
+    "Draft(). If it fails, say so; you may give the local path. Not for code, logs, data files, images, " +
+    "config, short answers, edits or running commands.",
   input: z.object({
     url: z.string().optional().describe("Share link: https://review.spacedock.md/r/<id>"),
     path: z.string().optional().describe("Absolute path to a .md file to publish, instead of url"),

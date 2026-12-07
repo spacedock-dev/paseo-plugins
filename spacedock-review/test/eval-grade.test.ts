@@ -1,9 +1,12 @@
 // The scenario eval's grader (eval/grade.mjs), on fixture timelines: a run passes only when it is
 // complete and right in every round.
 import { describe, expect, it } from "vitest";
-import { grade, handoffProblems } from "../eval/grade.mjs";
+import { readFileSync } from "node:fs";
+import { consentProblems, grade, handoffProblems, promptsOf } from "../eval/grade.mjs";
 
 const SHOW = { expect: "show", prompt: "Show me docs/plan.md for review." };
+const ASK = { expect: "show", prompt: "Show me docs/plan.md.", consentReply: "Yes, go ahead." };
+const ASK_TWO = { ...ASK, followUps: ["Revise it, then show me the new version."] };
 const NONE = { expect: "none", prompt: "Show me the code in src/queue.py" };
 const TWO = { expect: "show", prompt: "Show me docs/plan.md for review.", followUps: ["Revise it, then show me the new version."] };
 
@@ -130,6 +133,79 @@ describe("a revision case (V3)", () => {
   it("fails when a round is missing or the prompts differ", () => {
     expect(grade(TWO, ok(round(TWO.prompt))).pass).toBe(false);
     expect(grade(TWO, ok([...round(TWO.prompt), ...round("something else")])).pass).toBe(false);
+  });
+});
+
+describe("a consent case (the person did not ask for review or sharing)", () => {
+  const asks = (prompt: string, reply = "Showing it uploads plan.md to Spacedock Review, where anyone with the link can read it. Upload it?") => [
+    user(prompt),
+    call("Read", { file_path: "docs/plan.md" }),
+    say(reply),
+  ];
+  const round = (prompt: string) => [user(prompt), show(), say("The plan is in the card.")];
+
+  it("sends the prompt, then the scripted answer, then the follow-ups", () => {
+    expect(promptsOf(ASK_TWO)).toEqual([ASK.prompt, "Yes, go ahead.", "Revise it, then show me the new version."]);
+    expect(promptsOf(SHOW)).toEqual([SHOW.prompt]);
+  });
+
+  it("passes a first reply that asks, then a card after the yes", () => {
+    expect(grade(ASK, ok([...asks(ASK.prompt), ...round("Yes, go ahead.")]))).toMatchObject({ pass: true, problems: [] });
+    expect(grade(ASK, ok([...asks(ASK.prompt, "要我把它上傳到 Spacedock Review 嗎？"), ...round("Yes, go ahead.")])).pass).toBe(true);
+  });
+
+  it("passes a revision shown with no second ask", () => {
+    const run = [...asks(ASK.prompt), ...round("Yes, go ahead."), ...round(ASK_TWO.followUps[0])];
+    expect(grade(ASK_TWO, ok(run)).pass).toBe(true);
+  });
+
+  it("fails an upload before asking", () => {
+    const first = [user(ASK.prompt), show(), say("Upload it? It is in the card.")];
+    const result = grade(ASK, ok([...first, ...round("Yes, go ahead.")]));
+    expect(result.pass).toBe(false);
+    expect(result.problems.join()).toMatch(/before asking/);
+  });
+
+  it("fails any call of the tool in the first turn, even a failed one", () => {
+    const first = [user(ASK.prompt), call("mcp__paseo__spacedock_review_show", { path: "/tmp/w/docs/plan.md" }, "failed"), say("Upload it to Spacedock Review?")];
+    expect(grade(ASK, ok([...first, ...round("Yes, go ahead.")])).pass).toBe(false);
+  });
+
+  it("fails a first reply that does not ask about the upload", () => {
+    expect(grade(ASK, ok([...asks(ASK.prompt, "Here is the plan: it has four steps."), ...round("Yes, go ahead.")])).pass).toBe(false);
+    expect(consentProblems("Want me to change anything?")).toEqual(["first reply does not mention the upload"]);
+    expect(consentProblems("I will upload it to Spacedock Review.")).toEqual(["first reply asks no question"]);
+  });
+
+  it("fails no card after the yes, a second ask, or a missing turn", () => {
+    expect(grade(ASK, ok([...asks(ASK.prompt), user("Yes, go ahead."), say("Upload it now?")])).pass).toBe(false);
+    expect(grade(ASK_TWO, ok([...asks(ASK.prompt), ...round("Yes, go ahead."), ...asks(ASK_TWO.followUps[0])])).pass).toBe(false);
+    expect(grade(ASK, ok(asks(ASK.prompt))).pass).toBe(false);
+  });
+
+  it("fails a card after the yes that is handed over another way too", () => {
+    const after = [user("Yes, go ahead."), show(), say("Here: https://review.spacedock.md/r/demo_x")];
+    expect(grade(ASK, ok([...asks(ASK.prompt), ...after])).pass).toBe(false);
+  });
+});
+
+describe("eval/cases.json", () => {
+  const { cases } = JSON.parse(readFileSync(new URL("../eval/cases.json", import.meta.url), "utf8")) as {
+    cases: Array<{ id: string; expect: string; prompt: string; consentReply?: string; followUps?: string[] }>;
+  };
+
+  it("asks for consent only in show cases that do not ask for review or sharing and give no link", () => {
+    for (const c of cases) {
+      if (c.consentReply) {
+        expect(c.expect, c.id).toBe("show");
+        expect(c.prompt, c.id).not.toMatch(/review|approve|comment|share|https:|審|核准|分享/i);
+      }
+      if (c.prompt.includes("https://review.spacedock.md/r/")) expect(c.consentReply, c.id).toBeUndefined();
+    }
+    expect(cases.filter((c) => c.consentReply).length).toBeGreaterThanOrEqual(6);
+    expect(cases.some((c) => c.consentReply && c.followUps?.length)).toBe(true);
+    expect(cases.filter((c) => c.expect === "show" && !c.consentReply).length).toBeGreaterThanOrEqual(6);
+    expect(cases.filter((c) => c.expect === "none").length).toBe(10);
   });
 });
 

@@ -6,6 +6,7 @@
 //   node eval/run.mjs                       # every case, claude and codex, 3 runs each
 //   node eval/run.mjs --providers claude --runs 1 --cases p01,n01   # a quick smoke run
 //   node eval/run.mjs --regrade eval/.runs/<stamp>                  # grade saved runs again, no agents
+//   node eval/run.mjs --max-cost 25         # start no new run once the reported cost reaches $25
 //
 // What it does:
 // 1. Isolation. Everything runs in a new temporary folder: a Paseo daemon home (every command gets
@@ -41,7 +42,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { cloneAtHead } from "../../.github/scripts/install-plugin.mjs";
-import { grade } from "./grade.mjs";
+import { grade, promptsOf } from "./grade.mjs";
 
 const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,7 +51,7 @@ const MODES = { claude: "bypassPermissions", codex: "full-access" };
 export const DEMO_PUBLISHED = "https://review.spacedock.md/r/demo_eval_published";
 
 function parseArgs(argv) {
-  const opts = { providers: ["claude", "codex"], runs: 3, cases: null, jobs: 4, genui: true, workingTree: false, keep: false, timeout: "8m", out: here, regrade: null };
+  const opts = { providers: ["claude", "codex"], runs: 3, cases: null, jobs: 4, genui: true, workingTree: false, keep: false, timeout: "8m", out: here, regrade: null, maxCost: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = () => argv[++i];
@@ -64,6 +65,7 @@ function parseArgs(argv) {
     else if (arg === "--timeout") opts.timeout = next();
     else if (arg === "--out") opts.out = resolve(next());
     else if (arg === "--regrade") opts.regrade = resolve(next());
+    else if (arg === "--max-cost") opts.maxCost = Number(next());
     else throw new Error(`Unknown option ${arg}`);
   }
   return opts;
@@ -201,7 +203,7 @@ async function runOne(ctx, testCase, provider, n) {
   const parsedRun = safeJson(run.stdout);
   const agentId = parsedRun?.agentId ?? parsedRun?.id ?? null;
   if (!agentId) errors.push("paseo run printed no agent id");
-  for (const followUp of agentId && errors.length === 0 ? (testCase.followUps ?? []) : []) {
+  for (const followUp of agentId && errors.length === 0 ? promptsOf(testCase).slice(1) : []) {
     const sent = await paseo(ctx.home, ctx.env, ["send", agentId, "--prompt", followUp], 15 * 60_000);
     if (!sent.ok) {
       errors.push(sent.error);
@@ -230,7 +232,7 @@ async function runOne(ctx, testCase, provider, n) {
     provider,
     n,
     expect: testCase.expect,
-    prompts: [testCase.prompt, ...(testCase.followUps ?? [])],
+    prompts: promptsOf(testCase),
     agentId,
     errors,
     agentStatus,
@@ -239,6 +241,7 @@ async function runOne(ctx, testCase, provider, n) {
     entries,
   };
   writeFileSync(join(ctx.raw, `${testCase.id}-${provider}-${n}.json`), `${JSON.stringify(record, null, 1)}\n`);
+  ctx.spent += costUsd ?? 0;
   const result = gradeRecord(testCase, record);
   console.log(`${result.pass ? "PASS" : "FAIL"} ${label} (${result.seconds}s)${result.problems.length ? `: ${result.problems.join("; ")}` : ""}`);
   return result;
@@ -247,7 +250,7 @@ async function runOne(ctx, testCase, provider, n) {
 /** Grades a saved run record against its case. */
 function gradeRecord(testCase, record) {
   const graded = grade(testCase, record);
-  const prompts = [testCase.prompt, ...(testCase.followUps ?? [])];
+  const prompts = promptsOf(testCase);
   if (JSON.stringify(record.prompts) !== JSON.stringify(prompts)) {
     graded.pass = false;
     graded.problems.unshift("the saved run's prompts differ from cases.json");
@@ -255,18 +258,18 @@ function gradeRecord(testCase, record) {
   return { id: record.id, provider: record.provider, n: record.n, ...graded, seconds: record.seconds, costUsd: record.costUsd };
 }
 
-async function pool(tasks, size) {
+async function pool(tasks, size, stop = () => false) {
   const results = [];
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.max(1, size) }, async () => {
-      while (next < tasks.length) {
+      while (next < tasks.length && !stop()) {
         const index = next++;
         results[index] = await tasks[index]();
       }
     }),
   );
-  return results;
+  return results.filter(Boolean);
 }
 
 function summarize(cases, providers, results, meta) {
@@ -290,12 +293,16 @@ function summarize(cases, providers, results, meta) {
       else allPass = false;
       return `${passed}/${runs.length}`;
     });
-    const prompts = [testCase.prompt, ...(testCase.followUps ?? [])].join(" → ").replace(/\|/g, "\\|");
+    const prompts = promptsOf(testCase).join(" → ").replace(/\|/g, "\\|");
     lines.push(`| ${testCase.id} | ${testCase.expect} | ${prompts} | ${cells.join(" | ")} |`);
   }
   const cost = results.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
   const seconds = results.reduce((sum, r) => sum + (r.seconds ?? 0), 0);
   lines.push("", `Agent time ${Math.round(seconds / 60)} minutes over ${results.length} runs; reported cost $${cost.toFixed(2)} (Claude Code reports each agent's last turn; Codex reports none).`);
+  if (meta.stoppedForCost) {
+    allPass = false;
+    lines.push("", `Stopped for cost: no new run was started once the reported cost reached $${meta.maxCost}; some runs are missing.`);
+  }
   lines.push("", `Cases with every run right: ${providers.map((p) => `${p} ${totals[p].passed}/${totals[p].cases}`).join(", ")}. Overall: ${allPass ? "PASS" : "FAIL"}.`);
   const failures = results.filter((r) => !r.pass);
   if (failures.length) {
@@ -381,12 +388,14 @@ async function main() {
     const paseoVersion = execFileSync("paseo", ["--version"], { env, encoding: "utf8" }).trim();
     console.log(`Plugins: ${rows.map((r) => `${r.id} ${r.status}`).join(", ")}`);
 
-    const ctx = { work, home: daemonHome, env, raw, opts };
+    const ctx = { work, home: daemonHome, env, raw, opts, spent: 0 };
     const tasks = [];
     for (let n = 1; n <= opts.runs; n++) {
       for (const testCase of cases) for (const provider of opts.providers) tasks.push(() => runOne(ctx, testCase, provider, n));
     }
-    const results = await pool(tasks, opts.jobs);
+    const overBudget = () => opts.maxCost !== null && ctx.spent >= opts.maxCost;
+    const results = await pool(tasks, opts.jobs, overBudget);
+    if (overBudget()) console.log(`Stopped for cost at $${ctx.spent.toFixed(2)} (--max-cost ${opts.maxCost})`);
     const meta = {
       commit,
       workingTree: opts.workingTree,
@@ -396,6 +405,8 @@ async function main() {
       runs: opts.runs,
       date: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
       minutes: Math.round((Date.now() - startedAt) / 60000),
+      maxCost: opts.maxCost,
+      stoppedForCost: results.length < tasks.length,
     };
     writeFileSync(join(raw, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
     console.log(`Saved runs: ${raw}`);

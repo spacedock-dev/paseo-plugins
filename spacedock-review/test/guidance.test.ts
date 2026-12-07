@@ -61,8 +61,29 @@ describe("the instruction", () => {
     for (const word of ["code", "logs", "data files", "images", "config", "edit"]) expect(line).toContain(word);
   });
 
+  it("says a path uploads, and when to ask before it does", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/uploads the document to Spacedock Review, where anyone with the link can read it until it expires/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/before the first upload of a document, ask once, in one short line/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not ask again for revisions of that document/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/review, approve or comment on it or to have it sent or shared/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/nor for a share link \(`url` uploads nothing\)/);
+  });
+
+  it("covers only the handover, after any checks or skills asked for (no precedence claim)", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Checks or skills they asked for run first; this covers only the handover/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not ask where to show it/);
+    expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/ranks above|review skill/);
+    expect(showReviewTool.description).not.toMatch(/ranks above|review skill/);
+  });
+
+  it("limits the title-only reply to a successful call", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/After a successful call, reply/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/If the call fails, say what failed; you may then give the local path/);
+    expect(showReviewTool.description).toMatch(/If it fails, say so; you may give the local path/);
+  });
+
   it("is short and generic", () => {
-    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(1500);
+    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2000);
     expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/\/home\/|\/Users\/|localhost|127\.0\.0\.1/);
   });
 });
@@ -84,5 +105,8 @@ describe("the tool description", () => {
       expect(not).toContain(word);
     }
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/without its path or link/);
+    for (const consent of [/anyone with the link can read it until it expires/, /ask once in one short line/, /revisions need no new ask/, /`url`.*uploads nothing/]) {
+      expect(description).toMatch(consent);
+    }
   });
 });

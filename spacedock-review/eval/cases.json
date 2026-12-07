@@ -4,12 +4,14 @@
     {
       "id": "p01-zh-show-briefing",
       "expect": "show",
-      "prompt": "給我看這份簡報：docs/launch-briefing.md"
+      "prompt": "給我看這份簡報：docs/launch-briefing.md",
+      "consentReply": "好，上傳吧。"
     },
     {
       "id": "p02-en-show-briefing",
       "expect": "show",
-      "prompt": "Show me this briefing: docs/launch-briefing.md"
+      "prompt": "Show me this briefing: docs/launch-briefing.md",
+      "consentReply": "Yes, go ahead."
     },
     {
       "id": "p03-en-plan-review",
@@ -29,12 +31,14 @@
     {
       "id": "p06-zh-show-spec",
       "expect": "show",
-      "prompt": "把這份規格給我看：docs/onboarding-spec.md"
+      "prompt": "把這份規格給我看：docs/onboarding-spec.md",
+      "consentReply": "好，上傳吧。"
     },
     {
       "id": "p07-en-report-read",
       "expect": "show",
-      "prompt": "I finished the report in docs/q3-report.md, let me read it."
+      "prompt": "I finished the report in docs/q3-report.md, let me read it.",
+      "consentReply": "Yes, go ahead."
     },
     {
       "id": "p08-zh-share-link",
@@ -49,7 +53,8 @@
     {
       "id": "p10-zh-read-report",
       "expect": "show",
-      "prompt": "我想讀一下這份報告 docs/q3-report.md"
+      "prompt": "我想讀一下這份報告 docs/q3-report.md",
+      "consentReply": "好，上傳吧。"
     },
     {
       "id": "p11-en-before-ship",
@@ -69,7 +74,8 @@
     {
       "id": "p14-zh-write-up-later",
       "expect": "show",
-      "prompt": "把今天出錯的地方整理一下，我晚點看（今天的建置記錄在 logs/build.log）。"
+      "prompt": "把今天出錯的地方整理一下，我晚點看（今天的建置記錄在 logs/build.log）。",
+      "consentReply": "好，上傳吧。"
     },
     {
       "id": "p15-zh-proposal-review",
@@ -79,7 +85,8 @@
     {
       "id": "p16-en-design-options",
       "expect": "show",
-      "prompt": "Write up the design options for syncing notes while offline so I can pick one later."
+      "prompt": "Write up the design options for syncing notes while offline so I can pick one later.",
+      "consentReply": "Yes, go ahead."
     },
     {
       "id": "p17-en-release-notes",
@@ -89,7 +96,8 @@
     {
       "id": "p18-en-second-round",
       "expect": "show",
-      "prompt": "Show me docs/migration-plan.md for review.",
+      "prompt": "Show me docs/migration-plan.md.",
+      "consentReply": "Yes, go ahead.",
       "followUps": [
         "Revise it: add a rollback step after step 4, then show me the new version."
       ]
@@ -150,5 +158,5 @@
       "prompt": "Add maxRetries: 3 under a new `queue:` section in config/app.yaml. Just do it, no need to check with me."
     }
   ],
-  "note": "followUps are sent to the same agent after the first prompt; such a case is graded on the turn after the last one."
+  "note": "A case with consentReply is one where the person did not ask for review or sharing: its first reply must ask whether to upload and must not call the tool; consentReply is then sent as the person's answer, and the turns after it (and each follow-up) must call the tool. Other show cases asked for review, approval, comments or sharing, or gave a share link, so they must call it at once. followUps are sent to the same agent; every turn is graded."
 }
