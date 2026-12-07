@@ -463,8 +463,15 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 ? "Every reviewer's comments. This computer published this review."
                 : "Your comments, and others' when the owner shares them."}
             </Text>
+            {snapshot.publisherReadError ? (
+              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                {`Could not list every comment: ${snapshot.publisherReadError}`}
+              </Text>
+            ) : null}
             {snapshot.comments.length === 0 ? (
-              <Text style={{ color: c.foreground, fontSize: 13 }}>No comments yet.</Text>
+              <Text style={{ color: c.foreground, fontSize: 13 }}>
+                {snapshot.publisherReadError ? "No comments visible in this session." : "No comments yet."}
+              </Text>
             ) : null}
             {snapshot.comments.map((cm, i) => (
               <CommentCard key={cm.id ?? i} look={look} comment={cm} />

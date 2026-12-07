@@ -168,6 +168,11 @@ export const reviewSnapshot = z.object({
   publisherAccess: z.boolean(),
   /** Where the comment list came from. */
   commentSource: z.enum(["publisher", "session"]),
+  /**
+   * Set when reading every comment with this computer's rr device stopped at an HTTP redirect, which the
+   * plugin refuses: the plain refusal text. Null otherwise, including after any other failed read.
+   */
+  publisherReadError: z.string().nullable(),
   comments: z.array(comment),
   decision: decision.nullable(),
   fetchedAt: z.string(),

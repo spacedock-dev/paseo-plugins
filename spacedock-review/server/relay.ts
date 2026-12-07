@@ -106,6 +106,9 @@ async function saveSessions(): Promise<void> {
 
 export class ReviewError extends Error {}
 
+/** A Review request stopped at an HTTP redirect, which the plugin does not follow. */
+class RedirectRefused extends ReviewError {}
+
 /**
  * True when `url` is a share link the plugin may act on now: on review.spacedock.md, or on an origin with
  * an rr credential file now. Nothing saved by this plugin changes the answer.
@@ -198,6 +201,21 @@ interface RoomRead {
 }
 
 /**
+ * Every request to a Review service goes through here, Home's briefings list included. An HTTP redirect (3xx) is refused with an error,
+ * never followed, so a request and what it carries (a comment, the session cookie and CSRF token, the
+ * device credential) reach only the address it was made for. The service's own redirect, in its `enter`
+ * answer, is a JSON field and is handled in `enter`.
+ */
+export async function request(url: string, init: RequestInit): Promise<Response> {
+  const response = await fetch(url, { ...init, redirect: "manual" });
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new RedirectRefused("Review answered with an HTTP redirect, which the plugin does not follow.");
+  }
+  return response;
+}
+
+/**
  * Enters the Room of the review `shareUrl` names. Returns the link (the review's identity, as given) and
  * the origin its Room is at, which differs after a redirect.
  */
@@ -210,7 +228,7 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; link: str
     const origin = new URL(url).origin;
     // The cookie goes only to the address it was issued for.
     const sent = held && url === roomUrl(link, held) ? held : undefined;
-    const response = await fetch(url, {
+    const response = await request(url, {
       method: "POST",
       headers: {
         Origin: origin,
@@ -262,7 +280,7 @@ async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
     if (!held) throw new ReviewError("No Review session.");
     const url = roomUrl(link, held);
     const origin = new URL(url).origin;
-    const response = await fetch(url, {
+    const response = await request(url, {
       method: "POST",
       headers: {
         Origin: origin,
@@ -350,15 +368,15 @@ async function publisherRead(
   // Relay takes the Briefing id with its colon as is; a percent-encoded colon is refused.
   if (!/^briefing:[A-Za-z0-9_-]+$/.test(briefingId)) return null;
   const base = `${origin}/api/briefing/${briefingId}`;
-  const list = await fetch(`${base}/results`, { headers });
+  const list = await request(`${base}/results`, { headers });
   if (list.status === 401 || list.status === 403 || list.status === 404) return null;
   if (!list.ok) throw new ReviewError(`Could not list comments: ${await errorText(list, [credential.secret])}`);
   const { results } = (await list.json()) as { results: ResultSummary[] };
   const comments: ReviewComment[] = [];
   let decision: ReviewSnapshot["decision"] = null;
-  const bodies = await Promise.all(
+  const settled = await Promise.allSettled(
     results.map(async (summary) => {
-      const response = await fetch(
+      const response = await request(
         `${base}/result/${encodeURIComponent(summary.resultId)}/result.json`,
         { headers },
       );
@@ -366,6 +384,10 @@ async function publisherRead(
       return { summary, result: (await response.json()) as StoredResult };
     }),
   );
+  // A refused redirect wins over any other failure, so the reader is told about it whatever failed first.
+  const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [entry.reason as unknown] : []));
+  if (failures.length) throw failures.find((reason) => reason instanceof RedirectRefused) ?? failures[0];
+  const bodies = settled.map((entry) => (entry.status === "fulfilled" ? entry.value : null));
   for (const entry of bodies) {
     if (!entry) continue;
     const { summary, result } = entry;
@@ -406,7 +428,13 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const reviewerName =
     read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "Guest";
 
-  const publisher = await publisherRead(origin, answer.briefingId).catch(() => null);
+  // A failed publisher read falls back to this session's comments. Only a refused HTTP redirect is told to
+  // the reader; any other failure stays silent, as before.
+  let publisherReadError: string | null = null;
+  const publisher = await publisherRead(origin, answer.briefingId).catch((error: unknown) => {
+    if (error instanceof RedirectRefused) publisherReadError = error.message;
+    return null;
+  });
   // This session's own comments come back on every enter; the publisher's listing can lag them.
   const own: ReviewComment[] = [];
   for (const submission of read.submissions ?? []) {
@@ -482,6 +510,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     reviewerName,
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
+    publisherReadError,
     comments,
     decision:
       publisher?.decision ??
