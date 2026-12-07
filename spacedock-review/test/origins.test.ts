@@ -413,3 +413,65 @@ describe("the origins watch leaves no timer behind", () => {
     }
   });
 });
+
+describe("a link the person types is checked with the daemon, not the client's copy", () => {
+  // The client's copy says relay.example.test is paired; then `rr unpair` deletes its credential file.
+  async function unpairedButCached() {
+    await writeCredential(state.dir, PAIRED);
+    vi.resetModules();
+    const relay = await import("../server/relay");
+    const links = await import("../client/links");
+    links.setPairedOrigins(await relay.pairedOrigins());
+    expect(links.isReviewLink(PAIRED_SHARE)).toBe(true);
+    await rm(join(rrDir(state.dir), `${encodeURIComponent(PAIRED)}.json`));
+    // What the review.origins RPC answers: the daemon's list now.
+    const askDaemon = vi.fn(async () => ({ paired: await relay.pairedOrigins() }));
+    return { links, askDaemon };
+  }
+  const UNPAIRED = MESSAGE.replace("other.example.test", "relay.example.test");
+
+  it("`/review X` after unpairing opens no panel and shows the plain refusal", async () => {
+    const { links, askDaemon } = await unpairedButCached();
+    const calls = mockFetch(() => json({}));
+    const open = vi.fn();
+    await expect(
+      links.reviewCommand("review-panel").onSubmit({
+        args: PAIRED_SHARE,
+        rpc: askDaemon,
+        workspace: { id: "w1", directory: "/tmp/w" },
+        workspaceLayout: { open },
+      } as never),
+    ).rejects.toThrow(UNPAIRED);
+    expect(askDaemon).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("Home's typed link after unpairing is refused with the plain message and opens nothing", async () => {
+    const { links, askDaemon } = await unpairedButCached();
+    const onOpen = vi.fn();
+    // What Home's Open button does with the typed link.
+    const result = await links.checkTypedLink(PAIRED_SHARE, askDaemon).then(
+      () => (onOpen(PAIRED_SHARE), null),
+      (error: Error) => error.message,
+    );
+    expect(result).toBe(UNPAIRED);
+    expect(askDaemon).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("still opens a link that counts, after asking the daemon", async () => {
+    await writeCredential(state.dir, PAIRED);
+    const links = await loadClient();
+    const askDaemon = vi.fn(async () => ({ paired: [PAIRED] }));
+    await expect(links.checkTypedLink(PAIRED_SHARE, askDaemon)).resolves.toBeUndefined();
+    const open = vi.fn();
+    await links.reviewCommand("review-panel").onSubmit({
+      args: "https://review.spacedock.md/r/abc123",
+      rpc: askDaemon,
+      workspace: { id: "w1", directory: "/tmp/w" },
+      workspaceLayout: { open },
+    } as never);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});

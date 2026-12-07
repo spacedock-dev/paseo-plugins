@@ -85,8 +85,17 @@ export const reviewLinkTransformers: [
 ];
 
 /**
- * `/review <share link | file.md> [question]`. A link of the share shape on an origin that does not count
- * is refused with a plain message, after asking the daemon for the paired origins once more.
+ * Checks a link the person typed against the daemon's paired origins as they are now, not this client's
+ * copy, which can lag a pairing or an unpairing. Throws the plain refusal when the link does not count.
+ */
+export async function checkTypedLink(url: string, askDaemon: () => Promise<{ paired: string[] }>): Promise<void> {
+  setPairedOrigins((await askDaemon()).paired);
+  if (!isReviewLink(url)) throw new Error(notReviewOriginMessage(url));
+}
+
+/**
+ * `/review <share link | file.md> [question]`. A share link is checked with the daemon first (see
+ * checkTypedLink); one on an origin that does not count is refused with a plain message and opens nothing.
  */
 export function reviewCommand(
   panelId: string,
@@ -99,11 +108,7 @@ export function reviewCommand(
     async onSubmit({ args, rpc, workspace, workspaceLayout }) {
       const [target = "", ...rest] = args.split(/\s+/);
       let shareUrl = target.replace(/#.*$/, "");
-      if (hasShareShape(shareUrl) && !isReviewLink(shareUrl)) {
-        // Perhaps paired since this client last heard.
-        setPairedOrigins((await rpc(originsRpc, {})).paired);
-        if (!isReviewLink(shareUrl)) throw new Error(notReviewOriginMessage(shareUrl));
-      }
+      if (hasShareShape(shareUrl)) await checkTypedLink(shareUrl, () => rpc(originsRpc, {}));
       if (!hasShareShape(shareUrl)) {
         if (!target) throw new Error("Give a share link or a Markdown file path.");
         const path = target.startsWith("/") ? target : `${workspace.directory.replace(/\/$/, "")}/${target}`;
