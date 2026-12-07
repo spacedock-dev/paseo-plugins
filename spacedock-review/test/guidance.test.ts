@@ -63,10 +63,10 @@ describe("the instruction", () => {
 
   it("says a path uploads, and when to ask before it does", () => {
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/uploads the document to Spacedock Review, where anyone with the link can read it until it expires/);
-    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/before the first upload of a document, ask once, in one short line/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Before the first upload of a document, ask once, in one short line/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not ask again for revisions of that document/);
-    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/review, approve or comment on it or to have it sent or shared/);
-    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/nor for a share link \(`url` uploads nothing\)/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not ask at all when they asked for review: to review, approve \("draft \.\.\. for me to approve"\), comment on, send or share it; show the card at once/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Nor for a share link \(`url` uploads nothing\)/);
   });
 
   it("covers only the handover, after any checks or skills asked for (no precedence claim)", () => {
@@ -74,6 +74,12 @@ describe("the instruction", () => {
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not ask where to show it/);
     expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/ranks above|review skill/);
     expect(showReviewTool.description).not.toMatch(/ranks above|review skill/);
+  });
+
+  it("sends a document to read or approve to a .md file and the card, not inline", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/document for them to read or approve \(such as a plan they will approve\), write it to a \.md file and show it with the card, not inline/);
+    expect(showReviewTool.description).toMatch(/document for them to read or approve \(such as a plan they will approve\) goes to a \.md file and this card, not inline/);
+    expect(showReviewTool.description).toMatch(/approve, e\.g\. "draft \.\.\. for me to approve"/);
   });
 
   it("limits the title-only reply to a successful call", () => {
