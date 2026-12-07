@@ -354,11 +354,14 @@ interface StoredResult {
   actor?: string;
 }
 
-/** Every comment and the decision, read with this computer's rr device, or null if it may not. */
+/**
+ * Every comment and the decision, read with this computer's rr device, or null if it may not. `complete` is
+ * false when a listed result could not be read, so the comments and decision may be missing a part.
+ */
 async function publisherRead(
   origin: string,
   briefingId: string,
-): Promise<{ comments: ReviewComment[]; decision: ReviewSnapshot["decision"] } | null> {
+): Promise<{ comments: ReviewComment[]; decision: ReviewSnapshot["decision"]; complete: boolean } | null> {
   const credential = await deviceCredential(origin);
   if (!credential) return null;
   const headers = {
@@ -388,6 +391,8 @@ async function publisherRead(
   const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [entry.reason as unknown] : []));
   if (failures.length) throw failures.find((reason) => reason instanceof RedirectRefused) ?? failures[0];
   const bodies = settled.map((entry) => (entry.status === "fulfilled" ? entry.value : null));
+  // A listed result that answered non-2xx is skipped, as before, but leaves the read incomplete.
+  const complete = bodies.every((entry) => entry !== null);
   for (const entry of bodies) {
     if (!entry) continue;
     const { summary, result } = entry;
@@ -415,7 +420,7 @@ async function publisherRead(
     }
   }
   comments.sort((a, b) => (a.receivedAt ?? "").localeCompare(b.receivedAt ?? ""));
-  return { comments, decision };
+  return { comments, decision, complete };
 }
 
 // ---------------------------------------------------------------- operations
@@ -514,7 +519,8 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
     publisherReadError,
-    decideUrl: publisher && new URL(link).origin === origin ? `${link}${DECIDE_FRAGMENT}` : null,
+    // Only a complete publisher read is sure this computer owns the review; any uncertain part hides the button.
+    decideUrl: publisher?.complete && new URL(link).origin === origin ? `${link}${DECIDE_FRAGMENT}` : null,
     comments,
     decision:
       publisher?.decision ??

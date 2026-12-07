@@ -75,6 +75,62 @@ describe("decideUrl from openReview", () => {
     expect((await openReview(SHARE)).decideUrl).toBeNull();
   });
 
+  it("is null when the results list answers 500", async () => {
+    await writeCredential(state.dir, ORIGIN);
+    const { openReview } = await loadRelay();
+    mockFetch((call) => (call.method === "POST" ? entered() : json({ error: "down" }, { status: 500 })));
+    const snap = await openReview(SHARE);
+    expect(snap.decideUrl).toBeNull();
+    expect(snap.commentSource).toBe("session");
+  });
+
+  it("is null when a listed result's body answers 503; the rest of the read stands", async () => {
+    await writeCredential(state.dir, ORIGIN);
+    const { openReview } = await loadRelay();
+    mockFetch((call) => {
+      if (call.method === "POST") return entered();
+      if (call.url.endsWith("/results")) {
+        return json({
+          results: [
+            { resultId: "demo_ok", receivedAt: "2026-12-07T09:00:00Z" },
+            { resultId: "demo_item", receivedAt: "2026-12-07T10:00:00Z", owner: true },
+          ],
+        });
+      }
+      if (call.url.includes("/result/demo_item/")) return json({ error: "busy" }, { status: 503 });
+      return json({ annotations: [{ id: "annotation:1", by: "person:Ann", body: "Readable" }] });
+    });
+    const snap = await openReview(SHARE);
+    expect(snap.decideUrl).toBeNull();
+    // As before this change: the publisher's readable comments still show, the failed one is skipped.
+    expect(snap.publisherAccess).toBe(true);
+    expect(snap.commentSource).toBe("publisher");
+    expect(snap.publisherReadError).toBeNull();
+    expect(snap.comments.map((c) => c.body)).toEqual(["Readable"]);
+  });
+
+  it("is null when a listed result's body is malformed", async () => {
+    await writeCredential(state.dir, ORIGIN);
+    const { openReview } = await loadRelay();
+    mockFetch((call) => {
+      if (call.method === "POST") return entered();
+      if (call.url.endsWith("/results")) return json({ results: [{ resultId: "demo_item", receivedAt: "t", owner: true }] });
+      return new Response("{not json", { headers: { "content-type": "application/json" } });
+    });
+    expect((await openReview(SHARE)).decideUrl).toBeNull();
+  });
+
+  it("is null when a listed result's request fails on the network", async () => {
+    await writeCredential(state.dir, ORIGIN);
+    const { openReview } = await loadRelay();
+    mockFetch((call) => {
+      if (call.method === "POST") return entered();
+      if (call.url.endsWith("/results")) return json({ results: [{ resultId: "demo_item", receivedAt: "t", owner: true }] });
+      throw new TypeError("fetch failed");
+    });
+    expect((await openReview(SHARE)).decideUrl).toBeNull();
+  });
+
   it("is null, even for the publisher, when the session is on another origin than the share link", async () => {
     const other = "https://other.example";
     await writeCredential(state.dir, other);
