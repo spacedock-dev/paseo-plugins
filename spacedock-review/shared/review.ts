@@ -173,6 +173,12 @@ export const reviewSnapshot = z.object({
    * plugin refuses: the plain refusal text. Null otherwise, including after any other failed read.
    */
   publisherReadError: z.string().nullable(),
+  /**
+   * The owner's decision link, `<shareUrl>#decide`, which opens Review Web's Finish step. Set only when this
+   * computer's rr device published the review and the share link's origin is the session's origin; null for a
+   * reader. The plugin never decides: the owner does, signed in, on that page.
+   */
+  decideUrl: z.string().nullable(),
   comments: z.array(comment),
   decision: decision.nullable(),
   fetchedAt: z.string(),

@@ -420,6 +420,9 @@ async function publisherRead(
 
 // ---------------------------------------------------------------- operations
 
+/** The owner's decision link: Review Web opens Finish for it, with nothing chosen. */
+const DECIDE_FRAGMENT = "#decide";
+
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const { answer, link, origin } = await enter(shareUrl);
   const read = answer.read;
@@ -511,6 +514,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
     publisherReadError,
+    decideUrl: publisher && new URL(link).origin === origin ? `${link}${DECIDE_FRAGMENT}` : null,
     comments,
     decision:
       publisher?.decision ??
