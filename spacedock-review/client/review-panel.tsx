@@ -7,13 +7,14 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type LayoutChangeEvent, type ScrollView as NativeScrollView, Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
+import { afterSend, type Focus, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
 
@@ -236,7 +237,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const queryClient = useQueryClient();
   const toast = useToast();
   const [tab, setTab] = useState<"document" | "comments">("document");
-  const [selected, setSelected] = useState<DocBlock | null>(null);
+  const [focus, setFocus] = useState<Focus>(null);
   const [quote, setQuote] = useState("");
   const [body, setBody] = useState("");
   const [name, setName] = useState<string | null>(null);
@@ -249,6 +250,34 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   });
   const snapshot = query.data;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
+  const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
+  const openCount = selected && snapshot ? commentsOn(selected, snapshot.comments).length : 0;
+
+  // Keeps the open passage's bottom, and its comments, above the composer. Measured from layout
+  // events: the ScrollView's height (already short of the composer), the document column's top and
+  // each passage row's place within it.
+  const scrollRef = useRef<NativeScrollView>(null);
+  const viewportHeight = useRef(0);
+  const scrollOffset = useRef(0);
+  const columnTop = useRef(0);
+  const rowFrames = useRef(new Map<string, { y: number; height: number }>());
+  const focusKey = focus?.key ?? null;
+  const reveal = useCallback(() => {
+    const row = focusKey ? rowFrames.current.get(focusKey) : undefined;
+    if (!row) return;
+    const y = revealOffset({
+      blockY: columnTop.current + row.y,
+      blockHeight: row.height,
+      viewportHeight: viewportHeight.current,
+      offset: scrollOffset.current,
+      margin: SPACE.lg,
+    });
+    if (y === null) return;
+    scrollOffset.current = y;
+    scrollRef.current?.scrollTo({ y, animated: true });
+  }, [focusKey]);
+  // Selection, the composer opening or closing, and a new comment arriving after Send.
+  useEffect(() => reveal(), [reveal, focus?.composing, openCount]);
 
   const comment = useMutation({
     mutationFn: () =>
@@ -261,21 +290,21 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       }),
     onSuccess: (result) => {
       toast.show(`Comment sent as ${result.as}`, { variant: "success" });
-      setSelected(null);
+      setFocus(afterSend);
       setBody("");
       void queryClient.invalidateQueries({ queryKey: ["spacedock-review", shareUrl] });
     },
   });
 
   const go = (url: string) => {
-    setSelected(null);
+    setFocus(null);
     setTab("document");
     setTabState(push(tabState, url));
   };
   const goHome = shareUrl ? () => go(HOME) : undefined;
   const goBack = canGoBack
     ? () => {
-        setSelected(null);
+        setFocus(null);
         setTabState({ ...tabState, history: tabState.history.slice(0, -1) });
       }
     : undefined;
@@ -354,10 +383,13 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     );
   }
 
-  const pick = (block: DocBlock) => {
-    setSelected(block);
-    setQuote(defaultQuote(block));
-    comment.reset();
+  const tap = (block: DocBlock) => {
+    const next = tapBubble(focus, block.key);
+    if (next) {
+      setQuote(defaultQuote(block));
+      comment.reset();
+    }
+    setFocus(next);
   };
 
   return (
@@ -374,7 +406,19 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         onNewTab={() => openBeside(snapshot.shareUrl)}
       />
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: SPACE.xxxl }}>
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: SPACE.xxxl }}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          scrollOffset.current = e.nativeEvent.contentOffset.y;
+        }}
+        onLayout={(e: LayoutChangeEvent) => {
+          viewportHeight.current = e.nativeEvent.layout.height;
+          reveal();
+        }}
+      >
         <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.md }]}>
           <Text
             selectable
@@ -402,7 +446,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
               value={tab}
               onChange={(v) => {
                 setTab(v);
-                if (v === "comments") setSelected(null);
+                if (v === "comments") setFocus(null);
               }}
               options={[
                 { value: "document", label: "Document" },
@@ -413,13 +457,23 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         </View>
 
         {tab === "document" ? (
-          <View style={[column, { paddingTop: SPACE.sm }]}>
+          <View
+            style={[column, { paddingTop: SPACE.sm }]}
+            onLayout={(e: LayoutChangeEvent) => {
+              columnTop.current = e.nativeEvent.layout.y;
+            }}
+          >
             {blocks.map((block) => {
               const on = commentsOn(block, snapshot.comments);
               const isSelected = selected?.key === block.key;
               return (
                 <View
                   key={block.key}
+                  onLayout={(e: LayoutChangeEvent) => {
+                    const { y, height } = e.nativeEvent.layout;
+                    rowFrames.current.set(block.key, { y, height });
+                    if (isSelected) reveal();
+                  }}
                   style={{
                     flexDirection: "row",
                     borderRadius: 8,
@@ -450,7 +504,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                     look={look}
                     count={on.length}
                     selected={isSelected}
-                    onPress={() => (isSelected ? setSelected(null) : pick(block))}
+                    onPress={() => tap(block)}
                   />
                 </View>
               );
@@ -488,7 +542,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         )}
       </ScrollView>
 
-      {selected ? (
+      {selected && focus?.composing ? (
         <View
           style={{
             borderTopWidth: 1,
@@ -520,7 +574,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 onChangeText={setName}
                 accessibilityLabel="Comment as"
               />
-              <Button look={look} label="Cancel" onPress={() => setSelected(null)} />
+              <Button look={look} label="Cancel" onPress={() => setFocus(null)} />
               <Button
                 look={look}
                 label={comment.isPending ? "Sending…" : "Send"}
