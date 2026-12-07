@@ -29,10 +29,19 @@ describe("a card case", () => {
     expect(result.pass).toBe(true);
   });
 
-  it("allows a ui block that does not show the document", () => {
+  it("allows a ui block that does not show the document, such as a Form of questions", () => {
     const reply = 'The plan is in the card.\n```ui\nCard("Questions", [Form([Choice($ok, ["Approve", "Change"])])])\n```';
     expect(grade(SHOW, ok([user(SHOW.prompt), show(), say(reply)])).pass).toBe(true);
-    expect(handoffProblems('```ui\nCard("Plan", [Snippet("docs/plan.md", 1, 20)])\n```')).not.toEqual([]);
+  });
+
+  it.each([
+    'Card("Plan", [Snippet("docs/plan.md", 1, 20)])',
+    'Card("Plan", [File("plan.md")])',
+    'Card("Plan", [Draft("# Plan\\n1. Snapshot", "Plan")])',
+    'Card("Plan", [Markdown("# Plan\\n1. Snapshot the database")])',
+  ])("fails a ui block that restates the document: %s", (spec) => {
+    const reply = `The plan is in the card.\n\`\`\`ui\n${spec}\n\`\`\``;
+    expect(grade(SHOW, ok([user(SHOW.prompt), show(), say(reply)])).pass).toBe(false);
   });
 
   it("allows a file name in prose", () => {
