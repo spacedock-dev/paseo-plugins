@@ -114,9 +114,14 @@ function fakeLayout(tabs: { id: string; panelId: string }[] = []) {
 }
 
 const fresh = (): TabFollow => ({ history: [], shared: true, seen: 0 });
-/** What a tab that mounted at `mountedAt` does with the workspace's latest request. */
-const step = (state: TabFollow, requested: ReviewRequest | null, mountedAt: number, sharedTabs = 0) =>
-  nextTabState(state, requested, { mountedAt, sharedTabs, claim: claimRequest });
+/** What the tab `tabId`, mounted at `mountedAt`, does with the workspace's latest request. */
+const step = (
+  state: TabFollow,
+  requested: ReviewRequest | null,
+  mountedAt: number,
+  sharedTabs = 0,
+  tabId = "t-other",
+) => nextTabState(state, requested, { tabId, mountedAt, sharedTabs, claim: claimRequest });
 
 describe("case 2: the button opens Home in a new tab of the main pane", () => {
   it("opens a new Review tab in the first main pane, not beside", () => {
@@ -132,22 +137,43 @@ describe("case 2: the button opens Home in a new tab of the main pane", () => {
     const pendingReview: ReviewRequest = { id: 9_001, shareUrl: "https://review.spacedock.md/r/demo", at: 900, mode: "shared" };
     // Without an explicit Home request, a fresh tab adopts the pending review (the old behaviour).
     expect(step(fresh(), pendingReview, 1_000)?.history).toEqual(["https://review.spacedock.md/r/demo"]);
-    // The header button asks for Home first, so the latest request is Home and the new tab claims it.
-    const home: ReviewRequest = { id: 9_002, shareUrl: "", at: 1_000, mode: "home" };
-    const state = step(fresh(), home, 1_010);
+    // The header button asks for Home for the tab it opened, so that tab claims it.
+    const home: ReviewRequest = { id: 9_002, shareUrl: "", at: 1_000, mode: "home", tabId: "t-home" };
+    const state = step(fresh(), home, 1_010, 0, "t-home");
     expect(state).toEqual({ history: [""], shared: false, seen: 1_000, own: true });
-    // A second tab cannot claim the same Home request.
-    expect(step(fresh(), home, 1_010)).toBeNull();
+    // Another tab, mounted just as late, cannot claim it.
+    expect(step(fresh(), home, 1_010, 0, "t-late")).toBeNull();
   });
 
   it("openHome makes Home the workspace's latest request, over a pending review", () => {
     requestReview("w-home-2", "https://review.spacedock.md/r/demo");
     openHome(fakeLayout(), "w-home-2");
-    expect(latestRequest("w-home-2")).toMatchObject({ shareUrl: "", mode: "home" });
+    expect(latestRequest("w-home-2")).toMatchObject({ shareUrl: "", mode: "home", tabId: "new-1" });
+  });
+
+  it("a side tab that mounted 20 ms before the press cannot take Home; the new tab does", () => {
+    const at = Date.now();
+    // A card opened a side tab just before the press; it has adopted the card's review.
+    const card = "https://review.spacedock.md/r/demo-card";
+    const side: TabFollow = { history: [card], shared: true, seen: at - 30 };
+    const layout = fakeLayout();
+    layout.open.mockReturnValueOnce({ tabId: "t-center", paneId: "main-1" });
+    openHome(layout, "w-home-f1");
+    const home = latestRequest("w-home-f1");
+    // The side tab sees the Home request first and keeps its review.
+    expect(step(side, home, at - 20, 1, "t-side")).toBeNull();
+    // The new center tab takes Home and becomes a Home tab, not a shared one.
+    const center = step(fresh(), home, at + 5, 1, "t-center");
+    expect(center).toEqual({ history: [""], shared: false, seen: home?.at, own: true });
+    // The next card's review goes to the side tab, never to the center tab.
+    requestReview("w-home-f1", "https://review.spacedock.md/r/next");
+    const next = latestRequest("w-home-f1");
+    expect(step(center!, next, at + 5, 1, "t-center")).toBeNull();
+    expect(step(side, next, at - 20, 1, "t-side")?.history.at(-1)).toBe("https://review.spacedock.md/r/next");
   });
 
   it("a tab open before the press keeps what it shows", () => {
-    const home: ReviewRequest = { id: 9_003, shareUrl: "", at: 2_000, mode: "home" };
+    const home: ReviewRequest = { id: 9_003, shareUrl: "", at: 2_000, mode: "home", tabId: "t-new" };
     const sideTab: TabFollow = { history: ["https://review.spacedock.md/r/demo"], shared: true, seen: 1_500 };
     expect(step(sideTab, home, 1_000, 1)).toBeNull();
   });

@@ -218,12 +218,13 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   }, [tabState.own, paseoTab.id]);
   useEffect(() => {
     const next = nextTabState(tabState, requested, {
+      tabId: paseoTab.id,
       mountedAt: mountedAt.current,
       sharedTabs: sharedTabCount(workspaceId),
       claim: claimRequest,
     });
     if (next) setTabState(next);
-  }, [requested, tabState, setTabState, workspaceId]);
+  }, [requested, tabState, setTabState, workspaceId, paseoTab.id]);
   const shareUrl = tabState.history.at(-1) ?? HOME;
   const canGoBack = tabState.history.length > 1;
   const workspaceLayout = useWorkspaceLayout(workspaceId);

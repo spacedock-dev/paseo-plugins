@@ -1,26 +1,26 @@
 // Where a Review tab opens. A card, a link or /review opens the review in the side pane, as always;
 // the header button opens Home in a new tab of the workspace's main area.
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { isOwnTab, isSharedTab, markOwnTab, requestReview } from "./pending";
+import { isOwnTab, isSharedTab, markOwnTab, requestHome, requestReview } from "./pending";
 
 export const PLUGIN_ID = "spacedock-review";
 export const REVIEW_PANEL_ID = "review";
-const HOME = "";
 
 type Layout = Pick<PluginWorkspaceLayout, "get" | "open" | "focus">;
 
 /**
- * Opens Home in a new Review tab in the workspace's first main pane. Home is asked for explicitly, so the
- * new tab does not pick up a review that is pending for the workspace.
+ * Opens Home in a new Review tab in the workspace's first main pane. Home is asked for explicitly, for
+ * that tab's id, so the new tab does not keep a review that is pending for the workspace.
  */
 export function openHome(layout: Layout, workspaceId: string): void {
-  requestReview(workspaceId, HOME, "home");
   const main = layout.get().panes.find((pane) => pane.kind === "main");
   const { tabId } = layout.open(
     { panelId: REVIEW_PANEL_ID },
     { placement: main ? { type: "pane", paneId: main.id } : { type: "focused" }, intent: "new" },
   );
   markOwnTab(tabId);
+  // Bound to the new tab's id, so no other tab, however recently it mounted, can take Home.
+  requestHome(workspaceId, tabId);
 }
 
 /**

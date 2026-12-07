@@ -3,8 +3,8 @@
 //
 // One shared Review tab takes every ordinary request. A request made with "new" opens a second tab
 // for side-by-side reading; only a tab that mounted after the request may claim it, and only once.
-// A "home" request is claimed the same way and opens Home in a tab of its own (the header button's
-// tab in the main area), which never takes an ordinary request.
+// A "home" request names the tab the header button opened, and only that tab takes it: it shows Home
+// in a tab of its own in the main area, which never takes an ordinary request.
 import { useSyncExternalStore } from "react";
 
 export interface ReviewRequest {
@@ -12,6 +12,8 @@ export interface ReviewRequest {
   shareUrl: string;
   at: number;
   mode: "shared" | "new" | "home";
+  /** For "home": the layout tab the header button opened. Only that tab takes the request. */
+  tabId?: string;
 }
 
 /** The part of a Review tab's state that requests change. */
@@ -33,6 +35,12 @@ let nextId = 1;
 
 export function requestReview(workspaceId: string, shareUrl: string, mode: ReviewRequest["mode"] = "shared"): void {
   latest.set(workspaceId, { id: nextId++, shareUrl, at: Date.now(), mode });
+  for (const listener of listeners) listener();
+}
+
+/** Asks the tab `tabId`, just opened by the header button, to show Home. */
+export function requestHome(workspaceId: string, tabId: string): void {
+  latest.set(workspaceId, { id: nextId++, shareUrl: "", at: Date.now(), mode: "home", tabId });
   for (const listener of listeners) listener();
 }
 
@@ -88,19 +96,24 @@ export function isOwnTab(tabId: string): boolean {
 
 /**
  * What a tab does with the workspace's latest request: its new state, or null to ignore it.
- * `mountedAt` is when the tab mounted; `sharedTabs` how many shared tabs the workspace has open.
+ * `tabId` is the tab's layout id, `mountedAt` when it mounted; `sharedTabs` how many shared tabs the
+ * workspace has open.
  */
 export function nextTabState<T extends TabFollow>(
   state: T,
   requested: ReviewRequest | null,
-  context: { mountedAt: number; sharedTabs: number; claim(id: number): boolean },
+  context: { tabId: string; mountedAt: number; sharedTabs: number; claim(id: number): boolean },
 ): T | null {
   if (!requested || requested.at <= state.seen) return null;
-  if (requested.mode !== "shared") {
-    // A side tab or a Home tab: only the tab Paseo just opened for it takes it.
+  if (requested.mode === "home") {
+    // Only the tab the header button opened, by its id, whenever it mounted.
+    if (requested.tabId !== context.tabId || !context.claim(requested.id)) return null;
+    return { ...state, history: [requested.shareUrl], shared: false, seen: requested.at, own: true };
+  }
+  if (requested.mode === "new") {
+    // A side tab: only the tab Paseo just opened for it takes it.
     if (context.mountedAt < requested.at - 50 || !context.claim(requested.id)) return null;
-    const own = requested.mode === "home" ? { own: true } : {};
-    return { ...state, history: [requested.shareUrl], shared: false, seen: requested.at, ...own };
+    return { ...state, history: [requested.shareUrl], shared: false, seen: requested.at };
   }
   if (state.own) return null;
   if (!state.shared && context.sharedTabs > 0) return null;
