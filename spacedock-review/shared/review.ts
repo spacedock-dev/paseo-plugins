@@ -185,6 +185,10 @@ export const openReviewRpc = defineRpc({
   output: reviewSnapshot,
 });
 
+/** The longest quote Review takes, in UTF-16 units as Review counts them. */
+export const MAX_QUOTE_LENGTH = 4000;
+export const QUOTE_TOO_LONG = `This quote is longer than ${MAX_QUOTE_LENGTH} characters, which Review does not take. Trim it to the part you mean.`;
+
 export const commentRpc = defineRpc({
   name: "review.comment",
   input: z.object({

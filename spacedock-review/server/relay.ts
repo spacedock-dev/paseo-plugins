@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ReviewComment, ReviewSnapshot } from "../shared/review";
+import { MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
 
 /**
@@ -530,6 +530,8 @@ export async function postComment(input: {
   const quote = input.quote.trim();
   if (!body) throw new ReviewError("Write a comment first.");
   if (!quote) throw new ReviewError("A comment needs a quote from the document.");
+  // Review refuses a longer quote; cutting it would quote something the person did not choose.
+  if (quote.length > MAX_QUOTE_LENGTH) throw new ReviewError(QUOTE_TOO_LONG);
 
   const { answer, link } = await enter(input.shareUrl);
   const read = answer.read;

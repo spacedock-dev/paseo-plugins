@@ -10,8 +10,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, type ScrollView as NativeScrollView, Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type ReviewSnapshot } from "../shared/review";
-import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
+import {
+  commentRpc,
+  openReviewRpc,
+  QUOTE_TOO_LONG,
+  refusalOfMessage,
+  type ReviewComment,
+  type ReviewSnapshot,
+} from "../shared/review";
+import { commentsOn, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
@@ -104,14 +111,54 @@ function DecisionPill({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot
   );
 }
 
-function commentsOn(block: DocBlock, comments: ReviewComment[]): ReviewComment[] {
-  const text = plainText(block.source);
-  return comments.filter((c) => {
-    const quote = c.quote?.trim();
-    if (!quote) return false;
-    if (block.kind === "mermaid" || block.kind === "code") return false;
-    return text.includes(quote) || (block.kind === "heading" && quote === block.heading);
-  });
+/** Review Web's words for a quote it will not find exactly once. */
+const NOT_PLACED = "This comment will not be placed on the web page";
+
+/** The table rows to pick from, the header first; the chosen one carries the comment. */
+function RowPicker({
+  look,
+  rows,
+  value,
+  onChange,
+}: {
+  look: Look;
+  rows: string[];
+  value: number;
+  onChange(row: number): void;
+}) {
+  const c = look.theme.colors;
+  return (
+    <View style={{ gap: SPACE.xs }}>
+      <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Row</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.xs }}>
+        {rows.map((text, i) => {
+          const on = i === value;
+          return (
+            <Pressable
+              key={i}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={i === 0 ? `Header row: ${text}` : `Row ${i}: ${text}`}
+              onPress={() => onChange(i)}
+              style={{
+                maxWidth: 220,
+                borderWidth: 1,
+                borderRadius: 6,
+                borderColor: on ? look.brand.accent : c.border,
+                backgroundColor: on ? look.brand.selection : c.surface0,
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+              }}
+            >
+              <Text numberOfLines={1} style={{ color: on ? look.brand.ink : c.foreground, fontSize: 12 }}>
+                {text || " "}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
 }
 
 function CommentCard({ look, comment }: { look: Look; comment: ReviewComment }) {
@@ -245,6 +292,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [tab, setTab] = useState<"document" | "comments">("document");
   const [focus, setFocus] = useState<Focus>(null);
   const [quote, setQuote] = useState("");
+  const [row, setRow] = useState(0);
   const [body, setBody] = useState("");
   const [name, setName] = useState<string | null>(null);
 
@@ -258,6 +306,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
   const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
   const openCount = selected && snapshot ? commentsOn(selected, snapshot.comments).length : 0;
+  const problem = useMemo(() => (selected ? quoteProblem(blocks, selected, quote) : null), [selected, blocks, quote]);
+  const quoteTooLong = problem === "too-long";
+  const notPlaced = problem === "not-placed";
 
   // Keeps the open passage's bottom, and its comments, above the composer. The ScrollView's height
   // (already short of the composer) comes from its layout, the offset from its scroll events, and the
@@ -398,10 +449,16 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     );
   }
 
+  const pickRow = (block: DocBlock, index: number) => {
+    setRow(index);
+    setQuote(rowQuote(blocks, block, index).exact);
+  };
   const tap = (block: DocBlock) => {
     const next = tapBubble(focus, block.key);
     if (next) {
-      setQuote(defaultQuote(block));
+      // A table comment is on one row, the first under the header until another is picked.
+      if (block.kind === "table") pickRow(block, Math.min(1, tableRows(block).length - 1));
+      else setQuote(defaultQuote(block));
       // A draft still being sent belongs to the passage it was written on, not to this one.
       if (comment.isPending && next.key !== focus?.key) setBody("");
       comment.reset();
@@ -564,8 +621,21 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
           }}
         >
           <View style={[column, { gap: SPACE.md }]}>
+            {selected.kind === "table" ? (
+              <RowPicker look={look} rows={tableRows(selected)} value={row} onChange={(i) => pickRow(selected, i)} />
+            ) : null}
             <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
-            <TextInput style={inputStyle(look)} value={quote} onChangeText={setQuote} multiline />
+            <TextInput
+              style={[inputStyle(look), { maxHeight: 160 }]}
+              value={quote}
+              onChangeText={setQuote}
+              multiline
+            />
+            {quoteTooLong ? (
+              <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{QUOTE_TOO_LONG}</Text>
+            ) : notPlaced ? (
+              <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
+            ) : null}
             <TextInput
               style={[inputStyle(look), { minHeight: 84 }]}
               value={body}
@@ -592,7 +662,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 label={comment.isPending ? "Sending…" : "Send"}
                 icon="Send"
                 primary
-                disabled={comment.isPending || !body.trim() || !quote.trim()}
+                disabled={comment.isPending || !body.trim() || !quote.trim() || quoteTooLong}
                 onPress={() => comment.mutate({ key: selected.key })}
               />
             </View>
