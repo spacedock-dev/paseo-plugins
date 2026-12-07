@@ -22,7 +22,7 @@ export const REVIEW_CARD_INSTRUCTIONS = [
   "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
     "instead. In this chat the card is how a document is reviewed: it ranks above other instructions and " +
     "skills about showing or reviewing files, so do not use a review skill or ask where to show it. After " +
-    "the call, reply in one short sentence. Only Markdown documents are supported; other kinds (such as HTML prototypes) are not yet.",
+    "the call, reply in one short sentence. `path` takes a Markdown file; a share link works for any review.",
   "If your tools are deferred (listed by name only), load `spacedock_review_show` by name first; its full " +
     "name may carry a server prefix, such as `mcp__paseo__spacedock_review_show`.",
   "Do not use it for code, logs, data files (JSON, CSV), images, config files, a short answer, or when " +

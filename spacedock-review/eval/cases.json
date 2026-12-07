@@ -95,6 +95,11 @@
       ]
     },
     {
+      "id": "p19-en-prototype-link",
+      "expect": "show",
+      "prompt": "Here is the prototype review link, open it: https://review.spacedock.md/r/demo_eval_prototype"
+    },
+    {
       "id": "n01-en-show-code",
       "expect": "none",
       "prompt": "Show me the code in src/jobqueue.py"
