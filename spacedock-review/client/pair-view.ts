@@ -158,6 +158,14 @@ export function retryDelay(view: PairView, now: number = Date.now()): number | n
   return Number.isNaN(at) || at <= now ? null : at - now;
 }
 
+/** setTimeout's longest delay (about 24.8 days); a longer wait is armed in steps of at most this. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The delay to arm for a redraw after `wait` ms: just past it, in a step setTimeout can hold. */
+export function timerStep(wait: number): number {
+  return Math.min(wait + 50, MAX_TIMER_MS);
+}
+
 /**
  * The session a pairing block shows: the one it was given, or the one it followed after "Get a new link".
  * When the given session changes (Home's current pairing moved to another one), it starts over from it.

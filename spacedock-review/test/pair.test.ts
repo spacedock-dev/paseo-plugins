@@ -4,7 +4,16 @@ import { readFile } from "node:fs/promises";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { blockSession, describePair, offersNewLink, openPairLink, pairedLine, retryDelay } from "../client/pair-view";
+import {
+  blockSession,
+  describePair,
+  MAX_TIMER_MS,
+  offersNewLink,
+  openPairLink,
+  pairedLine,
+  retryDelay,
+  timerStep,
+} from "../client/pair-view";
 import { PAIR_TIMING, PairError, PairSessions } from "../server/pair";
 import { flushPairCards, PAIR_TOOL_TEXT, pairTool } from "../server/pair-tool";
 import { pairedOrigins } from "../server/relay";
@@ -682,7 +691,7 @@ describe("review fix round 1", () => {
 
   it("F8 and F6: the pair block redraws at retryAt, and Home's block restarts on a new session", async () => {
     const card = await readFile(join(__dirname, "..", "client", "pair-card.tsx"), "utf8");
-    expect(card).toMatch(/retryDelay\(shown\)/);
+    expect(card).toMatch(/retryDelay\(shown, now\)/);
     expect(card).toMatch(/clearTimeout\(timer\)/);
     const home = await readFile(join(__dirname, "..", "client", "home-view.tsx"), "utf8");
     expect(home).toMatch(/<PairBlock\s+key=\{pair\.current\.sessionId\}/);
@@ -694,5 +703,52 @@ describe("review fix round 1", () => {
     expect(blockSession(followed, "ps_a")).toBe(followed);
     expect(blockSession(followed, "ps_b")).toEqual({ given: "ps_b", id: "ps_b" });
     expect(blockSession(start, "ps_a")).toBe(start);
+  });
+});
+
+describe("review fix round 2", () => {
+  const refusedAfter = (seconds: number) =>
+    JSON.stringify({ event: PAIR_EVENT_NAMES.refused, created: false, retry_after: seconds });
+
+  it("F9: a 172800 s wait keeps its 2-day deadline", async () => {
+    await fake({ runs: [[{ out: refusedAfter(172_800) }, { hold: true }]] });
+    const before = Date.now();
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const view = await watch(sessionId).until(state_("refused"));
+    const at = Date.parse(view.retryAt ?? "");
+    expect(at - before).toBeGreaterThanOrEqual(172_800_000);
+    expect(at - Date.now()).toBeLessThanOrEqual(172_800_000);
+    expect(describePair(view).againDisabled).toBe(true);
+  });
+
+  it("F9: a 1e20 s wait still never throws, and keeps the button disabled", async () => {
+    await fake({ runs: [[{ out: refusedAfter(1e20) }, { hold: true }]] });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const view = await watch(sessionId).until(state_("refused"));
+    expect(Number.isNaN(Date.parse(view.retryAt ?? ""))).toBe(false);
+    expect(describePair(view).againDisabled).toBe(true);
+  });
+
+  it("F9: a long wait is armed in steps setTimeout can hold", () => {
+    expect(timerStep(10_000)).toBe(10_050);
+    expect(timerStep(2 * 86_400_000)).toBe(2 * 86_400_000 + 50);
+    expect(timerStep(30 * 86_400_000)).toBe(MAX_TIMER_MS);
+  });
+
+  it("F8: with one clock reading, a disabled button always has a redraw armed", () => {
+    const retryAt = Date.parse("2026-12-07T10:00:10Z");
+    const view: PairView = { sessionId: "ps_x", origin: DEMO_ORIGIN, state: "refused", retryAt: new Date(retryAt).toISOString() };
+    for (const now of [retryAt - 2, retryAt - 1, retryAt, retryAt + 1]) {
+      const disabled = describePair(view, now).againDisabled;
+      expect(disabled, `at ${now - retryAt} ms`).toBe(retryDelay(view, now) !== null);
+    }
+  });
+
+  it("F8: the card reads the clock once for both helpers", async () => {
+    const card = await readFile(join(__dirname, "..", "client", "pair-card.tsx"), "utf8");
+    expect(card).toMatch(/const now = Date\.now\(\);/);
+    expect(card).toMatch(/describePair\(shown, now\)/);
+    expect(card).toMatch(/retryDelay\(shown, now\)/);
+    expect(card).toMatch(/setTick\(\(t\) => t \+ 1\), timerStep\(wait\)\)/);
   });
 });

@@ -90,4 +90,20 @@ describe("a cancel during the rr lookup", () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(await rr.pids()).toEqual([]);
   });
+
+  it("F5: unload during the status check's lookup means no status rr ever starts", async () => {
+    const rr = await installFakeRr(state.dir, { runs: [[{ exit: 0 }]], status: { stdout: JSON.stringify({ state: "none" }) } });
+    const a = await sessions.start(DEMO_ORIGIN);
+    const views = watch(a.sessionId);
+    await vi.waitFor(() => expect(views.at(-1)?.state).toBe("uncertain"), { timeout: 5000 });
+    gate.armed = true;
+    const checking = sessions.check(a.sessionId);
+    await vi.waitFor(() => expect(gate.entered).toBe(true));
+    sessions.dispose();
+    gate.release?.();
+    expect(await checking).toEqual({ state: "uncertain" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await rr.statusPids()).toEqual([]);
+    expect((await rr.calls()).filter((args) => args.includes("--status"))).toEqual([]);
+  });
 });

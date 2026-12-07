@@ -28,8 +28,8 @@ export class PairError extends Error {}
  */
 export const PAIR_TIMING = { statusTimeoutMs: 30_000, killGraceMs: 2_000 };
 
-/** The longest wait a refusal may ask for; a longer or invalid one is clamped to this. */
-const MAX_RETRY_MS = 24 * 60 * 60 * 1000;
+/** The latest time a Date can hold; a refusal's wait past it (or not a number) is clamped to it. */
+const MAX_DATE_MS = 8.64e15;
 
 /** SIGTERM now, SIGKILL after the grace period if the child is still running. */
 function killWithGrace(child: ChildProcess): void {
@@ -340,8 +340,9 @@ export class PairSessions {
       case "refused": {
         let retryAt: string | undefined;
         if (event.retryAfterSeconds !== null) {
-          const waitMs = Math.min(event.retryAfterSeconds * 1000, MAX_RETRY_MS);
-          retryAt = new Date(Date.now() + (Number.isFinite(waitMs) && waitMs > 0 ? waitMs : MAX_RETRY_MS)).toISOString();
+          // Any deadline a Date can hold is kept as given; only one beyond it is clamped, so nothing throws.
+          const at = Date.now() + event.retryAfterSeconds * 1000;
+          retryAt = new Date(Number.isFinite(at) && at <= MAX_DATE_MS ? at : MAX_DATE_MS).toISOString();
         }
         this.update(session, { state: "refused", retryAt });
         return;
@@ -375,7 +376,7 @@ export class PairSessions {
     this.update(session, { state: "checking", notice: undefined });
     let status;
     try {
-      status = parsePairStatus(await runStatus(session.origin, this.statusChildren));
+      status = parsePairStatus(await runStatus(session.origin, this.statusChildren, () => this.disposed));
     } catch {
       status = null;
     }
@@ -440,11 +441,13 @@ export function linkMatches(link: string, origin: string): boolean {
 }
 
 /** Runs the read-only status check and returns its stdout. Never logs it. */
-async function runStatus(origin: string, running: Set<ChildProcess>): Promise<string> {
+async function runStatus(origin: string, running: Set<ChildProcess>, disposed: () => boolean): Promise<string> {
   const args = statusArgs(origin);
   // A guard on the guard: the status argv must never be one that starts a pairing.
   if (startsPairing(args)) throw new PairError("refused: the status check would start a pairing");
   const rr = await findRr();
+  // Unloaded during the lookup: dispose() could not see this check, so it must not start.
+  if (disposed()) throw new PairError("rr could not check the pairing.");
   return new Promise((resolve, reject) => {
     const child = spawn(rr, args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
     running.add(child);

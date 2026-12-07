@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { pairAgainRpc, pairCancelRpc, type PairCardData, pairCheckRpc, type PairView, pairWatchSubscription } from "../shared/pair";
 import { openHome } from "./open";
-import { blockSession, describePair, hostOf, openPairLink, retryDelay } from "./pair-view";
+import { blockSession, describePair, hostOf, openPairLink, retryDelay, timerStep } from "./pair-view";
 import { Button, type Look, lookOf, Mark, Pill, SPACE } from "./ui";
 
 /** The live pairing state of one session, following a "Get a new link" to the new session. */
@@ -46,12 +46,15 @@ export function PairBlock({
     else setView(next);
   });
   const shown = view && view.sessionId === sessionId ? view : null;
-  const display = shown ? describePair(shown) : null;
-  // A refusal that asked to wait: draw again when "Get a new link" may be pressed.
-  const wait = shown ? retryDelay(shown) : null;
+  // One reading of the clock for both, so the button and its redraw timer always agree.
+  const now = Date.now();
+  const display = shown ? describePair(shown, now) : null;
+  // A refusal that asked to wait: draw again when "Get a new link" may be pressed. A long wait is
+  // armed in steps; each redraw arms the next one.
+  const wait = shown ? retryDelay(shown, now) : null;
   useEffect(() => {
     if (wait === null) return;
-    const timer = setTimeout(() => setTick((t) => t + 1), wait + 50);
+    const timer = setTimeout(() => setTick((t) => t + 1), timerStep(wait));
     return () => clearTimeout(timer);
   }, [wait, sessionId]);
   const run = (action: Promise<unknown>) => {
