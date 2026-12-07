@@ -253,31 +253,34 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
   const openCount = selected && snapshot ? commentsOn(selected, snapshot.comments).length : 0;
 
-  // Keeps the open passage's bottom, and its comments, above the composer. Measured from layout
-  // events: the ScrollView's height (already short of the composer), the document column's top and
-  // each passage row's place within it.
+  // Keeps the open passage's bottom, and its comments, above the composer. The ScrollView's height
+  // (already short of the composer) comes from its layout, the offset from its scroll events, and the
+  // passage's place is measured against the scroll content when needed: a layout event alone misses
+  // a passage that moved without changing size.
   const scrollRef = useRef<NativeScrollView>(null);
+  const contentRef = useRef<View>(null);
+  const selectedRow = useRef<View>(null);
   const viewportHeight = useRef(0);
   const scrollOffset = useRef(0);
-  const columnTop = useRef(0);
-  const rowFrames = useRef(new Map<string, { y: number; height: number }>());
-  const focusKey = focus?.key ?? null;
   const reveal = useCallback(() => {
-    const row = focusKey ? rowFrames.current.get(focusKey) : undefined;
-    if (!row) return;
-    const y = revealOffset({
-      blockY: columnTop.current + row.y,
-      blockHeight: row.height,
-      viewportHeight: viewportHeight.current,
-      offset: scrollOffset.current,
-      margin: SPACE.lg,
+    const row = selectedRow.current;
+    const content = contentRef.current;
+    if (!row || !content) return;
+    row.measureLayout(content, (_x, blockY, _width, blockHeight) => {
+      const y = revealOffset({
+        blockY,
+        blockHeight,
+        viewportHeight: viewportHeight.current,
+        offset: scrollOffset.current,
+        margin: SPACE.lg,
+      });
+      if (y === null) return;
+      scrollOffset.current = y;
+      scrollRef.current?.scrollTo({ y, animated: true });
     });
-    if (y === null) return;
-    scrollOffset.current = y;
-    scrollRef.current?.scrollTo({ y, animated: true });
-  }, [focusKey]);
+  }, []);
   // Selection, the composer opening or closing, and a new comment arriving after Send.
-  useEffect(() => reveal(), [reveal, focus?.composing, openCount]);
+  useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
 
   const comment = useMutation({
     mutationFn: () =>
@@ -419,127 +422,121 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
           reveal();
         }}
       >
-        <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.md }]}>
-          <Text
-            selectable
-            style={{
-              color: c.foreground,
-              fontSize: layout.compact ? 19 : 22,
-              fontWeight: "700",
-              lineHeight: layout.compact ? 26 : 30,
-              letterSpacing: -0.2,
-            }}
-          >
-            {snapshot.question ?? snapshot.documentName}
-          </Text>
-          <View
-            style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
-          >
-            <DecisionPill look={look} snapshot={snapshot} />
-          </View>
-          <Facts look={look} snapshot={snapshot} />
-          <View
-            style={{ marginTop: SPACE.sm, paddingBottom: SPACE.lg, borderBottomWidth: 1, borderBottomColor: c.border }}
-          >
-            <Segmented
-              look={look}
-              value={tab}
-              onChange={(v) => {
-                setTab(v);
-                if (v === "comments") setFocus(null);
+        <View ref={contentRef}>
+          <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.md }]}>
+            <Text
+              selectable
+              style={{
+                color: c.foreground,
+                fontSize: layout.compact ? 19 : 22,
+                fontWeight: "700",
+                lineHeight: layout.compact ? 26 : 30,
+                letterSpacing: -0.2,
               }}
-              options={[
-                { value: "document", label: "Document" },
-                { value: "comments", label: `Comments ${snapshot.comments.length}` },
-              ]}
-            />
-          </View>
-        </View>
-
-        {tab === "document" ? (
-          <View
-            style={[column, { paddingTop: SPACE.sm }]}
-            onLayout={(e: LayoutChangeEvent) => {
-              columnTop.current = e.nativeEvent.layout.y;
-            }}
-          >
-            {blocks.map((block) => {
-              const on = commentsOn(block, snapshot.comments);
-              const isSelected = selected?.key === block.key;
-              return (
-                <View
-                  key={block.key}
-                  onLayout={(e: LayoutChangeEvent) => {
-                    const { y, height } = e.nativeEvent.layout;
-                    rowFrames.current.set(block.key, { y, height });
-                    if (isSelected) reveal();
-                  }}
-                  style={{
-                    flexDirection: "row",
-                    borderRadius: 8,
-                    paddingLeft: SPACE.md,
-                    marginLeft: -SPACE.md,
-                    paddingVertical: SPACE.xs,
-                    marginVertical: 2,
-                    backgroundColor: isSelected ? look.brand.selection : "transparent",
-                    borderLeftWidth: 3,
-                    borderLeftColor: isSelected ? look.brand.accent : "transparent",
-                  }}
-                >
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    {block.kind === "heading" ? (
-                      <Heading look={look} source={block.source} />
-                    ) : (
-                      <Markdown>{block.source}</Markdown>
-                    )}
-                    {isSelected && on.length > 0 ? (
-                      <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
-                        {on.map((cm, i) => (
-                          <CommentCard key={cm.id ?? i} look={look} comment={cm} />
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                  <Gutter
-                    look={look}
-                    count={on.length}
-                    selected={isSelected}
-                    onPress={() => tap(block)}
-                  />
-                </View>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={[column, { paddingTop: SPACE.xl, gap: SPACE.md }]}>
-            <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-              {snapshot.commentSource === "publisher"
-                ? "Every reviewer's comments. This computer published this review."
-                : "Your comments, and others' when the owner shares them."}
+            >
+              {snapshot.question ?? snapshot.documentName}
             </Text>
-            {snapshot.publisherReadError ? (
-              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-                {`Could not list every comment: ${snapshot.publisherReadError}`}
-              </Text>
-            ) : null}
-            {snapshot.comments.length === 0 ? (
-              <Text style={{ color: c.foreground, fontSize: 13 }}>
-                {snapshot.publisherReadError ? "No comments visible in this session." : "No comments yet."}
-              </Text>
-            ) : null}
-            {snapshot.comments.map((cm, i) => (
-              <CommentCard key={cm.id ?? i} look={look} comment={cm} />
-            ))}
-            {snapshot.decision?.reason ? (
-              <View
-                style={{ borderWidth: 1, borderColor: look.brand.accent, borderRadius: 10, padding: 14, gap: SPACE.xs }}
-              >
-                <Text style={{ color: look.brand.ink, fontWeight: "700", fontSize: 12.5 }}>Owner's reason</Text>
-                <Text style={{ color: c.foreground, fontSize: 13.5 }}>{snapshot.decision.reason}</Text>
-              </View>
-            ) : null}
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
+            >
+              <DecisionPill look={look} snapshot={snapshot} />
+            </View>
+            <Facts look={look} snapshot={snapshot} />
+            <View
+              style={{ marginTop: SPACE.sm, paddingBottom: SPACE.lg, borderBottomWidth: 1, borderBottomColor: c.border }}
+            >
+              <Segmented
+                look={look}
+                value={tab}
+                onChange={(v) => {
+                  setTab(v);
+                  if (v === "comments") setFocus(null);
+                }}
+                options={[
+                  { value: "document", label: "Document" },
+                  { value: "comments", label: `Comments ${snapshot.comments.length}` },
+                ]}
+              />
+            </View>
           </View>
-        )}
+
+          {tab === "document" ? (
+            <View style={[column, { paddingTop: SPACE.sm }]}>
+              {blocks.map((block) => {
+                const on = commentsOn(block, snapshot.comments);
+                const isSelected = selected?.key === block.key;
+                return (
+                  <View
+                    key={block.key}
+                    ref={isSelected ? selectedRow : undefined}
+                    onLayout={isSelected ? reveal : undefined}
+                    style={{
+                      flexDirection: "row",
+                      borderRadius: 8,
+                      paddingLeft: SPACE.md,
+                      marginLeft: -SPACE.md,
+                      paddingVertical: SPACE.xs,
+                      marginVertical: 2,
+                      backgroundColor: isSelected ? look.brand.selection : "transparent",
+                      borderLeftWidth: 3,
+                      borderLeftColor: isSelected ? look.brand.accent : "transparent",
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      {block.kind === "heading" ? (
+                        <Heading look={look} source={block.source} />
+                      ) : (
+                        <Markdown>{block.source}</Markdown>
+                      )}
+                      {isSelected && on.length > 0 ? (
+                        <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
+                          {on.map((cm, i) => (
+                            <CommentCard key={cm.id ?? i} look={look} comment={cm} />
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                    <Gutter
+                      look={look}
+                      count={on.length}
+                      selected={isSelected}
+                      onPress={() => tap(block)}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            <View style={[column, { paddingTop: SPACE.xl, gap: SPACE.md }]}>
+              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                {snapshot.commentSource === "publisher"
+                  ? "Every reviewer's comments. This computer published this review."
+                  : "Your comments, and others' when the owner shares them."}
+              </Text>
+              {snapshot.publisherReadError ? (
+                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                  {`Could not list every comment: ${snapshot.publisherReadError}`}
+                </Text>
+              ) : null}
+              {snapshot.comments.length === 0 ? (
+                <Text style={{ color: c.foreground, fontSize: 13 }}>
+                  {snapshot.publisherReadError ? "No comments visible in this session." : "No comments yet."}
+                </Text>
+              ) : null}
+              {snapshot.comments.map((cm, i) => (
+                <CommentCard key={cm.id ?? i} look={look} comment={cm} />
+              ))}
+              {snapshot.decision?.reason ? (
+                <View
+                  style={{ borderWidth: 1, borderColor: look.brand.accent, borderRadius: 10, padding: 14, gap: SPACE.xs }}
+                >
+                  <Text style={{ color: look.brand.ink, fontWeight: "700", fontSize: 12.5 }}>Owner's reason</Text>
+                  <Text style={{ color: c.foreground, fontSize: 13.5 }}>{snapshot.decision.reason}</Text>
+                </View>
+              ) : null}
+            </View>
+          )}
+        </View>
       </ScrollView>
 
       {selected && focus?.composing ? (
