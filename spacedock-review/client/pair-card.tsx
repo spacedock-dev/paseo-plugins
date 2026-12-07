@@ -9,11 +9,11 @@ import {
   useSubscription,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { pairAgainRpc, pairCancelRpc, type PairCardData, pairCheckRpc, type PairView, pairWatchSubscription } from "../shared/pair";
 import { openHome } from "./open";
-import { describePair, hostOf, openPairLink } from "./pair-view";
+import { blockSession, describePair, hostOf, openPairLink, retryDelay } from "./pair-view";
 import { Button, type Look, lookOf, Mark, Pill, SPACE } from "./ui";
 
 /** The live pairing state of one session, following a "Get a new link" to the new session. */
@@ -29,7 +29,13 @@ export function PairBlock({
   onHome?: () => void;
 }) {
   const c = look.theme.colors;
-  const [sessionId, setSessionId] = useState(firstId);
+  const [followed, setFollowed] = useState({ given: firstId, id: firstId });
+  // A new session given from outside (Home's current pairing changed) replaces the one followed.
+  const current = blockSession(followed, firstId);
+  if (current !== followed) setFollowed(current);
+  const sessionId = current.id;
+  const setSessionId = (id: string) => setFollowed({ given: firstId, id });
+  const [, setTick] = useState(0);
   const [view, setView] = useState<PairView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const cancel = useRpc(pairCancelRpc);
@@ -41,6 +47,13 @@ export function PairBlock({
   });
   const shown = view && view.sessionId === sessionId ? view : null;
   const display = shown ? describePair(shown) : null;
+  // A refusal that asked to wait: draw again when "Get a new link" may be pressed.
+  const wait = shown ? retryDelay(shown) : null;
+  useEffect(() => {
+    if (wait === null) return;
+    const timer = setTimeout(() => setTick((t) => t + 1), wait + 50);
+    return () => clearTimeout(timer);
+  }, [wait, sessionId]);
   const run = (action: Promise<unknown>) => {
     setError(null);
     action.catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));

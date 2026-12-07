@@ -24,7 +24,7 @@ export interface Scenario {
   /** The steps of each `rr pair` run that starts a pairing, in order. */
   runs: Step[][];
   /** What `rr pair --status` prints. */
-  status?: { stdout: string; exit?: number };
+  status?: { stdout: string; exit?: number; waitFile?: string };
   /** Lines printed when rr gets SIGTERM, before it exits. */
   onTerm?: string[];
   /** rr ignores SIGTERM (only SIGKILL ends it). */
@@ -52,7 +52,7 @@ const path = require("node:path");
 const scenario = JSON.parse(fs.readFileSync(process.env.FAKE_RR_SCENARIO, "utf8"));
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_RR_LOG, JSON.stringify(args) + "\\n");
-if (!args.includes("--status")) fs.appendFileSync(process.env.FAKE_RR_LOG + ".pids", process.pid + "\\n");
+fs.appendFileSync(process.env.FAKE_RR_LOG + (args.includes("--status") ? ".status-pids" : ".pids"), process.pid + "\\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 process.on("SIGTERM", () => {
   if (scenario.ignoreTerm) return;
@@ -62,6 +62,7 @@ process.on("SIGTERM", () => {
 async function main() {
   if (args.includes("--status")) {
     const status = scenario.status || { stdout: "", exit: 1 };
+    if (status.waitFile) while (!fs.existsSync(status.waitFile)) await sleep(10);
     process.stdout.write(status.stdout, () => process.exit(status.exit || 0));
     return;
   }
@@ -88,7 +89,7 @@ main();
 export async function installFakeRr(
   dir: string,
   scenario: Scenario,
-): Promise<{ calls: () => Promise<string[][]>; pids: () => Promise<number[]> }> {
+): Promise<{ calls: () => Promise<string[][]>; pids: () => Promise<number[]>; statusPids: () => Promise<number[]> }> {
   const bin = join(dir, "rr");
   const log = join(dir, "rr-calls.log");
   const file = join(dir, "rr-scenario.json");
@@ -100,7 +101,14 @@ export async function installFakeRr(
   vi.stubEnv("FAKE_RR_LOG", log);
   vi.stubEnv("FAKE_RR_SCENARIO", file);
   await writeFile(`${log}.pids`, "");
+  await writeFile(`${log}.status-pids`, "");
+  const pidsIn = async (file: string) =>
+    (await readFile(file, "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map(Number);
   return {
+    statusPids: () => pidsIn(`${log}.status-pids`),
     pids: async () =>
       (await readFile(`${log}.pids`, "utf8"))
         .split("\n")

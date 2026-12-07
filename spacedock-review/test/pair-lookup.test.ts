@@ -78,4 +78,16 @@ describe("a cancel during the rr lookup", () => {
     expect(aViews.at(-1)?.state).toBe("cancelled");
     expect(aViews.map((v) => v.state)).not.toContain("waiting");
   }, 10_000);
+
+  it("F2: dispose during the lookup means rr never runs", async () => {
+    const rr = await installFakeRr(state.dir, { runs: [[{ out: ev.started() }, { hold: true }]] });
+    gate.armed = true;
+    const a = await sessions.start(DEMO_ORIGIN);
+    watch(a.sessionId);
+    await vi.waitFor(() => expect(gate.entered).toBe(true));
+    sessions.dispose();
+    gate.release?.();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(await rr.pids()).toEqual([]);
+  });
 });

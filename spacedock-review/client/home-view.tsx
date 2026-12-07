@@ -126,7 +126,12 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
       </View>
       {pair.current ? (
         <View style={[column, { marginTop: SPACE.lg }]}>
-          <PairBlock look={look} sessionId={pair.current.sessionId} origin={pair.current.origin} />
+          <PairBlock
+            key={pair.current.sessionId}
+            look={look}
+            sessionId={pair.current.sessionId}
+            origin={pair.current.origin}
+          />
         </View>
       ) : home.data && !home.data.paired.includes(REVIEW_ORIGIN) ? (
         <View style={[column, { marginTop: SPACE.lg, flexDirection: "row" }]}>

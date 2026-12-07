@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { describePair, offersNewLink, openPairLink, pairedLine } from "../client/pair-view";
-import { PairError, PairSessions } from "../server/pair";
+import { blockSession, describePair, offersNewLink, openPairLink, pairedLine, retryDelay } from "../client/pair-view";
+import { PAIR_TIMING, PairError, PairSessions } from "../server/pair";
 import { flushPairCards, PAIR_TOOL_TEXT, pairTool } from "../server/pair-tool";
 import { pairedOrigins } from "../server/relay";
 import { PAIR_EVENT_NAMES, pairArgs, parsePairLine, startsPairing, statusArgs } from "../server/rr-pair-events";
@@ -560,4 +560,139 @@ describe("verify fix round 2: never two rr pair runs for one origin at once", ()
     expect(await rr.pids()).toHaveLength(1);
     expect(w.last().state).toBe("cancelled");
   }, 10_000);
+});
+
+describe("review fix round 1", () => {
+  const saved = { ...PAIR_TIMING };
+  beforeEach(() => {
+    PAIR_TIMING.killGraceMs = 200;
+    PAIR_TIMING.statusTimeoutMs = 300;
+  });
+  afterEach(() => {
+    Object.assign(PAIR_TIMING, saved);
+  });
+
+  it("F1: a paired result reached during a check is not reversed by the check's older answer", async () => {
+    await fake({
+      runs: [[{ out: ev.pending() }, { waitFile: gate("press") }, { credential: DEMO_ORIGIN }, { out: ev.paired() }, { hold: true }]],
+      status: { stdout: JSON.stringify({ state: "none" }), waitFile: gate("status") },
+    });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const w = watch(sessionId);
+    await w.until(state_("pending"));
+    const checking = sessions.check(sessionId);
+    await w.until(state_("checking"));
+    await open("press"); // the person finishes pairing while the check runs
+    await w.until(state_("paired"));
+    await open("status"); // the check now answers "none", from before the pairing
+    expect(await checking).toEqual({ state: "paired" });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(w.last()).toMatchObject({ state: "paired", account: DEMO_EMAIL });
+    expect(w.views.map((v) => v.state)).not.toContain("ended");
+  });
+
+  it("F3: restored cards that forward never block a new link, and nothing forwards in a cycle", async () => {
+    const rr = await fake({ runs: [[{ out: ev.started() }, { hold: true }]], status: { stdout: JSON.stringify({ state: "none" }) } });
+    const a = watch("ps_restored_a");
+    const b = watch("ps_restored_b");
+    await a.until(state_("uncertain"));
+    expect(b.last().nextSessionId).toBe("ps_restored_a");
+    expect(await sessions.check("ps_restored_a")).toEqual({ state: "ended" });
+    const next = await sessions.again("ps_restored_a");
+    expect(next.sessionId).not.toBe("ps_restored_a");
+    expect(next.sessionId).not.toBe("ps_restored_b");
+    const c = watch(next.sessionId);
+    await c.until(state_("waiting"));
+    expect(c.last().nextSessionId).toBeUndefined();
+    expect((await rr.calls()).filter(startsPairing)).toHaveLength(1);
+    // A start now reuses the new session, not a forwarding one.
+    expect((await sessions.start(DEMO_ORIGIN)).sessionId).toBe(next.sessionId);
+  });
+
+  it("F4: Cancel on an rr that ignores SIGTERM kills it and ends uncertain, not waiting forever", async () => {
+    const rr = await fake({ runs: [[{ out: ev.started() }, { hold: true }]], ignoreTerm: true });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const w = watch(sessionId);
+    await w.until(state_("waiting"));
+    const [pid] = await rr.pids();
+    sessions.cancel(sessionId);
+    const view = await w.until(state_("uncertain"), 3000);
+    expect(view.code).toBeUndefined();
+    expect(alive(pid)).toBe(false);
+    expect(w.views.map((v) => v.state)).not.toContain("cancelled");
+  });
+
+  it("F5: a status check that ignores SIGTERM is killed at its timeout", async () => {
+    const rr = await fake({
+      runs: [[{ exit: 0 }]],
+      status: { stdout: JSON.stringify({ state: "none" }), waitFile: gate("never") },
+      ignoreTerm: true,
+    });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    const w = watch(sessionId);
+    await w.until(state_("uncertain"));
+    const result = await Promise.race([
+      sessions.check(sessionId),
+      new Promise((r) => setTimeout(() => r("still pending"), 3000)),
+    ]);
+    expect(result).toEqual({ state: "uncertain" });
+    const [pid] = await rr.statusPids();
+    expect(alive(pid)).toBe(false);
+  });
+
+  it("F5: dispose stops a running status check", async () => {
+    PAIR_TIMING.statusTimeoutMs = 60_000;
+    const rr = await fake({
+      runs: [[{ exit: 0 }]],
+      status: { stdout: JSON.stringify({ state: "none" }), waitFile: gate("never") },
+      ignoreTerm: true,
+    });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    await watch(sessionId).until(state_("uncertain"));
+    void sessions.check(sessionId);
+    await vi.waitFor(async () => expect(await rr.statusPids()).toHaveLength(1));
+    const [pid] = await rr.statusPids();
+    sessions.dispose();
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000 });
+  });
+
+  it("F7: an out-of-range retry delay neither throws nor breaks other listeners", async () => {
+    await fake({
+      runs: [[{ out: JSON.stringify({ event: PAIR_EVENT_NAMES.refused, created: false, retry_after: 1e20 }) }, { hold: true }]],
+    });
+    const { sessionId } = await sessions.start(DEMO_ORIGIN);
+    // A listener that throws on every view does not stop the others.
+    sessions.watch(sessionId, DEMO_ORIGIN, () => {
+      throw new Error("listener failed");
+    }, new AbortController().signal);
+    const view = await watch(sessionId).until(state_("refused"));
+    expect(Number.isNaN(Date.parse(view.retryAt ?? ""))).toBe(false);
+    expect(describePair(view).againDisabled).toBe(true);
+  });
+
+  it("F8: a refused card knows when Get a new link becomes pressable", () => {
+    const now = Date.parse("2026-12-07T10:00:00Z");
+    const view: PairView = { sessionId: "ps_x", origin: DEMO_ORIGIN, state: "refused", retryAt: "2026-12-07T10:00:10Z" };
+    expect(retryDelay(view, now)).toBe(10_000);
+    expect(describePair(view, now).againDisabled).toBe(true);
+    expect(retryDelay(view, now + 10_000)).toBeNull();
+    expect(describePair(view, now + 10_000).againDisabled).toBe(false);
+    expect(retryDelay({ ...view, state: "waiting" }, now)).toBeNull();
+  });
+
+  it("F8 and F6: the pair block redraws at retryAt, and Home's block restarts on a new session", async () => {
+    const card = await readFile(join(__dirname, "..", "client", "pair-card.tsx"), "utf8");
+    expect(card).toMatch(/retryDelay\(shown\)/);
+    expect(card).toMatch(/clearTimeout\(timer\)/);
+    const home = await readFile(join(__dirname, "..", "client", "home-view.tsx"), "utf8");
+    expect(home).toMatch(/<PairBlock\s+key=\{pair\.current\.sessionId\}/);
+  });
+
+  it("F6: a block given another session starts over from it; following a new link keeps working", () => {
+    const start = { given: "ps_a", id: "ps_a" };
+    const followed = { given: "ps_a", id: "ps_a2" }; // after Get a new link
+    expect(blockSession(followed, "ps_a")).toBe(followed);
+    expect(blockSession(followed, "ps_b")).toEqual({ given: "ps_b", id: "ps_b" });
+    expect(blockSession(start, "ps_a")).toBe(start);
+  });
 });

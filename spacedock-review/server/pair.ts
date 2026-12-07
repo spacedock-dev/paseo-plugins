@@ -22,10 +22,33 @@ import { type PairEvent, pairArgs, parsePairLine, parsePairStatus, startsPairing
 
 export class PairError extends Error {}
 
-/** How the status check runs; tests may shorten it. */
-const STATUS_TIMEOUT_MS = 30_000;
-/** How long rr gets to exit after SIGTERM before SIGKILL. */
-export const KILL_GRACE_MS = 2_000;
+/**
+ * How long the status check may run, and how long rr gets to exit after SIGTERM before SIGKILL. Tests
+ * may shorten them.
+ */
+export const PAIR_TIMING = { statusTimeoutMs: 30_000, killGraceMs: 2_000 };
+
+/** The longest wait a refusal may ask for; a longer or invalid one is clamped to this. */
+const MAX_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** SIGTERM now, SIGKILL after the grace period if the child is still running. */
+function killWithGrace(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGTERM");
+  const timer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }, PAIR_TIMING.killGraceMs);
+  child.once("close", () => clearTimeout(timer));
+}
+
+/** Calls `push` and swallows what it throws: one failing listener never stops rr's line handling. */
+function safely<T>(push: (value: T) => void, value: T): void {
+  try {
+    push(value);
+  } catch {
+    // A listener's own failure is its own.
+  }
+}
 
 const NOTICE = {
   unexpectedAddress: "rr gave an unexpected address; nothing was opened.",
@@ -54,6 +77,8 @@ interface Session {
   exited: Promise<void>;
   /** Set on the first final event (or once rr is stopped): later lines from rr are ignored. */
   ignoring: boolean;
+  /** Bumped by each status check; a check's answer applies only while its own revision is current. */
+  checkRev: number;
   createdAt: number;
 }
 
@@ -68,6 +93,10 @@ export class PairSessions {
   private readonly overviewListeners = new Set<(overview: PairOverview) => void>();
   private readonly accounts = new Map<string, string>();
   private latest: string | null = null;
+  /** Set by dispose(): no run spawns rr after it, even one whose lookup was pending. */
+  private disposed = false;
+  /** Running status checks, so dispose() can stop them. */
+  private readonly statusChildren = new Set<ChildProcess>();
 
   /** The view a client may see. Code and link only while waiting. */
   view(id: string): PairView | null {
@@ -97,7 +126,8 @@ export class PairSessions {
   }
 
   private liveFor(origin: string): Session | undefined {
-    return [...this.sessions.values()].find((s) => s.origin === origin && LIVE.has(s.state));
+    // A session that forwards to a successor is not live itself: cards follow it to the successor.
+    return [...this.sessions.values()].find((s) => s.origin === origin && LIVE.has(s.state) && !s.next);
   }
 
   /**
@@ -124,7 +154,7 @@ export class PairSessions {
   }
 
   private create(origin: string, id: string = `ps_${randomBytes(12).toString("base64url")}`): Session {
-    const session: Session = { id, origin, state: "starting", spawned: false, exited: Promise.resolve(), ignoring: false, createdAt: Date.now() };
+    const session: Session = { id, origin, state: "starting", spawned: false, exited: Promise.resolve(), ignoring: false, checkRev: 0, createdAt: Date.now() };
     this.sessions.set(id, session);
     this.latest = id;
     this.emitOverview();
@@ -150,6 +180,7 @@ export class PairSessions {
         spawned: true,
         exited: Promise.resolve(),
         ignoring: true,
+        checkRev: 0,
         createdAt: Date.now(),
       };
       const live = this.liveFor(origin);
@@ -161,7 +192,7 @@ export class PairSessions {
     set.add(push);
     signal.addEventListener("abort", () => set.delete(push), { once: true });
     const view = this.view(sessionId);
-    if (view) push(view);
+    if (view) safely(push, view);
     if (session.state === "starting" && !session.spawned) void this.run(session);
   }
 
@@ -174,7 +205,7 @@ export class PairSessions {
 
   private emitOverview(): void {
     const overview = this.overview();
-    for (const push of this.overviewListeners) push(overview);
+    for (const push of this.overviewListeners) safely(push, overview);
   }
 
   private update(session: Session, patch: Partial<Session>): void {
@@ -191,7 +222,7 @@ export class PairSessions {
     if (!LIVE.has(session.state) || session.state === "uncertain") this.stop(session);
     if (DONE_STATES.has(session.state) && session.account) this.accounts.set(session.origin, session.account);
     const view = this.view(session.id);
-    if (view) for (const push of this.listeners.get(session.id) ?? []) push(view);
+    if (view) for (const push of this.listeners.get(session.id) ?? []) safely(push, view);
     this.emitOverview();
   }
 
@@ -210,7 +241,7 @@ export class PairSessions {
     }
     // From this check to the spawn there is no await: a session cancelled or replaced during any wait
     // above never runs rr.
-    if (session.state !== "starting" || this.liveFor(session.origin) !== session) return;
+    if (this.disposed || session.state !== "starting" || this.liveFor(session.origin) !== session) return;
     const args = pairArgs(session.origin);
     let child: ChildProcess;
     try {
@@ -241,7 +272,12 @@ export class PairSessions {
     lines.on("line", (line) => {
       if (finished || session.ignoring) return;
       const event = parsePairLine(line);
-      if (event) this.apply(session, event);
+      if (!event) return;
+      try {
+        this.apply(session, event);
+      } catch {
+        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      }
     });
     child.on("close", () => {
       lines.close();
@@ -255,16 +291,10 @@ export class PairSessions {
     });
   }
 
-  /** Stops reading rr and makes sure its child is gone: SIGTERM, then SIGKILL after KILL_GRACE_MS. */
+  /** Stops reading rr and makes sure its child is gone: SIGTERM, then SIGKILL after the grace period. */
   private stop(session: Session): void {
     session.ignoring = true;
-    const child = session.child;
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    }, KILL_GRACE_MS);
-    child.once("close", () => clearTimeout(timer));
+    if (session.child) killWithGrace(session.child);
   }
 
   private apply(session: Session, event: PairEvent): void {
@@ -308,8 +338,11 @@ export class PairSessions {
         this.update(session, { state: "cancelled", notice: undefined });
         return;
       case "refused": {
-        const retryAt =
-          event.retryAfterSeconds !== null ? new Date(Date.now() + event.retryAfterSeconds * 1000).toISOString() : undefined;
+        let retryAt: string | undefined;
+        if (event.retryAfterSeconds !== null) {
+          const waitMs = Math.min(event.retryAfterSeconds * 1000, MAX_RETRY_MS);
+          retryAt = new Date(Date.now() + (Number.isFinite(waitMs) && waitMs > 0 ? waitMs : MAX_RETRY_MS)).toISOString();
+        }
         this.update(session, { state: "refused", retryAt });
         return;
       }
@@ -327,7 +360,9 @@ export class PairSessions {
       // Nothing was created at the service yet.
       this.update(session, { state: "cancelled" });
     } else if (session.child && LIVE.has(session.state)) {
-      session.child.kill("SIGTERM");
+      // rr's "cancelled" makes it cancelled. If rr exits without it (or is killed after the grace
+      // period), the close handler makes it uncertain.
+      killWithGrace(session.child);
     }
     return { state: session.state };
   }
@@ -336,13 +371,18 @@ export class PairSessions {
   async check(sessionId: string): Promise<{ state: PairState }> {
     const session = this.must(sessionId);
     if (!(session.state === "uncertain" || session.state === "pending")) return { state: session.state };
+    const rev = ++session.checkRev;
     this.update(session, { state: "checking", notice: undefined });
     let status;
     try {
-      status = parsePairStatus(await runStatus(session.origin));
+      status = parsePairStatus(await runStatus(session.origin, this.statusChildren));
     } catch {
       status = null;
     }
+    // A final state reached meanwhile (rr said paired, say) wins over this check's older answer, and so
+    // does a newer check.
+    const now = session.state as PairState;
+    if (now !== "checking" || session.checkRev !== rev) return { state: now };
     if (!status) this.update(session, { state: "uncertain", notice: NOTICE.checkFailed });
     else if (status.state === "paired") {
       this.update(session, { state: "paired", account: status.account?.email ?? this.accounts.get(session.origin) });
@@ -383,7 +423,9 @@ export class PairSessions {
 
   /** Stops every rr child (the plugin is stopping). */
   dispose(): void {
+    this.disposed = true;
     for (const session of this.sessions.values()) this.stop(session);
+    for (const child of this.statusChildren) killWithGrace(child);
   }
 }
 
@@ -398,15 +440,18 @@ export function linkMatches(link: string, origin: string): boolean {
 }
 
 /** Runs the read-only status check and returns its stdout. Never logs it. */
-async function runStatus(origin: string): Promise<string> {
+async function runStatus(origin: string, running: Set<ChildProcess>): Promise<string> {
   const args = statusArgs(origin);
   // A guard on the guard: the status argv must never be one that starts a pairing.
   if (startsPairing(args)) throw new PairError("refused: the status check would start a pairing");
   const rr = await findRr();
   return new Promise((resolve, reject) => {
     const child = spawn(rr, args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
+    running.add(child);
+    child.once("close", () => running.delete(child));
+    child.once("error", () => running.delete(child));
     let out = "";
-    const timer = setTimeout(() => child.kill("SIGTERM"), STATUS_TIMEOUT_MS);
+    const timer = setTimeout(() => killWithGrace(child), PAIR_TIMING.statusTimeoutMs);
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
     child.stderr?.resume();
     child.on("error", (error) => {

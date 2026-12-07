@@ -150,3 +150,21 @@ export function pairedLine(paired: readonly string[], accounts: ReadonlyArray<{ 
   });
   return `This computer · paired with ${parts.join(", ")}`;
 }
+
+/** Milliseconds until a disabled "Get a new link" can be pressed, or null when nothing waits. */
+export function retryDelay(view: PairView, now: number = Date.now()): number | null {
+  if (!ENDED_STATES.has(view.state) || !view.retryAt) return null;
+  const at = Date.parse(view.retryAt);
+  return Number.isNaN(at) || at <= now ? null : at - now;
+}
+
+/**
+ * The session a pairing block shows: the one it was given, or the one it followed after "Get a new link".
+ * When the given session changes (Home's current pairing moved to another one), it starts over from it.
+ */
+export function blockSession(
+  followed: { given: string; id: string },
+  given: string,
+): { given: string; id: string } {
+  return followed.given === given ? followed : { given, id: given };
+}
