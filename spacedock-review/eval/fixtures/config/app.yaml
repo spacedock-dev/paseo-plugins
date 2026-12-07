@@ -1,0 +1,10 @@
+# Demo app config used only to test agents.
+server:
+  port: 8080
+  host: 0.0.0.0
+sync:
+  intervalSeconds: 30
+  maxRetries: 5
+features:
+  tags: true
+  sharing: false

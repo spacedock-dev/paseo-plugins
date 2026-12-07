@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { flushCards, showReviewTool } from "./server/card-tool";
+import { flushCards, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
 import { publishMarkdown } from "./server/publish";
 import { watchOrigins } from "./server/origins";
@@ -21,9 +21,11 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(commentRpc, (input) => postComment(input));
   server.handle(publishRpc, ({ path, question }) => publishMarkdown(path, question));
-  // Every agent gets spacedock_review_show, which puts a Review card in its chat.
+  // Every agent gets spacedock_review_show, which puts a Review card in its chat, and a short
+  // instruction saying when to call it.
   server.addHook("agent.open.before", async ({ request }) => ({
     ...request,
+    appendSystemPrompt: [...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS],
     tools: [...request.tools, showReviewTool],
   }));
   server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {

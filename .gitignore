@@ -2,3 +2,5 @@ node_modules/
 .DS_Store
 .vitest/
 coverage/
+.runs/
+__pycache__/

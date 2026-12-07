@@ -10,6 +10,15 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 - **Which links count.** A share link counts as a review link only on `https://review.spacedock.md`, or on a Review server that `rr` on the daemon host is paired with (`rr pair`). Any other `/r/` link, such as `https://www.reddit.com/r/...`, stays an ordinary link: no card, and `/review` refuses it. A pairing or unpairing made while Paseo runs counts at once for `/review`, for a link pasted in Home's search box and for the daemon's own requests. In chat, the plugin hears of it within about 10 seconds, and only messages drawn after that use the new list: Paseo decides when a message already on screen is drawn again, so until then it keeps its card or plain link. Opening a review from an older card or link is still checked against the pairing at that moment.
 - An agent calls the `spacedock_review_show` tool with a share link (or a Markdown file path, which it publishes first). A Spacedock Review card appears in the chat under the agent's reply, with **Open in panel** and **Open in browser**. Every agent gets the tool when it opens; Claude Code asks once before an agent uses it.
 
+## What it adds to an agent
+
+Every agent gets, when it opens:
+
+- the `spacedock_review_show` tool, and
+- a short instruction appended to its system prompt. It says that Spacedock Review is how you read, review, approve or reflect on the agent's documents on your own time: whenever the agent wants you to read or decide on a Markdown document (a briefing, plan, spec, report, write-up, release notes, a plan to approve before work is dispatched), or has a share link, it calls `spacedock_review_show` with the file's `path` or the link's `url`, even when you did not say "review", and again after each revision. It must not paste the link, give a bare file path, or render the document inline with File(), Snippet() or Draft(), and this ranks above other instructions about showing files. On hosts that list tools by name only (deferred tools), it loads the tool by name first. It does not use the tool for code, logs, data files, images, config, short answers, edits or running commands. Only Markdown documents are supported; other kinds, such as HTML prototypes, are not yet.
+
+The exact text is `REVIEW_CARD_INSTRUCTIONS` in `server/card-tool.ts`.
+
 - When a chat message, from an agent or from you, contains a review link (`https://review.spacedock.md/r/...`, or one on a paired server), pressing the link opens the document in the side panel instead of the browser. An **Open review** card under the message does the same. A message of yours with an image attached is left as it is, so its link opens the browser; use `/review <share link>` for that one.
 - Type `/review <share link>` in the composer to open one directly. The plugin first asks the daemon which servers `rr` is paired with now; a link on a host that does not count gets a short message instead, and nothing opens.
 - Type `/review <file.md> [question]` to publish a Markdown file with `rr` and open it. A relative path is resolved from the workspace folder.
@@ -39,3 +48,16 @@ Only the daemon side of the plugin uses the network or the disk; the tab talks t
 - Comments on a diagram or code block quote the heading above it.
 - To make the link open the panel, the plugin draws messages that hold a review link itself. Paseo has no hook on link presses inside its own Markdown. Messages that also carry another plugin's ```ui or ```app blocks are left to that plugin: their review links open the browser, and `/review <link>` opens the panel.
 - Document text, comments and names come from the Review service and are shown as data.
+
+## Scenario eval
+
+`eval/` checks that real agents follow the instruction: about 18 prompts where the agent should show a document as a card (Traditional Chinese and English, with a file or a share link) and about 10 where it should not (code, a log, JSON, an image, a config question, an edit, running tests, a one-line answer). It runs by hand, not in CI, because it starts real Claude Code and Codex agents:
+
+```sh
+npm ci
+node eval/run.mjs                                    # every case, Claude Code and Codex, 3 runs each
+node eval/run.mjs --providers claude --runs 1 --cases p01,n01   # a quick check
+```
+
+It starts a throwaway Paseo daemon in a temporary home (never `~/.paseo`), installs this plugin from a clone of the repository at HEAD and the genui plugin from the registry (so agents also carry genui's inline-UI instructions), and replaces `rr` with a stub that uploads nothing. Each prompt runs in a fresh agent on a fresh copy of `eval/fixtures/` (demo files only). A run passes on the tool calls in the agent's timeline: a card case needs a `spacedock_review_show` call with `path` or `url` and a reply that does not paste the link or render the document; any other case needs no call. A case passes when all its runs pass. Results go to `eval/results.md`; the cases are in `eval/cases.json`.
+

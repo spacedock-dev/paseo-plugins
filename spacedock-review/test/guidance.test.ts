@@ -1,0 +1,76 @@
+// Every agent open gets the spacedock_review_show tool and the instruction saying when to use it.
+import { describe, expect, it } from "vitest";
+import contribute from "../index.server";
+import { REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "../server/card-tool";
+
+type OpenRequest = { appendSystemPrompt?: string[]; tools: unknown[]; [key: string]: unknown };
+type OpenHook = (event: { request: OpenRequest }) => Promise<OpenRequest>;
+
+function openHook(): OpenHook {
+  const hooks = new Map<string, unknown>();
+  const server = {
+    handle: () => {},
+    addHook: (name: string, hook: unknown) => hooks.set(name, hook),
+  };
+  contribute(server as never);
+  const hook = hooks.get("agent.open.before");
+  expect(hook).toBeTypeOf("function");
+  return hook as OpenHook;
+}
+
+describe("agent.open.before", () => {
+  it("adds the instruction and the tool to every open", async () => {
+    const hook = openHook();
+    for (const request of [
+      { tools: [] },
+      { tools: [{ name: "other_tool" }], appendSystemPrompt: ["Another plugin's instruction"] },
+    ] satisfies OpenRequest[]) {
+      const opened = await hook({ request: { ...request, env: {}, mcpServers: {} } });
+      expect(opened.tools).toEqual([...request.tools, showReviewTool]);
+      expect(opened.appendSystemPrompt).toEqual([...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS]);
+      expect(opened.env).toEqual({});
+    }
+  });
+
+  it("does not change the request it was given", async () => {
+    const request: OpenRequest = { tools: [], appendSystemPrompt: ["kept"] };
+    await openHook()({ request });
+    expect(request).toEqual({ tools: [], appendSystemPrompt: ["kept"] });
+  });
+});
+
+describe("the instruction", () => {
+  it("names the tool and its path and url inputs", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS).toContain("`spacedock_review_show`");
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/`path`/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/`url`/);
+    expect(showReviewTool.name).toBe("spacedock_review_show");
+  });
+
+  it("says when to use it and what not to do instead", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Markdown document/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/share link/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not paste the link/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/File\(\)/);
+    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/deferred/);
+  });
+
+  it("says when not to use it", () => {
+    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("Do not use it for"));
+    expect(line).toBeDefined();
+    for (const word of ["code", "logs", "data files", "images", "config", "edit"]) expect(line).toContain(word);
+  });
+
+  it("is short and generic", () => {
+    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(1500);
+    expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/\/home\/|\/Users\/|localhost|127\.0\.0\.1/);
+  });
+});
+
+describe("the tool description", () => {
+  it("matches the instruction", () => {
+    expect(showReviewTool.description).toMatch(/Markdown document/);
+    expect(showReviewTool.description).toMatch(/File\(\)/);
+    expect(showReviewTool.description).toMatch(/Not for code, logs, data files, images, config, or edits/);
+  });
+});

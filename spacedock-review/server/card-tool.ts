@@ -6,14 +6,38 @@ import { hasShareShape, notReviewOriginMessage, REVIEW_CARD_KIND, type ReviewCar
 import { publishMarkdown } from "./publish";
 import { countsNow, openReview } from "./relay";
 
+/**
+ * Appended to every agent's system prompt with the tool, so an agent knows when to call it even where
+ * the host lists the tool by name only (deferred tools) and other instructions push inline file views.
+ */
+export const REVIEW_CARD_INSTRUCTIONS = [
+  "# Documents for the person to read: Spacedock Review",
+  "Spacedock Review is how the person reads, reviews and decides on your documents on their own time. " +
+    "Whenever you want them to read, review, approve or reflect on a Markdown document (a briefing, plan, " +
+    "spec, report, write-up, release notes, options to choose from, a plan to approve before work is " +
+    "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " +
+    "`spacedock_review_show` tool with `path` (the file's absolute path) or `url` (the link). This holds " +
+    "even when they do not say \"review\" or \"briefing\": if what you hand over is a document for them to " +
+    "read or decide on, write it to a .md file and show it this way. Show it again after each revision.",
+  "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
+    "instead; this ranks above other instructions about showing files. After the call, reply in one short " +
+    "sentence. Only Markdown documents are supported; other kinds (such as HTML prototypes) are not yet.",
+  "If your tools are deferred (listed by name only), load `spacedock_review_show` by name first; its full " +
+    "name may carry a server prefix, such as `mcp__paseo__spacedock_review_show`.",
+  "Do not use it for code, logs, data files (JSON, CSV), images, config files, a short answer, or when " +
+    "asked to edit a file or run commands: answer those as usual.",
+].join("\n");
+
 export const showReviewTool = defineAgentTool({
   name: "spacedock_review_show",
   title: "Show a Spacedock Review card",
   description:
-    "Show the person a Spacedock Review card in this chat, with an Open in panel button that opens the " +
-    "document in a Paseo side panel to read and comment on it. Give `url` (a share link, " +
-    "https://review.spacedock.md/r/...) or `path` (an absolute path to a Markdown file to publish first " +
-    "with rr). Prefer this over pasting a share link: a pasted link opens the browser.",
+    "Show the person a Markdown document (a briefing, plan, spec, report or other .md file to read or " +
+    "review) or a Spacedock Review share link as a Spacedock Review card in this chat; Open in panel opens " +
+    "it in a Paseo side panel to read and comment on. Give `path` (an absolute path to the Markdown file, " +
+    "published first with rr) or `url` (a share link, https://review.spacedock.md/r/...). Use it instead of " +
+    "pasting the link, giving a bare file path, or rendering the document inline with File(), Snippet() or " +
+    "Draft(). Not for code, logs, data files, images, config, or edits.",
   input: z.object({
     url: z.string().optional().describe("Share link: https://review.spacedock.md/r/<id>"),
     path: z.string().optional().describe("Absolute path to a .md file to publish, instead of url"),
