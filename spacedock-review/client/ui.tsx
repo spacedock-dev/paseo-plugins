@@ -52,7 +52,7 @@ export function ToolButton(props: { look: Look; icon: string; label: string; dis
   );
 }
 
-/** The top bar: back, Home, where you are, when it was fetched, refresh, and a side tab. */
+/** The top bar: back, Home, where you are, when it was fetched, refresh, copy link, and a side tab. */
 export function Toolbar(props: {
   look: Look;
   crumb?: string;
@@ -62,6 +62,7 @@ export function Toolbar(props: {
   onBack?(): void;
   onHome?(): void;
   onRefresh?(): void;
+  onCopyLink?(): void;
   onNewTab?(): void;
 }) {
   const { look } = props;
@@ -108,6 +109,7 @@ export function Toolbar(props: {
         disabled={props.refreshing}
         onPress={props.onRefresh}
       />
+      {props.onCopyLink ? <ToolButton look={look} icon="Link" label="Copy link" onPress={props.onCopyLink} /> : null}
       {props.onNewTab ? (
         <ToolButton look={look} icon="SquareSplitHorizontal" label="Open in a new tab" onPress={props.onNewTab} />
       ) : null}

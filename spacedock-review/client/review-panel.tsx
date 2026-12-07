@@ -5,13 +5,14 @@ import {
   useTabState,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { commentRpc, openReviewRpc, refusalOfMessage, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { defaultQuote, type DocBlock, plainText, splitBlocks } from "./blocks";
+import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { sentAgo } from "./sent";
@@ -372,6 +373,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         onBack={goBack}
         onHome={goHome}
         onRefresh={() => void query.refetch()}
+        onCopyLink={() => void copyShareLink(shareUrl, copyText, toast)}
         onNewTab={() => openBeside(snapshot.shareUrl)}
       />
 
