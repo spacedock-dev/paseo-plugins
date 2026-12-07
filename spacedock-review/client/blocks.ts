@@ -1,4 +1,5 @@
 import { MAX_QUOTE_LENGTH } from "../shared/review";
+import { HTML_ENTITIES } from "./html-entities";
 
 // Splits a Markdown document into top-level blocks that can each take a comment, and builds the
 // quote a comment on a block carries.
@@ -111,14 +112,25 @@ function isTable(source: string): boolean {
   return separator !== undefined && head.includes("|") && separator.includes("-") && SEPARATOR_ROW.test(separator);
 }
 
-/** A fence's body: its lines without the opening and closing fence lines. */
+/**
+ * A fence's body: its lines between the opening and closing fence lines, as written, whitespace
+ * included. Review Web renders a fence's content without its last newline, so this is the text a
+ * code block shows on Web and the Mermaid source Web quotes for a diagram.
+ */
 export function fenceBody(block: DocBlock): string {
   const lines = block.source.split("\n").slice(1);
   if (lines.length > 0 && /^\s*(```+|~~~+)\s*$/.test(lines[lines.length - 1])) lines.pop();
   return lines.join("\n");
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+/** Whether a numeric character reference stands for itself; markdown-it puts U+FFFD for the rest. */
+function validCodePoint(c: number): boolean {
+  if (c >= 0xd800 && c <= 0xdfff) return false;
+  if (c >= 0xfdd0 && c <= 0xfdef) return false;
+  if ((c & 0xffff) === 0xffff || (c & 0xffff) === 0xfffe) return false;
+  if (c <= 0x08 || c === 0x0b || (c >= 0x0e && c <= 0x1f) || (c >= 0x7f && c <= 0x9f)) return false;
+  return c <= 0x10ffff;
+}
 
 /** Inline Markdown as the reader sees it: emphasis, links and code marks gone, escapes resolved. */
 export function inlineText(source: string): string {
@@ -141,12 +153,13 @@ export function inlineText(source: string): string {
       .replace(/\*(.+?)\*/g, "$1")
       .replace(/(^|[^\w])_(.+?)_(?!\w)/g, "$1$2")
       .replace(/\\([!-/:-@[-`{-~])/g, "$1")
-      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, name: string) => {
+      // Character references as markdown-it reads them: every HTML named reference, and numeric ones.
+      .replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, name: string) => {
         if (name[0] === "#") {
           const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
-          return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+          return String.fromCodePoint(validCodePoint(code) ? code : 0xfffd);
         }
-        return ENTITIES[name.toLowerCase()] ?? m;
+        return Object.prototype.hasOwnProperty.call(HTML_ENTITIES, name) ? HTML_ENTITIES[name] : m;
       })
       .replace(/\ue000(\d+)\ue001/g, (_m, i: string) => spans[Number(i)])
   );
@@ -176,9 +189,19 @@ export function blockText(block: DocBlock): string {
   return plainText(block.source);
 }
 
-/** The whole document's text as Review Web anchors comments in it: one block per line. */
+const isFence = (block: DocBlock) => block.kind === "mermaid" || block.kind === "code";
+
+/**
+ * The whole document's text as Review Web anchors comments in it: each block starts a new line, and
+ * a block that already ends in a newline (a fence body's blank last line) gets no second one.
+ */
 export function anchorText(blocks: DocBlock[]): string {
-  return blocks.map(blockText).join("\n");
+  let text = "";
+  for (const block of blocks) {
+    if (text !== "" && !text.endsWith("\n")) text += "\n";
+    text += blockText(block);
+  }
+  return text;
 }
 
 const isSpace = (c: string | undefined) => c === " " || c === "\t" || c === "\n";
@@ -247,7 +270,15 @@ export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quot
 
 /** Whether Review Web will place a quote: it occurs exactly once in the document's text. */
 export function isPlaced(blocks: DocBlock[], exact: string): boolean {
-  return quoteMatchCount(anchorText(blocks), exact.trim()) === 1;
+  return quoteMatchCount(anchorText(blocks), exact) === 1;
+}
+
+/**
+ * The exact quote sent for a comment on `block`. A diagram or code quote goes as written, its
+ * whitespace included; any other quote loses the whitespace around it.
+ */
+export function sentQuote(block: DocBlock, quote: string): string {
+  return isFence(block) ? quote : quote.trim();
 }
 
 /**
@@ -256,9 +287,10 @@ export function isPlaced(blocks: DocBlock[], exact: string): boolean {
  * is likely to repeat; a paragraph's quote is left as it always was.
  */
 export function quoteProblem(blocks: DocBlock[], block: DocBlock, quote: string): "too-long" | "not-placed" | null {
-  const exact = quote.trim();
+  // Measured on exactly what is sent.
+  const exact = sentQuote(block, quote);
   if (exact.length > MAX_QUOTE_LENGTH) return "too-long";
-  if (!exact || (block.kind !== "table" && block.kind !== "mermaid" && block.kind !== "code")) return null;
+  if (!exact.trim() || (block.kind !== "table" && !isFence(block))) return null;
   return isPlaced(blocks, exact) ? null : "not-placed";
 }
 
@@ -273,7 +305,7 @@ export function commentsOn<C extends { quote: string | null }>(block: DocBlock, 
   return comments.filter((c) => {
     const quote = c.quote?.trim();
     if (!quote) return false;
-    if (block.kind === "mermaid" || block.kind === "code") return sameText(quote, fenceBody(block));
+    if (isFence(block)) return sameText(quote, fenceBody(block));
     if (block.kind === "table" && quoteMatchCount(blockText(block), quote) > 0) return true;
     return text.includes(quote) || (block.kind === "heading" && quote === block.heading);
   });

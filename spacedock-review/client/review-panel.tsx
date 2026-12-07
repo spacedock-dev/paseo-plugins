@@ -18,7 +18,7 @@ import {
   type ReviewComment,
   type ReviewSnapshot,
 } from "../shared/review";
-import { commentsOn, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, splitBlocks, tableRows } from "./blocks";
+import { commentsOn, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
@@ -345,11 +345,12 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     focusNow.current = focus;
   }, [focus]);
   const comment = useMutation({
-    mutationFn: (_sent: { key: string }) =>
+    // `quote` is the exact quote to send, measured and checked as it is.
+    mutationFn: (sent: { key: string; quote: string }) =>
       sendComment({
         shareUrl,
         briefingId: snapshot?.briefingId ?? "",
-        quote,
+        quote: sent.quote,
         body,
         name: name ?? snapshot?.reviewerName ?? "",
       }),
@@ -663,7 +664,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 icon="Send"
                 primary
                 disabled={comment.isPending || !body.trim() || !quote.trim() || quoteTooLong}
-                onPress={() => comment.mutate({ key: selected.key })}
+                onPress={() => comment.mutate({ key: selected.key, quote: sentQuote(selected, quote) })}
               />
             </View>
           </View>

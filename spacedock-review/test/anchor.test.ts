@@ -8,6 +8,7 @@ import {
   quoteMatchCount,
   quoteProblem,
   rowQuote,
+  sentQuote,
   splitBlocks,
   tableRows,
 } from "../client/blocks";
@@ -108,6 +109,19 @@ describe("comment on a table row", () => {
     expect(webMatches(web, quote.exact)).toHaveLength(1);
   });
 
+  it("case 4: named and numeric character references read as Web decodes them", () => {
+    const md = "| Field | Value |\n|---|---|\n| `lime` and **pear** | [map](https://example.org) \\| &copy; &amp; |";
+    const web = "Field Value\nlime and pear map | \u00a9 &";
+    const blocks = splitBlocks(md);
+    expect(anchorText(blocks)).toBe(web);
+    const quote = rowQuote(blocks, blocks[0], 1);
+    expect(quote).toEqual({ exact: "lime and pear map | \u00a9 &", placed: true });
+    expect(webMatches(web, quote.exact)).toHaveLength(1);
+    expect(inlineText("&hellip; &NotNestedLessLess; &rarr; &#x1F600; &#0; &nosuch; `&copy;`")).toBe(
+      "\u2026 \u2aa1\u0338 \u2192 \u{1F600} \ufffd &nosuch; &copy;",
+    );
+  });
+
   it("reads inline Markdown as Web shows it", () => {
     expect(inlineText("*em* __strong__ ~~gone~~ snake_case_name \\* &amp; &#65; ![img](p.png)<b>x</b>")).toBe(
       "em strong gone snake_case_name * & A x",
@@ -186,10 +200,35 @@ describe("comment on a whole diagram or code block", () => {
     expect(exact).toHaveLength(4001);
     expect(quoteProblem(blocks, blocks[0], exact)).toBe("too-long");
     const atLimit = splitBlocks(`\`\`\`ts\n${"x".repeat(MAX_QUOTE_LENGTH)}\n\`\`\``);
+    expect(defaultQuote(atLimit[0])).toHaveLength(MAX_QUOTE_LENGTH);
     expect(quoteProblem(atLimit, atLimit[0], defaultQuote(atLimit[0]))).toBeNull();
   });
 
-  it("case 6: the server refuses a 4001-character quote before any request", async () => {
+  it("case 6: trailing whitespace counts toward the limit; nothing is trimmed to fit", () => {
+    const blocks = splitBlocks(`\`\`\`ts\n${"z".repeat(4000)} \n\`\`\``);
+    const exact = defaultQuote(blocks[0]);
+    expect(exact).toHaveLength(4001);
+    expect(sentQuote(blocks[0], exact)).toBe(exact);
+    expect(quoteProblem(blocks, blocks[0], exact)).toBe("too-long");
+  });
+
+  it("cases 5 and 6: a body's trailing whitespace is sent as written and Web still places it", () => {
+    // Web renders a fence's content without its last newline; everything else in it is kept.
+    const code = splitBlocks("Intro.\n\n```ts\nlet pear = 3;  \n\n```\n\nAfter.");
+    const codeExact = sentQuote(code[1], defaultQuote(code[1]));
+    expect(codeExact).toBe("let pear = 3;  \n");
+    expect(anchorText(code)).toBe("Intro.\nlet pear = 3;  \nAfter.");
+    expect(quoteProblem(code, code[1], codeExact)).toBeNull();
+    const diagram = splitBlocks("```mermaid\ngraph TD\n  A --> B  \n\n```");
+    const diagramExact = sentQuote(diagram[0], defaultQuote(diagram[0]));
+    expect(diagramExact).toBe("graph TD\n  A --> B  \n");
+    expect(anchorText(diagram)).toBe("graph TD\n  A --> B  \n");
+    expect(quoteProblem(diagram, diagram[0], diagramExact)).toBeNull();
+    // Other quotes still lose surrounding whitespace before they are sent.
+    expect(sentQuote(splitBlocks("Do it.")[0], "  Do it. ")).toBe("Do it.");
+  });
+
+  it("case 6: the server sends a body untrimmed, and refuses one over 4000 characters before any request", async () => {
     const state = await tempState();
     try {
       vi.resetModules();
@@ -197,9 +236,11 @@ describe("comment on a whole diagram or code block", () => {
       const calls = mockFetch(() => {
         throw new Error("no request expected");
       });
-      await expect(
-        postComment({ shareUrl: SHARE, briefingId: "briefing:abc123", quote: "x".repeat(4001), body: "Hi", name: "" }),
-      ).rejects.toThrow(QUOTE_TOO_LONG);
+      const send = (quote: string) =>
+        postComment({ shareUrl: SHARE, briefingId: "briefing:abc123", quote, body: "Hi", name: "" });
+      await expect(send("x".repeat(4001))).rejects.toThrow(QUOTE_TOO_LONG);
+      // Trailing whitespace is part of the quote sent, so it counts: 4000 + 1 is refused, not cut.
+      await expect(send(`${"z".repeat(4000)} `)).rejects.toThrow(QUOTE_TOO_LONG);
       expect(calls).toHaveLength(0);
     } finally {
       await state.cleanup();
@@ -207,8 +248,9 @@ describe("comment on a whole diagram or code block", () => {
   });
 
   it("keeps the fence lines out of the body, and an unclosed fence's last line in", () => {
-    expect(fenceBody(splitBlocks("~~~ Mermaid\nx\n~~~")[0])).toBe("x");
+    expect(fenceBody(splitBlocks("~~~ Mermaid\nx  \n~~~")[0])).toBe("x  ");
     expect(fenceBody(splitBlocks("```\ncode\n\nmore")[0])).toBe("code\n\nmore");
+    expect(fenceBody(splitBlocks("```\n```")[0])).toBe("");
   });
 });
 

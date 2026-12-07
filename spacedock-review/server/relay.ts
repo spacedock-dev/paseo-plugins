@@ -527,9 +527,10 @@ export async function postComment(input: {
   name: string;
 }): Promise<{ resultId: string; as: string }> {
   const body = input.body.trim();
-  const quote = input.quote.trim();
+  // The quote goes exactly as the panel gives it: a diagram or code body keeps its whitespace.
+  const quote = input.quote;
   if (!body) throw new ReviewError("Write a comment first.");
-  if (!quote) throw new ReviewError("A comment needs a quote from the document.");
+  if (!quote.trim()) throw new ReviewError("A comment needs a quote from the document.");
   // Review refuses a longer quote; cutting it would quote something the person did not choose.
   if (quote.length > MAX_QUOTE_LENGTH) throw new ReviewError(QUOTE_TOO_LONG);
 
