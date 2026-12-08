@@ -436,9 +436,10 @@ export function quoteProblem(blocks: DocBlock[], block: DocBlock, quote: string)
 
 /**
  * The comments listed under each block, by block key, worked out once for a document and its
- * comments. A diagram or code block takes the comments that quote its whole body, and those whose
- * quote occurs once in the document and lies inside it. A table takes those that quote its rows;
- * other blocks take those whose quote is in their text.
+ * comments. A quote that occurs once in the document is listed under a diagram or code block only
+ * when it lies inside it; one that does not occur once is listed under a diagram or code block whose
+ * whole body it quotes. A table takes those that quote its rows; other blocks take those whose quote
+ * is in their text, unless Web places the comment inside a fence.
  */
 export function commentsByBlock<C extends { quote: string | null }>(blocks: DocBlock[], comments: C[]): Map<string, C[]> {
   const model = anchorModel(blocks);
@@ -464,7 +465,9 @@ export function commentsByBlock<C extends { quote: string | null }>(blocks: DocB
     for (const block of blocks) {
       let on: boolean;
       if (isFence(block)) {
-        on = collapse(blockText(block)).trim() === wanted || inside(block);
+        // A quote with one location is listed where that is; the whole body is matched only for a
+        // quote Web cannot place, so an ambiguous whole-fence comment still shows under its fence.
+        on = only !== null ? inside(block) : collapse(blockText(block)).trim() === wanted;
       } else {
         on =
           !placedInFence &&
