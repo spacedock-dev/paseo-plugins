@@ -4,6 +4,20 @@
 >
 > This is a living briefing. It describes the plugin as it is today and is revised at this same address after every merged change, so earlier comments stay with the version they were written on. Source: `spacedock-review/BRIEFING.md` in [spacedock-dev/paseo-plugins](https://github.com/spacedock-dev/paseo-plugins). Screenshots live in [`spacedock-review/design/`](https://github.com/spacedock-dev/paseo-plugins/tree/main/spacedock-review/design); Review Web does not load images yet and shows each one as a labelled box.
 
+## At a glance
+
+![Read the plan, beside the chat.](design/listing/out/1-cover.png)
+
+![Open it from the chat.](design/listing/out/2-card.png)
+
+![Comment on the exact words.](design/listing/out/3-comment.png)
+
+![Every review, one Home.](design/listing/out/4-home.png)
+
+![Fits your phone.](design/listing/out/5-phone.png)
+
+These five slides are the plugin's listing images on the Paseo plugin registry. All show made-up demo data. Their source is [`design/listing/`](design/listing/).
+
 ## 1. What it is and for whom
 
 Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. It is for people who run coding agents in Paseo and get their plans and reports back as Spacedock Review briefings: you read, comment and see the decision state in the same window as the agent that asked.
@@ -86,6 +100,7 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **v0.1, brand base.** Spacedock Review's accent and mark on top of Paseo's light and dark themes; amber headings, a thin top bar with the mark, status pills. Screens: [`design/v0.1/`](design/v0.1/).
 - **v0.2, roomier.** One spacing scale; wider margins, a 720 reading column, taller rows and bars, more room between passages. Screens: [`design/v0.2/`](design/v0.2/).
 - **v0.3, facts row.** The facts row (version, revision, sent) and link notices, as in Review Web. Screens: [`design/v0.3/`](design/v0.3/).
+- **Listing slides.** Five 2000 × 1250 slides for the plugin registry listing, rendered from `design/listing/slides.html` with 0.1.0 screens: [`design/listing/out/`](design/listing/out/).
 
 ## 5. Open decisions
 
