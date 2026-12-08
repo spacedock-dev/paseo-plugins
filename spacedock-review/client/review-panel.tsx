@@ -320,9 +320,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const notPlaced = problem === "not-placed";
 
   // Scrolls the selected passage, with the comments shown under it, back into view above the composer
-  // when it is cut off, as revealOffset decides: its bottom edge when it fits in the view, its top when
-  // it is taller. Every passage shows its comments, selected or not; only the selected one is scrolled
-  // to. The ScrollView's height (already short of the composer) comes from its layout, the offset from
+  // when it is cut off, as revealOffset decides: one that fits is shown whole, from the edge that was
+  // cut off; one taller than the view shows its top, unless it already fills the view. Every passage
+  // shows its comments, selected or not; only the selected one is scrolled to. The ScrollView's height (already short of the composer) comes from its layout, the offset from
   // its scroll events, and the passage's place is measured against the scroll content when needed: a
   // layout event alone misses a passage that moved without changing size.
   const scrollRef = useRef<NativeScrollView>(null);
@@ -348,9 +348,12 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     });
   }, []);
   // Selection, the composer opening or closing, the selected passage's comment count changing (after
-  // Send, or a refresh that brings one), and any change to the comments shown: a card added above the
-  // selected passage moves it without resizing it, and on the web no layout event reports that move.
-  useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount, listed]);
+  // Send, or a refresh that brings one), and, only while the composer is open, any change to the
+  // comments shown: a card added above the passage being written on moves it without resizing it, and
+  // on the web no layout event reports that move. With the composer closed, a refresh leaves the
+  // reader's scroll alone.
+  const shownWhileComposing = focus?.composing ? listed : null;
+  useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount, shownWhileComposing]);
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);

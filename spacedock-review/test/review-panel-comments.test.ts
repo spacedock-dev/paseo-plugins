@@ -69,8 +69,13 @@ vi.mock("@getpaseo/plugin/client", () => ({
   useWorkspaceLayout: () => ({ get: () => ({ panes: [], tabs: [] }), open: vi.fn(), focus: vi.fn() }),
 }));
 let current: ReviewSnapshot;
+/** The options the panel last passed to useMutation: its onSuccess is what a finished Send runs. */
+let mutation: { onSuccess(result: { as: string }, sent: { key: string; quote: string }): void };
 vi.mock("@tanstack/react-query", () => ({
-  useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false }),
+  useMutation: (options: typeof mutation) => {
+    mutation = options;
+    return { mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false };
+  },
   useQuery: () => ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 0, refetch: vi.fn() }),
   useQueryClient: () => ({ invalidateQueries: vi.fn(), isFetching: () => 0, getQueryState: () => undefined }),
 }));
@@ -341,5 +346,113 @@ describe("each passage shows its comments under it, without selecting it", () =>
     const { y } = scrollTo.mock.calls[0][0] as { y: number };
     expect(betaAt.y).toBeGreaterThanOrEqual(y);
     expect(betaAt.y + betaAt.height).toBeLessThanOrEqual(y + 400);
+  });
+});
+
+describe("a refresh that changes the comments scrolls only to keep a passage being written on in view", () => {
+  const document = "Alpha is here.\n\nBeta is here.\n\nGamma is here.\n";
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
+  const onBeta = { quote: "Beta is here.", author: "Lin", mine: true, body: "sent on beta" };
+
+  /** Stands in for the native views, the selected row (Beta) at `betaAt` in a 400-high view. */
+  function attach(tree: El, betaAt: { y: number; height: number }) {
+    const scrollTo = vi.fn();
+    const scroll = all(tree).find((el) => el.type === "ScrollView")!;
+    (scroll.props.ref as { current: unknown }).current = { scrollTo };
+    ((scroll.props.children as El).props.ref as { current: unknown }).current = {};
+    const selectedRow = all(tree).find((el) => el.props.ref && el.props.onLayout && el !== scroll);
+    if (selectedRow) {
+      (selectedRow.props.ref as { current: unknown }).current = {
+        measureLayout: (_content: unknown, done: (x: number, y: number, w: number, h: number) => void) =>
+          done(0, betaAt.y, 335, betaAt.height),
+      };
+    }
+    (scroll.props.onLayout as (e: unknown) => void)({ nativeEvent: { layout: { height: 400 } } });
+    const scrollAway = (y: number) =>
+      (scroll.props.onScroll as (e: unknown) => void)({ nativeEvent: { contentOffset: { y } } });
+    return { scrollTo, scrollAway };
+  }
+
+  const send = () => {
+    const beta = rowOf(render(true), "Beta");
+    mutation.onSuccess({ as: "Lin" }, { key: beta.key, quote: "Beta is here." });
+    render(true);
+    // The refresh after Send brings the sent comment.
+    current = snapshotOf(document, [onBeta]);
+    const tree = render(true);
+    expect(composer(tree)).toBeNull();
+    expect(rowOf(tree, "Beta").selected).toBe(true);
+  };
+
+  /** Each state, set up from a fresh panel; returns how often the refresh that follows scrolled. */
+  const states: [string, number, () => number][] = [
+    ["(a) nothing selected", 0, () => {
+      const { scrollTo } = attach(render(true), { y: 300, height: 80 });
+      scrollTo.mockClear();
+      current = snapshotOf(document, [{ quote: "Gamma is here.", author: "Jo", mine: false, body: "on gamma" }]);
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+    ["(b) selected, composer open, passage fully visible", 0, () => {
+      rowOf(render(true), "Beta").tap();
+      const { scrollTo } = attach(render(true), { y: 300, height: 80 });
+      scrollTo.mockClear();
+      current = snapshotOf(document, [{ quote: "Gamma is here.", author: "Jo", mine: false, body: "on gamma" }]);
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+    ["(c) selected with a draft, passage pushed down by a card above", 1, () => {
+      rowOf(render(true), "Beta").tap();
+      type(render(true), "draft on beta");
+      const betaAt = { y: 300, height: 80 };
+      const { scrollTo } = attach(render(true), betaAt);
+      scrollTo.mockClear();
+      current = snapshotOf(document, [{ quote: "Alpha is here.", author: "Jo", mine: false, body: long }]);
+      betaAt.y = 1200;
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+    ["(d) after Send, selected, composer closed, reader scrolled away", 0, () => {
+      rowOf(render(true), "Beta").tap();
+      type(render(true), "draft on beta");
+      const { scrollTo, scrollAway } = attach(render(true), { y: 300, height: 80 });
+      send();
+      scrollAway(1000);
+      scrollTo.mockClear();
+      current = snapshotOf(document, [onBeta, { quote: "Gamma is here.", author: "Jo", mine: false, body: "on gamma" }]);
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+    ["(e) after Send, selected, composer closed, passage fully visible", 0, () => {
+      rowOf(render(true), "Beta").tap();
+      type(render(true), "draft on beta");
+      const { scrollTo } = attach(render(true), { y: 300, height: 80 });
+      send();
+      scrollTo.mockClear();
+      current = snapshotOf(document, [onBeta, { quote: "Gamma is here.", author: "Jo", mine: false, body: "on gamma" }]);
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+    ["(f) selected, composer closed (never opened), reader scrolled away", 0, () => {
+      rowOf(render(true), "Beta").tap();
+      render(true);
+      // A tap always opens the composer; this state is set directly in the panel's focus.
+      const i = slots.findIndex((v) => typeof v === "object" && v !== null && "composing" in v && (v as { composing: boolean }).composing);
+      slots[i] = { ...(slots[i] as object), composing: false };
+      const tree = render(true);
+      expect(composer(tree)).toBeNull();
+      expect(rowOf(tree, "Beta").selected).toBe(true);
+      const { scrollTo, scrollAway } = attach(tree, { y: 300, height: 80 });
+      scrollAway(1000);
+      scrollTo.mockClear();
+      current = snapshotOf(document, [{ quote: "Gamma is here.", author: "Jo", mine: false, body: "on gamma" }]);
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+  ];
+
+  it.each(states)("%s: scrolls %i times", (_name, expected, run) => {
+    current = snapshotOf(document, []);
+    expect(run()).toBe(expected);
   });
 });
