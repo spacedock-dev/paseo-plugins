@@ -465,8 +465,9 @@ export function commentsByBlock<C extends { quote: string | null }>(blocks: DocB
     for (const block of blocks) {
       let on: boolean;
       if (isFence(block)) {
-        // A quote with one location is listed where that is; the whole body is matched only for a
-        // quote Web cannot place, so an ambiguous whole-fence comment still shows under its fence.
+        // A saved exact with one location is listed where that is. The whole body is matched only
+        // when the saved exact alone has no match or several, so a whole-fence comment whose text
+        // also appears elsewhere still shows under its fence.
         on = only !== null ? inside(block) : collapse(blockText(block)).trim() === wanted;
       } else {
         on =

@@ -442,6 +442,21 @@ describe("a comment placed in a table is not also listed under a fence", () => {
     expect(listed.get(blocks[1].key)).toEqual([]);
   });
 
+  it.each([
+    ["a closed code fence", "```\na\n```", "a\nb"],
+    ["an unclosed code fence", "```\na", "a\n\nb"],
+    ["a diagram", "```mermaid\na\n```", "a\nb"],
+  ])("a quote of %s that ends in the line break after it is listed under it", (_, fence, web) => {
+    const blocks = splitBlocks(fence + "\n\nb");
+    const comment = { quote: "a\n" };
+    // In a closed fence, the quote's line break is the one between the blocks.
+    expect(anchorText(blocks)).toBe(web);
+    expect(quoteMatchCount(anchorText(blocks), comment.quote)).toBe(1);
+    const listed = commentsByBlock(blocks, [comment]);
+    expect(listed.get(blocks[0].key)).toEqual([comment]);
+    expect(blocks.slice(1).every((block) => listed.get(block.key)?.length === 0)).toBe(true);
+  });
+
   it("a whole fence body that occurs twice is still listed under the fence", () => {
     const blocks = splitBlocks("x = 1\n\n```\nx = 1\n```");
     const comment = { quote: "x = 1" };
