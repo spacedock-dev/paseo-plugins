@@ -330,6 +330,20 @@ describe("each passage shows its comments under it, without selecting it", () =>
   });
 });
 
+describe("the comment bubble says how many comments a passage has", () => {
+  it.each([
+    [0, "Comment on this passage"],
+    [1, "1 comment on this passage"],
+    [2, "2 comments on this passage"],
+  ])("a count of %i reads %s", (n, label) => {
+    const quotes = Array.from({ length: n }, (_, i) => ({ quote: "Scope is fixed.", body: `c${i}` }));
+    current = snapshotOf("Scope is fixed.\n", quotes);
+    const gutter = all(render()).find((el) => named(el, "Gutter"))!;
+    const drawn = (gutter.type as (p: unknown) => El)(gutter.props);
+    expect(drawn.props.accessibilityLabel).toBe(label);
+  });
+});
+
 describe("a refresh that changes other passages' comments schedules no scroll", () => {
   const document = "Alpha is here.\n\nBeta is here.\n\nGamma is here.\n";
   const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
