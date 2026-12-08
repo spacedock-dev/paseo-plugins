@@ -4,10 +4,11 @@
   "description": "Read and comment on Spacedock Review documents in a side panel beside the chat.",
   "icon": "assets/icon.png",
   "media": [
-    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.3/review-light-wide.png",
-    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.3/home-light-wide.png",
-    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.3/comment-dark-wide.png",
-    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/v0.3/card-light-wide.png"
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/listing/out/1-cover.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/listing/out/2-card.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/listing/out/3-comment.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/listing/out/4-home.png",
+    "https://raw.githubusercontent.com/spacedock-dev/paseo-plugins/main/spacedock-review/design/listing/out/5-phone.png"
   ],
   "requirements": {
     "paseo": ">=0.19.1"

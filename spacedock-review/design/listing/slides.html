@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=2000">
+<title>Spacedock Review: listing slides</title>
+<script>
+// Slide copy. Edit headlines and subtitles here only.
+// Each headline is two parts: `white` (near-white) then `accent` (brand amber).
+const SLIDES = {
+  1: {
+    white: "Read the plan, ",
+    accent: "beside the chat.",
+    sub: "Your agents write it. You comment on the exact words, without leaving Paseo.",
+    layout: "frame",
+    shots: ["shots/cover.png"],
+  },
+  2: {
+    white: "Open it ",
+    accent: "from the chat.",
+    sub: "An agent hands you a document as a card. One tap opens it in a panel beside the conversation.",
+    layout: "card-panel",
+    shots: ["shots/card.png", "shots/panel.png"],
+  },
+  3: {
+    white: "Comment on ",
+    accent: "the exact words.",
+    sub: "Select a passage, write a note. Comments sit under the passage they are about.",
+    layout: "frame",
+    shots: ["shots/comment.png"],
+  },
+  4: {
+    white: "Every review, ",
+    accent: "one Home.",
+    sub: "Everything published from this computer or opened in Paseo, with search and a copy-link on each row.",
+    layout: "frame",
+    shots: ["shots/home.png"],
+  },
+  5: {
+    white: "Fits ",
+    accent: "your phone.",
+    sub: "The panel and Home adapt to a narrow screen, so you can review from anywhere.",
+    layout: "phone",
+    shots: ["shots/phone.png"],
+  },
+};
+</script>
+<style>
+  /* Brand: Spacedock Review dark-theme accent/ink (client/brand.ts DARK) and the card's amber signal (client/mark.ts). */
+  :root {
+    --bg: #0b0c0e;
+    --text: #f4f4f5;
+    --muted: #8d9097;
+    --accent: #f4be4f;
+    --amber: #d97706;
+    --frame-border: rgba(255, 255, 255, 0.10);
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 2000px; height: 1250px; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  .slide {
+    position: relative; width: 2000px; height: 1250px; overflow: hidden;
+    background:
+      radial-gradient(ellipse 1100px 620px at 50% 30%, rgba(244, 190, 79, 0.13), transparent 70%),
+      radial-gradient(ellipse 900px 500px at 50% 100%, rgba(217, 119, 6, 0.08), transparent 70%),
+      var(--bg);
+  }
+  /* Faint grid, fading out toward the edges. */
+  .slide::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 64px 64px;
+    background-position: center top;
+    -webkit-mask-image: radial-gradient(ellipse 1000px 800px at 50% 35%, #000 30%, transparent 100%);
+            mask-image: radial-gradient(ellipse 1000px 800px at 50% 35%, #000 30%, transparent 100%);
+  }
+  .brand {
+    position: absolute; top: 60px; left: 0; right: 0;
+    display: flex; align-items: center; justify-content: center; gap: 18px;
+  }
+  .brand .tile {
+    width: 64px; height: 64px; border-radius: 16px; overflow: hidden;
+    background: #16171a; border: 1px solid var(--frame-border);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .brand .tile img { width: 100%; height: 100%; display: block; }
+  .brand .name { font-family: var(--sans); font-size: 30px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+  .headline {
+    position: absolute; top: 160px; left: 0; right: 0; text-align: center;
+    font-family: var(--sans); font-weight: 800; font-size: 120px; line-height: 1.05;
+    letter-spacing: -0.035em; white-space: nowrap;
+  }
+  .headline .w { color: var(--text); }
+  .headline .a { color: var(--accent); }
+  .sub {
+    position: absolute; top: 312px; left: 0; right: 0; margin: 0 auto; max-width: 1760px; text-align: center;
+    font-family: var(--mono); font-size: 30px; line-height: 1.35; color: var(--muted); white-space: nowrap;
+  }
+  .stage { position: absolute; left: 0; right: 0; top: 410px; bottom: 0; }
+
+  /* A framed product screenshot, cropped by the slide's bottom edge. */
+  .frame {
+    position: absolute; overflow: hidden;
+    border-radius: 22px; border: 1px solid var(--frame-border);
+    background: #141518;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  }
+  .frame img { display: block; width: 100%; height: auto; }
+  .frame.main { left: 200px; width: 1600px; top: 24px; min-height: 900px; }
+
+  /* Slide 2: chat card overlapping the left edge of the panel. */
+  .frame.panel { left: 560px; width: 1240px; top: 24px; min-height: 900px; }
+  .frame.card {
+    left: 160px; width: 780px; top: 200px; z-index: 2;
+    box-shadow: 0 40px 90px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(0, 0, 0, 0.5);
+  }
+  .frame.card.placeholder-host { min-height: 300px; }
+
+  /* Slide 5: phone-shaped frame. */
+  .phone {
+    position: absolute; left: 50%; top: 24px; transform: translateX(-50%);
+    width: 520px; height: 1060px; padding: 18px;
+    border-radius: 78px; background: #1b1c20;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 40px 100px rgba(0, 0, 0, 0.65), inset 0 0 0 2px #050506;
+  }
+  .phone .screen {
+    position: relative; width: 100%; height: 100%; overflow: hidden;
+    border-radius: 62px; background: #141518;
+  }
+  .phone .screen img { display: block; width: 100%; height: auto; margin-top: 64px; }
+  .phone .notch {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 2;
+    width: 130px; height: 36px; border-radius: 18px; background: #050506;
+  }
+
+  /* Shown when a shot file is missing. */
+  .placeholder {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    width: 100%; height: 100%; min-height: inherit;
+    background: repeating-linear-gradient(135deg, #15161a 0 22px, #18191d 22px 44px);
+    color: var(--muted); font-family: var(--mono); text-align: center; padding: 40px;
+  }
+  .placeholder .file { font-size: 34px; color: #c9cbd0; }
+  .placeholder .hint { font-size: 22px; }
+  .frame.main .placeholder, .frame.panel .placeholder { min-height: 900px; }
+  .frame.card .placeholder { min-height: 300px; }
+  .phone .placeholder { height: 100%; }
+
+  .missing-slide {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 32px; color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="slide" id="slide"></div>
+<script>
+(function () {
+  // Recommended capture sizes, shown on placeholders (see README.md).
+  const HINTS = {
+    "shots/cover.png": "wide panel, 1040 CSS px wide, device scale 2",
+    "shots/panel.png": "wide panel, 1040 CSS px wide, device scale 2",
+    "shots/comment.png": "wide panel, 1040 CSS px wide, device scale 2",
+    "shots/home.png": "wide panel, 1040 CSS px wide, device scale 2",
+    "shots/card.png": "chat card alone, device scale 2",
+    "shots/phone.png": "390 x 844 CSS px viewport, device scale 2",
+  };
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function shot(src) {
+    const img = el("img");
+    img.alt = "";
+    img.addEventListener("error", function () {
+      const ph = el("div", "placeholder");
+      ph.appendChild(el("div", "file", src));
+      ph.appendChild(el("div", "hint", HINTS[src] || "screenshot"));
+      const host = img.parentNode;
+      if (host) { host.classList.add("placeholder-host"); host.replaceChild(ph, img); }
+    });
+    img.src = src;
+    return img;
+  }
+
+  function framed(cls, src) {
+    const f = el("div", "frame " + cls);
+    f.appendChild(shot(src));
+    return f;
+  }
+
+  // Shrink a single-line element until it fits the given width.
+  function fit(node, maxWidth, minSize) {
+    let size = parseFloat(getComputedStyle(node).fontSize);
+    while (node.scrollWidth > maxWidth && size > minSize) {
+      size -= 2;
+      node.style.fontSize = size + "px";
+    }
+    if (node.scrollWidth > maxWidth) node.style.whiteSpace = "normal";
+  }
+
+  function render() {
+    const n = parseInt((location.hash || "#1").slice(1), 10) || 1;
+    const s = SLIDES[n];
+    const root = document.getElementById("slide");
+    root.textContent = "";
+    root.dataset.slide = String(n);
+    if (!s) {
+      root.appendChild(el("div", "missing-slide", "No slide #" + n + " (use #1 to #" + Object.keys(SLIDES).length + ")"));
+      return;
+    }
+
+    const brand = el("div", "brand");
+    const tile = el("div", "tile");
+    const icon = el("img");
+    icon.src = "../../assets/icon.png";
+    icon.alt = "";
+    tile.appendChild(icon);
+    brand.appendChild(tile);
+    brand.appendChild(el("div", "name", "Spacedock Review"));
+    root.appendChild(brand);
+
+    const h = el("h1", "headline");
+    h.appendChild(el("span", "w", s.white));
+    h.appendChild(el("span", "a", s.accent));
+    root.appendChild(h);
+
+    const sub = el("p", "sub", s.sub);
+    root.appendChild(sub);
+
+    const stage = el("div", "stage");
+    if (s.layout === "card-panel") {
+      stage.appendChild(framed("panel", s.shots[1]));
+      stage.appendChild(framed("card", s.shots[0]));
+    } else if (s.layout === "phone") {
+      const phone = el("div", "phone");
+      const screen = el("div", "screen");
+      screen.appendChild(el("div", "notch"));
+      screen.appendChild(shot(s.shots[0]));
+      phone.appendChild(screen);
+      stage.appendChild(phone);
+    } else {
+      stage.appendChild(framed("main", s.shots[0]));
+    }
+    root.appendChild(stage);
+
+    fit(h, 1840, 72);
+    fit(sub, 1760, 24);
+    document.title = "Spacedock Review: slide " + n;
+  }
+
+  window.addEventListener("hashchange", render);
+  render();
+})();
+</script>
+</body>
+</html>
