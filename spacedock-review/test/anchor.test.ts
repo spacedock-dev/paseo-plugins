@@ -402,3 +402,65 @@ describe("review round 2", () => {
     expect(rowQuote(blocks, blocks[0], 2)).toEqual({ exact: "", placed: false });
   });
 });
+
+describe("a comment placed in a table is not also listed under a fence", () => {
+  // The table's empty row is quoted as the row above and its line break, "a\n". Web finds that once,
+  // in the table; a fence whose whole body is "a" does not hold it.
+  const table = "|h|\n|-|\n|a|\n||";
+  const listing = (md: string) => {
+    const blocks = splitBlocks(md);
+    const quote = rowQuote(blocks, blocks[0], 2);
+    const comment = { quote: quote.exact };
+    const listed = commentsByBlock(blocks, [comment]);
+    return { blocks, quote, comment, listed };
+  };
+
+  it.each([
+    ["a closed code fence", "\n\n```\na\n```"],
+    ["an unclosed code fence", "\n\n```\na"],
+    ["a diagram", "\n\n```mermaid\na\n```"],
+  ])("a table quote equal to the body of %s is listed under the table only", (_, rest) => {
+    const { blocks, quote, comment, listed } = listing(table + rest);
+    expect(quote).toEqual({ exact: "a\n", placed: true });
+    // Web's text: "a" and a line break occur once, in the table, before the fence's "a".
+    expect(anchorText(blocks)).toBe("h\na\na");
+    expect(listed.get(blocks[0].key)).toEqual([comment]);
+    expect(listed.get(blocks[1].key)).toEqual([]);
+  });
+
+  it("a fence that holds the row's text widens the quote, still listed under the table only", () => {
+    const { blocks, quote, comment, listed } = listing(table + "\n\n```\na\n\n```");
+    expect(quote).toEqual({ exact: "h\na\n", placed: true });
+    expect(listed.get(blocks[0].key)).toEqual([comment]);
+    expect(listed.get(blocks[1].key)).toEqual([]);
+  });
+
+  it("a paragraph after the table changes nothing", () => {
+    const { blocks, quote, comment, listed } = listing(table + "\n\np");
+    expect(quote).toEqual({ exact: "a\n", placed: true });
+    expect(listed.get(blocks[0].key)).toEqual([comment]);
+    expect(listed.get(blocks[1].key)).toEqual([]);
+  });
+
+  it.each([
+    ["a closed code fence", "```\na\n```", "a\nb"],
+    ["an unclosed code fence", "```\na", "a\n\nb"],
+    ["a diagram", "```mermaid\na\n```", "a\nb"],
+  ])("a saved exact ending in a line break is listed under %s", (_, fence, web) => {
+    const blocks = splitBlocks(fence + "\n\nb");
+    const comment = { quote: "a\n" };
+    // In a closed fence, the quote's line break is the one between the blocks.
+    expect(anchorText(blocks)).toBe(web);
+    expect(quoteMatchCount(anchorText(blocks), comment.quote)).toBe(1);
+    const listed = commentsByBlock(blocks, [comment]);
+    expect(listed.get(blocks[0].key)).toEqual([comment]);
+    expect(blocks.slice(1).every((block) => listed.get(block.key)?.length === 0)).toBe(true);
+  });
+
+  it("a whole fence body that occurs twice is still listed under the fence", () => {
+    const blocks = splitBlocks("x = 1\n\n```\nx = 1\n```");
+    const comment = { quote: "x = 1" };
+    expect(quoteMatchCount(anchorText(blocks), comment.quote)).toBe(2);
+    expect(commentsByBlock(blocks, [comment]).get(blocks[1].key)).toEqual([comment]);
+  });
+});
