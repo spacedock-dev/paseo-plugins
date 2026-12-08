@@ -1,7 +1,7 @@
-// A Home row's facts line (file · age · expiry). The file name and the age-and-expiry are two one-line
-// texts; the age and expiry never shrink. On a compact Home the row wraps: when both do not fit, the age
-// and expiry move whole to a second line and the file name keeps the first. Otherwise the line stays
-// one line and the file name is cut short. Rows here are
+// A Home row's facts line (file · age · expiry). The age and the expiry never shrink. On a compact Home
+// the file name, the age and the expiry are three one-line items in a wrapping row: what does not fit
+// moves whole to the next line, and the file name keeps the first. Otherwise the file name and
+// "· age · expiry" are two texts on one line, and the file name is cut short. Rows here are
 // demo data. No renderer runs here: the narrow-layout cases apply flex-wrap's line breaking to the
 // row's own style props.
 import { isValidElement, type ReactElement, type ReactNode } from "react";
@@ -59,7 +59,7 @@ function factsLine(r: HomeRow, compact: boolean) {
   // The first text is the title; the rest make the facts line, the children of one View.
   const texts = els.filter((el) => el.type === "Text").slice(1);
   const line = els.find(
-    (el) => el.type === "View" && ([] as ReactNode[]).concat(el.props.children).some((c) => c === texts[0]),
+    (el) => el.type === "View" && [el.props.children].flat(Infinity as 1).some((c) => c === texts[0]),
   )!;
   return { style: flat(line.props.style), texts };
 }
@@ -73,20 +73,27 @@ function facts(r: HomeRow) {
 }
 
 describe("a Home row keeps its age and expiry whole and lets the file name give way", () => {
-  it("an active published row: the file name (with the separator) may shrink, 'age · expires in …' may not", () => {
+  it("an active published row: the file name (with the separator) may shrink, the age and 'expires in …' may not", () => {
     expect(facts(row({}))).toEqual([
       { text: "offline-sync-queue-migration-plan-v2.md\u00a0·\u00a0", shrink: 1, lines: 1 },
-      { text: "2 d ago · expires in 5 d", shrink: 0, lines: 1 },
+      { text: "2 d ago\u00a0·\u00a0", shrink: 0, lines: 1 },
+      { text: "expires in 5 d", shrink: 0, lines: 1 },
     ]);
   });
 
-  it("an expired opened row keeps 'expired' in the text that does not shrink", () => {
-    const [, rest] = facts(row({ source: "opened", openedAt: new Date(Date.now() - 3_600_000).toISOString(), state: "expired" }));
-    expect(rest).toEqual({ text: "opened 1 h ago · expired", shrink: 0, lines: 1 });
+  it("an expired opened row keeps 'expired' in a text that does not shrink", () => {
+    const [, ...rest] = facts(row({ source: "opened", openedAt: new Date(Date.now() - 3_600_000).toISOString(), state: "expired" }));
+    expect(rest).toEqual([
+      { text: "opened 1 h ago\u00a0·\u00a0", shrink: 0, lines: 1 },
+      { text: "expired", shrink: 0, lines: 1 },
+    ]);
   });
 
   it("a row with no file name shows the age and expiry alone, without a leading separator", () => {
-    expect(facts(row({ documentName: null }))).toEqual([{ text: "2 d ago · expires in 5 d", shrink: 0, lines: 1 }]);
+    expect(facts(row({ documentName: null }))).toEqual([
+      { text: "2 d ago\u00a0·\u00a0", shrink: 0, lines: 1 },
+      { text: "expires in 5 d", shrink: 0, lines: 1 },
+    ]);
   });
 });
 
@@ -97,6 +104,8 @@ describe("a Home row keeps its age and expiry whole and lets the file name give 
  * widths use a 7.2 px monospace cell (12 px mono). Returns each item's line and whether it stays whole.
  */
 function layOut(style: Record<string, unknown>, texts: El[], width: number) {
+  // The model is for a horizontal row; the facts line must be one.
+  expect(style.flexDirection).toBe("row");
   const CELL = 7.2;
   const items = texts.map((el) => ({
     text: textOf(el),
@@ -117,7 +126,13 @@ function layOut(style: Record<string, unknown>, texts: El[], width: number) {
     const over = line.reduce((sum, i) => sum + i.basis, 0) - width;
     // Items that do not shrink stay whole only while they fit the line by themselves.
     const fixed = line.filter((i) => i.shrink === 0).reduce((sum, i) => sum + i.basis, 0);
-    return line.map((i) => ({ text: i.text, line: n + 1, whole: over <= 0 || (i.shrink === 0 && fixed <= width) }));
+    return line.map((i) => ({
+      text: i.text,
+      line: n + 1,
+      whole: over <= 0 || (i.shrink === 0 && fixed <= width),
+      // The line fits the column once its shrinkable items gave way.
+      fits: fixed <= width,
+    }));
   });
 }
 
@@ -132,24 +147,29 @@ describe("on a narrow row the age and expiry wrap to a second line instead of sq
     ["an active published row", { documentName: "offline-sync.md", createdAt: new Date(Date.now() - 86_400_000).toISOString() }],
     ["an expired published row", { documentName: "export-to-pdf-layout.md", state: "expired" }],
   ];
-  it.each(cases)("%s: the file name stays whole on line 1, the age and expiry whole on line 2", (_name, over) => {
+  it.each(cases)("%s: the file name stays whole on line 1, the age and expiry whole after it", (_name, over) => {
     const { style, texts } = factsLine(row(over), true);
-    const [name, when] = layOut(style, texts, PHONE);
-    expect(name).toMatchObject({ line: 1, whole: true });
-    expect(when).toMatchObject({ line: 2, whole: true });
-    expect(when.text).toMatch(/(expires in \d+ [a-z]+|expired)$/);
+    const [name, ...when] = layOut(style, texts, PHONE);
+    expect(name).toMatchObject({ line: 1, whole: true, fits: true });
+    for (const item of when) expect(item).toMatchObject({ whole: true, fits: true });
+    expect(Math.max(...when.map((i) => i.line))).toBe(2);
+    expect(when.at(-1)!.text).toMatch(/^(expires in \d+ [a-z]+|expired)$/);
   });
 
   it("a file name wider than the row on its own is cut short on line 1; the expiry stays whole on line 2", () => {
     const { style, texts } = factsLine(row({}), true);
-    const [name, when] = layOut(style, texts, PHONE);
-    expect(name).toMatchObject({ line: 1, whole: false });
-    expect(when).toMatchObject({ line: 2, whole: true, text: "2 d ago · expires in 5 d" });
+    const [name, ...when] = layOut(style, texts, PHONE);
+    expect(name).toMatchObject({ line: 1, whole: false, fits: true });
+    expect(when.map((i) => [i.text, i.line, i.whole])).toEqual([
+      ["2 d ago\u00a0·\u00a0", 2, true],
+      ["expires in 5 d", 2, true],
+    ]);
   });
 
   it("a short line that fits stays on one line, nothing cut", () => {
     const { style, texts } = factsLine(row({ documentName: "pdf-export.md", state: "expired" }), true);
     expect(layOut(style, texts, PHONE).map((i) => [i.line, i.whole])).toEqual([
+      [1, true],
       [1, true],
       [1, true],
     ]);
@@ -173,7 +193,8 @@ describe("the same file name, too long for the row, on a compact and a desktop H
     const { style, texts } = factsLine(row({ documentName: LONG }), true);
     expect(layOut(style, texts, PHONE).map((i) => [i.text, i.line, i.whole])).toEqual([
       [`${LONG}\u00a0·\u00a0`, 1, false],
-      ["2 d ago · expires in 5 d", 2, true],
+      ["2 d ago\u00a0·\u00a0", 2, true],
+      ["expires in 5 d", 2, true],
     ]);
   });
 
@@ -190,5 +211,27 @@ describe("the same file name, too long for the row, on a compact and a desktop H
       ["offline-sync-queue-migration-plan-v2.md", 1],
       ["\u00a0· 2 d ago · expires in 5 d", 0],
     ]);
+  });
+});
+
+describe("on a very narrow compact row the expiry moves to its own line rather than overflow", () => {
+  it("an opened row in 200 px: 'opened 59 min ago' and 'expires in 6 d' each fit a line, nothing overflows", () => {
+    const { style, texts } = factsLine(
+      row({
+        documentName: "billing.md",
+        source: "opened",
+        openedAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 6 * 86_400_000 + 3_600_000).toISOString(),
+      }),
+      true,
+    );
+    const laid = layOut(style, texts, 200);
+    expect(laid.map((i) => [i.text, i.line, i.whole, i.fits])).toEqual([
+      ["billing.md\u00a0·\u00a0", 1, true, true],
+      ["opened 59 min ago\u00a0·\u00a0", 2, true, true],
+      ["expires in 6 d", 3, true, true],
+    ]);
+    // No line starts with the separator.
+    for (const item of laid) expect(item.text.startsWith("·")).toBe(false);
   });
 });

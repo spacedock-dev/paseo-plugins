@@ -43,16 +43,16 @@ export function Row({
 }) {
   const c = look.theme.colors;
   const shareId = row.shareUrl.split("/r/")[1] ?? row.shareUrl;
-  // The facts line is the file name, then the age and expiry, which never shrink. On a compact Home, when
-  // both do not fit on one line, the age and expiry wrap whole to a second line and the file name keeps
-  // the first. Otherwise the line stays one line and the file name is cut short. Either way, only the
-  // file name is ever cut.
-  const when = [
+  // The facts line is the file name, then the age and the expiry, which never shrink. On a compact Home
+  // each of the three is its own item in a wrapping row: what does not fit moves whole to the next line,
+  // so at the narrowest the age and the expiry each take a line, and the file name keeps the first.
+  // Otherwise the line stays one line and the file name is cut short. Either way, only the file name is
+  // ever cut.
+  const whenParts = [
     row.source === "published" ? ago(row.createdAt) : row.openedAt ? `opened ${ago(row.openedAt)}` : null,
     row.state === "revoked" ? "revoked" : row.state === "expired" ? "expired" : until(row.expiresAt),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter((part): part is string => Boolean(part));
+  const when = whenParts.join(" · ");
   const factStyle = { color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono };
   const published = row.source === "published";
   const name = row.title ?? shareId;
@@ -96,19 +96,25 @@ export function Row({
             {row.title ?? `Untitled review · ${shareId}`}
           </Text>
           <View style={{ flexDirection: "row", flexWrap: compact ? "wrap" : "nowrap", minWidth: 0 }}>
-            {/* The separator sits where it survives: at the end of the name when the age can wrap to a
-                second line, at the start of the age when the name may be cut. No-break spaces: a plain
-                space at the edge of a text is dropped on the web. */}
+            {/* The separator sits where it survives: on a compact Home at the end of the item before it,
+                so a wrapped line never starts with it; otherwise at the start of the age, as the name may
+                be cut. No-break spaces: a plain space at the edge of a text is dropped on the web. */}
             {row.documentName ? (
               <Text style={[factStyle, { flexShrink: 1 }]} numberOfLines={1}>
                 {compact && when ? `${row.documentName}\u00a0·\u00a0` : row.documentName}
               </Text>
             ) : null}
-            {when ? (
-              <Text style={[factStyle, { flexShrink: 0 }]} numberOfLines={1}>
-                {!compact && row.documentName ? `\u00a0· ${when}` : when}
-              </Text>
-            ) : null}
+            {compact
+              ? whenParts.map((part, i) => (
+                  <Text key={i} style={[factStyle, { flexShrink: 0 }]} numberOfLines={1}>
+                    {i < whenParts.length - 1 ? `${part}\u00a0·\u00a0` : part}
+                  </Text>
+                ))
+              : when ? (
+                  <Text style={[factStyle, { flexShrink: 0 }]} numberOfLines={1}>
+                    {row.documentName ? `\u00a0· ${when}` : when}
+                  </Text>
+                ) : null}
           </View>
         </View>
       </Pressable>
