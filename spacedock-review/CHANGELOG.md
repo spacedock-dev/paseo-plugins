@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.1.0 (2026-12-08)
+
+
+### Features
+
+* Spacedock Review plugin for Paseo ([2f8e0e0](https://github.com/spacedock-dev/paseo-plugins/commit/2f8e0e0002fc2baa79f9eb14feac9ba35c5ed59e))
+* **spacedock-review:** 0.1.0 is anonymous only; pairing and deciding ship switched off ([#20](https://github.com/spacedock-dev/paseo-plugins/issues/20)) ([c03aed2](https://github.com/spacedock-dev/paseo-plugins/commit/c03aed296b7c276d9e7cde266cca5eba5c55add2))
+* **spacedock-review:** comment on a table row or a whole diagram or code block ([#16](https://github.com/spacedock-dev/paseo-plugins/issues/16)) ([3782a79](https://github.com/spacedock-dev/paseo-plugins/commit/3782a79bd6fdef9a2f8a06ff83ac76a5cf206542))
+* **spacedock-review:** copy a review's share link from its Home row ([#21](https://github.com/spacedock-dev/paseo-plugins/issues/21)) ([ea8f254](https://github.com/spacedock-dev/paseo-plugins/commit/ea8f2546a485ff6c668293002e93676d8f0e6c55))
+* **spacedock-review:** copy a review's share link from the panel toolbar ([#14](https://github.com/spacedock-dev/paseo-plugins/issues/14)) ([ba894d8](https://github.com/spacedock-dev/paseo-plugins/commit/ba894d8425277e3f1d9996702cf89814319ed242))
+* **spacedock-review:** Copy link on the chat Review card ([#30](https://github.com/spacedock-dev/paseo-plugins/issues/30)) ([c5000b3](https://github.com/spacedock-dev/paseo-plugins/commit/c5000b307c67209ff25e85739b1871612287cc1c))
+* **spacedock-review:** facts row and link notices as in Review Web ([#1](https://github.com/spacedock-dev/paseo-plugins/issues/1)) ([d053ca4](https://github.com/spacedock-dev/paseo-plugins/commit/d053ca4623eabc3e79dbefa86ceac1190c9d0454))
+* **spacedock-review:** header button opens Home in the main area ([#15](https://github.com/spacedock-dev/paseo-plugins/issues/15)) ([213a052](https://github.com/spacedock-dev/paseo-plugins/commit/213a052c82b4effbb8ff3efd21e926fcf4b76490))
+* **spacedock-review:** listing description, icon and screenshots ([#2](https://github.com/spacedock-dev/paseo-plugins/issues/2)) ([1ef0f7d](https://github.com/spacedock-dev/paseo-plugins/commit/1ef0f7d3b6f32a549fcc492dcf0b102abd9ad1c3))
+* **spacedock-review:** ready for the Paseo plugin registry ([#9](https://github.com/spacedock-dev/paseo-plugins/issues/9)) ([4d867f1](https://github.com/spacedock-dev/paseo-plugins/commit/4d867f1023fa3188f80bb51fde4b048a1616f82f))
+* **spacedock-review:** show each passage's comments under it ([#26](https://github.com/spacedock-dev/paseo-plugins/issues/26)) ([9da52f0](https://github.com/spacedock-dev/paseo-plugins/commit/9da52f0c691b6315b292d23b8426ad4691bcbe28))
+* **spacedock-review:** tell agents when to show a document as a Review card, with a scenario eval ([#12](https://github.com/spacedock-dev/paseo-plugins/issues/12)) ([f10b979](https://github.com/spacedock-dev/paseo-plugins/commit/f10b9791b77980d95d0427f2dc5ce901f0b108dc))
+
+
+### Bug Fixes
+
+* **spacedock-review:** a beside tab keeps its role across workspaces and Home closing ([#24](https://github.com/spacedock-dev/paseo-plugins/issues/24)) ([3b0321d](https://github.com/spacedock-dev/paseo-plugins/commit/3b0321d564da38982ff24ab12c04d4907953af0a))
+* **spacedock-review:** a card opens beside even when the shared tab is in the center ([#19](https://github.com/spacedock-dev/paseo-plugins/issues/19)) ([ddc624b](https://github.com/spacedock-dev/paseo-plugins/commit/ddc624b422208a1724322039cbd657f2b47ccb11))
+* **spacedock-review:** a code span in prose reads as Review Web reads it ([#25](https://github.com/spacedock-dev/paseo-plugins/issues/25)) ([8009b85](https://github.com/spacedock-dev/paseo-plugins/commit/8009b85c84c5889dc7c9b5a3bf6f163e84a734a6))
+* **spacedock-review:** a comment placed in a table is not also listed under a fence ([#22](https://github.com/spacedock-dev/paseo-plugins/issues/22)) ([f1bc952](https://github.com/spacedock-dev/paseo-plugins/commit/f1bc9523224645fdedcdec04a326c3aa8353c974))
+* **spacedock-review:** a Home row keeps its expiry readable on a phone ([#28](https://github.com/spacedock-dev/paseo-plugins/issues/28)) ([4215991](https://github.com/spacedock-dev/paseo-plugins/commit/42159919b0be78ec74be703701e1470fa9422c36))
+* **spacedock-review:** a refused link does not say Home has no reviews ([#27](https://github.com/spacedock-dev/paseo-plugins/issues/27)) ([5194bf8](https://github.com/spacedock-dev/paseo-plugins/commit/5194bf8dba582cb7b9217355a6c1956ba8728f18))
+* **spacedock-review:** a table row's text is Review Web's ([#23](https://github.com/spacedock-dev/paseo-plugins/issues/23)) ([09f4413](https://github.com/spacedock-dev/paseo-plugins/commit/09f44133ebc89192e0885982a5cdd8b06b7467a6))
+* **spacedock-review:** keep a commented passage and its comments in view ([#13](https://github.com/spacedock-dev/paseo-plugins/issues/13)) ([dfc6afd](https://github.com/spacedock-dev/paseo-plugins/commit/dfc6afdf70068b22a00cad89543bf2863e975251))
+* **spacedock-review:** only review.spacedock.md and rr-paired origins are review links ([#10](https://github.com/spacedock-dev/paseo-plugins/issues/10)) ([043b618](https://github.com/spacedock-dev/paseo-plugins/commit/043b618ca0b75884820163ef0c847f97c0c49283))
+* **spacedock-review:** refuse HTTP redirects on every Review request ([#11](https://github.com/spacedock-dev/paseo-plugins/issues/11)) ([aee02a1](https://github.com/spacedock-dev/paseo-plugins/commit/aee02a1339cb89733916b990f79338be766e4455))
+* **spacedock-review:** say 1 comment, not 1 comments ([#29](https://github.com/spacedock-dev/paseo-plugins/issues/29)) ([c0e921e](https://github.com/spacedock-dev/paseo-plugins/commit/c0e921e31009a9554c5f414938891da9bd96a112))
