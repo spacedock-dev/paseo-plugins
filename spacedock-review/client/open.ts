@@ -2,7 +2,7 @@
 // (with a Home tab open, the request names the side tab that must take it); the header button opens
 // Home in a new tab of the workspace's main area.
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { isOwnTab, isSharedTab, markOwnTab, requestHome, requestReview } from "./pending";
+import { isOwnTab, markOwnTab, requestHome, requestReview } from "./pending";
 
 export const PLUGIN_ID = "spacedock-review";
 export const REVIEW_PANEL_ID = "review";
@@ -44,31 +44,24 @@ export function openReviewBeside(
     layout.open({ panelId }, { placement: { type: "beside" } });
     return;
   }
-  // The center is the first main pane, where openHome puts Home; every other pane is a side pane.
-  const center = state.panes.find((pane) => pane.kind === "main")?.id;
-  const side = reviewTabs.filter((tab) => !isOwnTab(tab.id) && (tab.paneId ?? undefined) !== center);
-  const target = pickSideTab(state, side);
+  // The center is the first main pane, where openHome puts Home. Side tabs are the Review tabs listed in
+  // the other visible main panes, in pane order: a tab in a hidden Explorer or shown over the workspace
+  // on a phone is not one, so a card never lands where it cannot be seen.
+  const sidePanes = state.panes.filter((pane) => pane.kind === "main").slice(1);
+  const review = new Set(reviewTabs.filter((tab) => !isOwnTab(tab.id)).map((tab) => tab.id));
+  const side = sidePanes.flatMap((pane) => pane.tabIds).filter((tabId) => review.has(tabId));
+  const target = side.find((tabId) => tabId === state.focusedTabId) ?? side[0];
   if (!target) {
     const { tabId } = layout.open({ panelId }, { placement: { type: "beside" }, intent: "new" });
+    openedBeside.add(tabId);
     requestReview(workspaceId, shareUrl, "new", tabId);
     return;
   }
-  // Named, so no other tab takes it. A tab that is not the shared one reads side by side, as a tab
-  // opened beside for a card does.
-  requestReview(workspaceId, shareUrl, isSharedTab(target.id) ? "shared" : "new", target.id);
-  layout.focus(target.id);
+  // Named, so no other tab takes it. A tab opened beside for a card reads side by side ("new"); any
+  // other tab keeps the shared role it has, persisted or not yet mounted ("shared").
+  requestReview(workspaceId, shareUrl, openedBeside.has(target) ? "new" : "shared", target);
+  layout.focus(target);
 }
 
-type LayoutTab = ReturnType<Layout["get"]>["tabs"][number];
-
-/** The focused side tab, else the first in pane order. */
-function pickSideTab(state: ReturnType<Layout["get"]>, side: LayoutTab[]): LayoutTab | undefined {
-  const focused = side.find((tab) => tab.id === state.focusedTabId);
-  if (focused) return focused;
-  const order = state.panes.flatMap((pane) => pane.tabIds);
-  const rank = (tab: LayoutTab) => {
-    const index = order.indexOf(tab.id);
-    return index === -1 ? order.length + side.indexOf(tab) : index;
-  };
-  return [...side].sort((a, b) => rank(a) - rank(b))[0];
-}
+/** Tabs this client opened beside for a card: side-by-side readers, never the shared tab. */
+const openedBeside = new Set<string>();

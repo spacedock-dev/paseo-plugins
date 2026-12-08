@@ -103,11 +103,13 @@ describe("case 1: every workspace header shows a Spacedock Review button", () =>
   });
 });
 
-/** A layout with one main pane (the chat) and, optionally, open tabs. */
+/** A layout with one main pane (the chat) and, optionally, open tabs in a side pane beside it. */
 function fakeLayout(tabs: { id: string; panelId: string }[] = []) {
   let next = 1;
+  const side = { id: "side-1", kind: "main", tabIds: tabs.map((tab) => tab.id), activeTabId: null };
   return {
-    get: () => ({ panes: [{ id: "main-1", kind: "main", tabIds: [], activeTabId: null }], tabs }) as never,
+    get: () =>
+      ({ panes: [{ id: "main-1", kind: "main", tabIds: [], activeTabId: null }, ...(tabs.length ? [side] : [])], tabs }) as never,
     open: vi.fn(() => ({ tabId: `new-${next++}`, paneId: "main-1" })),
     focus: vi.fn(),
   };

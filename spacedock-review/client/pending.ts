@@ -33,7 +33,7 @@ export interface TabFollow {
 }
 
 const latest = new Map<string, ReviewRequest>();
-/** Each workspace's newest Home request, until the tab it names claims it. */
+/** Each workspace's newest Home request, until the tab it names claims it (claimRequest drops it). */
 const homeRequests = new Map<string, ReviewRequest>();
 const claimed = new Set<number>();
 const sharedTabs = new Map<string, number>();
@@ -61,10 +61,11 @@ export function requestHome(workspaceId: string, tabId: string): void {
   for (const listener of listeners) listener();
 }
 
-/** True for the first tab to claim a request. */
+/** True for the first tab to claim a request. A claimed Home request stops waiting for its tab. */
 export function claimRequest(id: number): boolean {
   if (claimed.has(id)) return false;
   claimed.add(id);
+  for (const [workspaceId, home] of homeRequests) if (home.id === id) homeRequests.delete(workspaceId);
   return true;
 }
 
@@ -103,7 +104,7 @@ export function usePendingReview(workspaceId: string, tabId?: string): ReviewReq
  */
 export function latestRequest(workspaceId: string, tabId?: string): ReviewRequest | null {
   const home = homeRequests.get(workspaceId);
-  if (home && tabId !== undefined && home.tabId === tabId && !claimed.has(home.id)) return home;
+  if (home && tabId !== undefined && home.tabId === tabId) return home;
   return latest.get(workspaceId) ?? null;
 }
 
