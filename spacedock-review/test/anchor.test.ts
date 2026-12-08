@@ -446,7 +446,7 @@ describe("a comment placed in a table is not also listed under a fence", () => {
     ["a closed code fence", "```\na\n```", "a\nb"],
     ["an unclosed code fence", "```\na", "a\n\nb"],
     ["a diagram", "```mermaid\na\n```", "a\nb"],
-  ])("a quote of %s that ends in the line break after it is listed under it", (_, fence, web) => {
+  ])("a saved exact ending in a line break is listed under %s", (_, fence, web) => {
     const blocks = splitBlocks(fence + "\n\nb");
     const comment = { quote: "a\n" };
     // In a closed fence, the quote's line break is the one between the blocks.
