@@ -449,6 +449,29 @@ describe("a refresh that changes the comments scrolls only to keep a passage bei
       render(true);
       return scrollTo.mock.calls.length;
     }],
+    ["(g) composer open, reader scrolled away, a card arrives below the passage", 0, () => {
+      rowOf(render(true), "Beta").tap();
+      type(render(true), "draft on beta");
+      const { scrollTo, scrollAway } = attach(render(true), { y: 300, height: 80 });
+      scrollAway(1000);
+      scrollTo.mockClear();
+      current = snapshotOf(document, [{ quote: "Gamma is here.", author: "Jo", mine: false, body: "on gamma" }]);
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
+    ["(h) composer open, reader scrolled away, a card above pushes the passage down", 0, () => {
+      rowOf(render(true), "Beta").tap();
+      type(render(true), "draft on beta");
+      const betaAt = { y: 300, height: 80 };
+      const { scrollTo, scrollAway } = attach(render(true), betaAt);
+      scrollAway(1000);
+      scrollTo.mockClear();
+      current = snapshotOf(document, [{ quote: "Alpha is here.", author: "Jo", mine: false, body: long }]);
+      // Beta lands out of view too (the view shows 1000..1400), so a reveal would scroll.
+      betaAt.y = 2200;
+      render(true);
+      return scrollTo.mock.calls.length;
+    }],
   ];
 
   it.each(states)("%s: scrolls %i times", (_name, expected, run) => {
