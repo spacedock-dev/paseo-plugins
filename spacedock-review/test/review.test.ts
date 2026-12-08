@@ -67,7 +67,7 @@ describe("isShareUrl: which origins count", () => {
   it("names the host and what counts in its refusal", () => {
     expect(notReviewOriginMessage("https://www.reddit.com/r/x")).toBe(
       "www.reddit.com is not a Spacedock Review service this computer knows. " +
-        "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo.",
+        "Only review.spacedock.md links, or links on a server this computer is paired with, open in Paseo.",
     );
   });
 });
