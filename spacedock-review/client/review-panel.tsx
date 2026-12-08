@@ -262,7 +262,7 @@ function Gutter({ look, count, selected, onPress }: { look: Look; count: number;
 export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: PluginWorkspacePanelProps) {
   const [tabState, setTabState] = useTabState(paseoTab, tabStateSchema, { history: [], shared: true, seen: 0 });
   const mountedAt = useRef(Date.now());
-  const requested = usePendingReview(workspaceId);
+  const requested = usePendingReview(workspaceId, paseoTab.id);
   useEffect(
     () => (tabState.shared ? registerSharedTab(workspaceId, paseoTab.id) : undefined),
     [tabState.shared, workspaceId, paseoTab.id],

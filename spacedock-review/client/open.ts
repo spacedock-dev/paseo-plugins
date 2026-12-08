@@ -1,7 +1,8 @@
-// Where a Review tab opens. A card, a link or /review opens the review in the side pane, as always;
-// the header button opens Home in a new tab of the workspace's main area.
+// Where a Review tab opens. A card, a link or /review opens the review in the side pane, as always
+// (with a Home tab open, the request names the side tab that must take it); the header button opens
+// Home in a new tab of the workspace's main area.
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { isOwnTab, isSharedTab, markOwnTab, requestHome, requestReview } from "./pending";
+import { isClaimed, isOwnTab, markOwnTab, requestHome, requestReview } from "./pending";
 
 export const PLUGIN_ID = "spacedock-review";
 export const REVIEW_PANEL_ID = "review";
@@ -24,8 +25,10 @@ export function openHome(layout: Layout, workspaceId: string): void {
 }
 
 /**
- * Opens a review in the side pane. With no Home tab open this is the call it always was; with one, the
- * review goes to another Review tab, or a new one beside, never to the Home tab.
+ * Opens a review in the side pane. With no Home tab open this is the call it always was. With one, the
+ * review goes to a Review tab in a side pane, never to the Home tab or to a tab moved into the center:
+ * the request names that tab, so only it takes the review. Of several side tabs, the focused one,
+ * else the first in pane order; with none, a new tab opens beside.
  */
 export function openReviewBeside(
   layout: Layout,
@@ -33,17 +36,40 @@ export function openReviewBeside(
   shareUrl: string,
   panelId: string = REVIEW_PANEL_ID,
 ): void {
-  requestReview(workspaceId, shareUrl);
+  const state = layout.get();
   const qualified = `${PLUGIN_ID}/${panelId}`;
-  const reviewTabs = layout.get().tabs.filter((tab) => tab.panelId === qualified);
+  const reviewTabs = state.tabs.filter((tab) => tab.panelId === qualified);
+  const openIds = new Set(state.tabs.map((tab) => tab.id));
+  for (const tabId of awaitingFirst.keys()) if (!openIds.has(tabId)) awaitingFirst.delete(tabId);
   if (!reviewTabs.some((tab) => isOwnTab(tab.id))) {
+    requestReview(workspaceId, shareUrl);
     layout.open({ panelId }, { placement: { type: "beside" } });
     return;
   }
-  // Focus the tab that takes the request: a shared tab when one is open (a side-by-side reader ignores
-  // the request then), otherwise the first other Review tab, which takes it as a shared tab would.
-  const others = reviewTabs.filter((tab) => !isOwnTab(tab.id));
-  const other = others.find((tab) => isSharedTab(tab.id)) ?? others[0];
-  if (other) layout.focus(other.id);
-  else layout.open({ panelId }, { placement: { type: "beside" }, intent: "new" });
+  // The center is the first main pane, where openHome puts Home. Side tabs are the Review tabs listed in
+  // the other visible main panes, in pane order: a tab in a hidden Explorer or shown over the workspace
+  // on a phone is not one, so a card never lands where it cannot be seen.
+  const sidePanes = state.panes.filter((pane) => pane.kind === "main").slice(1);
+  const review = new Set(reviewTabs.filter((tab) => !isOwnTab(tab.id)).map((tab) => tab.id));
+  const side = sidePanes.flatMap((pane) => pane.tabIds).filter((tabId) => review.has(tabId));
+  const target = side.find((tabId) => tabId === state.focusedTabId) ?? side[0];
+  if (!target) {
+    const { tabId } = layout.open({ panelId }, { placement: { type: "beside" }, intent: "new" });
+    awaitingFirst.set(tabId, requestReview(workspaceId, shareUrl, "new", tabId));
+    return;
+  }
+  // Named, so no other tab takes it. A tab opened beside for a card reads side by side ("new") until
+  // it has taken its first review; after that, and for any other tab, it keeps the role it has,
+  // persisted or not yet mounted ("shared"), even when it became the shared tab while Home was closed.
+  const pending = awaitingFirst.get(target);
+  if (pending !== undefined && isClaimed(pending)) awaitingFirst.delete(target);
+  if (awaitingFirst.has(target)) awaitingFirst.set(target, requestReview(workspaceId, shareUrl, "new", target));
+  else requestReview(workspaceId, shareUrl, "shared", target);
+  layout.focus(target);
 }
+
+/**
+ * Tabs this client opened beside for a card that have not taken a review yet, with the id of the
+ * latest request named to them. A closed tab is dropped on the next card.
+ */
+const awaitingFirst = new Map<string, number>();

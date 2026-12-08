@@ -103,11 +103,13 @@ describe("case 1: every workspace header shows a Spacedock Review button", () =>
   });
 });
 
-/** A layout with one main pane (the chat) and, optionally, open tabs. */
+/** A layout with one main pane (the chat) and, optionally, open tabs in a side pane beside it. */
 function fakeLayout(tabs: { id: string; panelId: string }[] = []) {
   let next = 1;
+  const side = { id: "side-1", kind: "main", tabIds: tabs.map((tab) => tab.id), activeTabId: null };
   return {
-    get: () => ({ panes: [{ id: "main-1", kind: "main", tabIds: [], activeTabId: null }], tabs }) as never,
+    get: () =>
+      ({ panes: [{ id: "main-1", kind: "main", tabIds: [], activeTabId: null }, ...(tabs.length ? [side] : [])], tabs }) as never,
     open: vi.fn(() => ({ tabId: `new-${next++}`, paneId: "main-1" })),
     focus: vi.fn(),
   };
@@ -229,13 +231,14 @@ describe("case 3: a card still opens its review in the side pane", () => {
     openReviewBeside(layout, "w-card-4", demo);
     expect(layout.focus).toHaveBeenCalledTimes(1);
     const focused = layout.focus.mock.calls[0][0];
-    expect(focused).toBe("t-shared");
+    // Neither side tab is focused, so the first in pane order (here, list order) is chosen: the reader.
+    expect(focused).toBe("t-reader");
     // What each tab does with the card's request: only the focused tab shows the card's review.
     const card = latestRequest("w-card-4");
     const reader: TabFollow = { history: ["https://review.spacedock.md/r/older"], shared: false, seen: 0 };
     const shared: TabFollow = { history: ["https://review.spacedock.md/r/older"], shared: true, seen: 0 };
-    expect(step(reader, card, 0, sharedTabCount("w-card-4"))).toBeNull();
-    expect(step(shared, card, 0, sharedTabCount("w-card-4"))?.history.at(-1)).toBe(demo);
+    expect(step(shared, card, 0, sharedTabCount("w-card-4"), "t-shared")).toBeNull();
+    expect(step(reader, card, 0, sharedTabCount("w-card-4"), "t-reader")?.history.at(-1)).toBe(demo);
     unregister();
   });
 
