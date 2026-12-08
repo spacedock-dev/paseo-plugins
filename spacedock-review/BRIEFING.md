@@ -33,16 +33,16 @@ Version 0.1.0 is anonymous only: you read and comment as a guest reviewer. The p
   ![Card, light, narrow](design/v0.2/card-light-narrow.png)
   ![Card, light, wide](design/v0.2/card-light-wide.png)
 
-- **Links and commands.** A share link in any chat message opens in the panel instead of the browser. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
+- **Links and commands.** A review link in a chat message opens in the panel instead of the browser, in an agent's message once it is complete and in yours. Two kinds of message are left as they are, so their links open the browser: a message of yours with an image attached, and a message that carries another plugin's ```ui or ```app block. `/review <share link>` opens any of them in the panel. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
 - **Deciding** is not in the plugin. The owner decides on Spacedock Review's signed-in page in a browser; the tab shows the decision at its next refresh. 0.1.0 has no Decide button and no pairing: no **Pair this computer** on Home, no pairing card, no `spacedock_review_pair` tool. The device key never decides (see OVERVIEW.md).
 
-Limits today: no sign-in, no pairing from Paseo (pair `rr` in a terminal with `rr pair`) and no deciding; Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block and one on a table takes a whole row, never a single cell or diagram label; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
+Limits today: no sign-in, no pairing from Paseo (pair `rr` in a terminal with `rr pair`) and no deciding; Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block; one on a table takes one row, and when that row's text repeats in the document, the rows above it are added until the quote is unique; never a single cell or diagram label; the tab shows a package's first file only, as Markdown, so a package's supporting files and HTML documents are read in the browser (the card's **Open in browser**); publishing needs the `rr` command on the daemon host, and the full comment list needs only `rr`'s stored device credential for that service.
 
 ## 3. Architecture
 
 **Front end.** React Native, built on `@getpaseo/plugin`. Documents render through Paseo's host Markdown, which also draws Mermaid. No Review Web code or UI library is reused. Colours and the mark come from Spacedock's brand tokens, the same ones Review Web uses.
 
-**Server half.** Node, running inside Paseo's daemon. Credentials never leave the daemon and are never logged.
+**Server half.** Node, running inside Paseo's daemon. The `rr` device credential never reaches the Paseo app or the chat, and is never logged. The daemon sends it, as a Bearer header, only to the Review service it belongs to.
 
 - **Reading and commenting** use the Room protocol as a guest, the same way a browser does: `POST /r/{s}` with `enter`, then submissions, each with `Origin`, the Room cookie and the CSRF header. Room sessions are kept in `~/.local/state/paseo-spacedock-review/sessions.json` (mode 600), so reopening a review resumes the same reviewer.
 - **The publisher's view** (every comment, the owner's decision) reads with the `rr` device credential: `GET /api/briefing/{b}/results`, then each `result.json`. Only a Resolution whose envelope says `owner: true` counts as the owner's decision.
@@ -85,6 +85,7 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **v0.0, pre-brand.** Paseo's own look, before any Spacedock Review styling. Its screenshots were not kept.
 - **v0.1, brand base.** Spacedock Review's accent and mark on top of Paseo's light and dark themes; amber headings, a thin top bar with the mark, status pills. Screens: [`design/v0.1/`](design/v0.1/).
 - **v0.2, roomier.** One spacing scale; wider margins, a 720 reading column, taller rows and bars, more room between passages. Screens: [`design/v0.2/`](design/v0.2/).
+- **v0.3, facts row.** The facts row (version, revision, sent) and link notices, as in Review Web. Screens: [`design/v0.3/`](design/v0.3/).
 
 ## 5. Open decisions
 
@@ -93,8 +94,8 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 
 ## 6. What's next
 
-1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, and CI (lint, 465 unit tests including a credential-leak test, a package check).
-2. **Reading parity with Review Web.** A full facts row (version, rev, sent time, status), a file switcher for packages with several files, and expiry shown in the tab.
+1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, the facts row (version, rev, sent time) beside the status pill, and CI (lint, 465 unit tests including a credential-leak test, a package check).
+2. **Reading parity with Review Web.** A file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
 4. **Sign in and comment as yourself.** Turns pairing in the plugin on: pair this computer from the Review tab or a card in the chat, sharing `rr`'s credential file. The code is built and ships switched off in 0.1.0.
 5. **Publish and decide as yourself.** Turns the owner's **Decide on the page** button on.

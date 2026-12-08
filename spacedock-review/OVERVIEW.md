@@ -51,10 +51,10 @@ Only the daemon side of the plugin uses the network or the disk; the tab talks t
 
 ## Setup and limits
 
-- Publishing and the full comment list need `rr` (subspace-relay-client) on the daemon host. Reading and commenting on `review.spacedock.md` need only the share link; on another Review server they also need `rr` on the daemon host to be paired with it.
+- Publishing needs the `rr` command (subspace-relay-client) on the daemon host. The full comment list needs only `rr`'s stored device credential for that Review service (in `~/.local/state/subspace/relay/`), not the `rr` command. Reading and commenting on `review.spacedock.md` need only the share link; on another Review server they also need `rr` on the daemon host to be paired with it.
 - Requires Paseo 0.19.1 or later.
 - Home lists only this computer's reviews. Reviews published from your other computers appear once Spacedock Review offers an account list to paired devices.
-- A comment on a Mermaid diagram or code block quotes its whole source; one on a table quotes one row, its cells joined by spaces. A quote the web page cannot find exactly once is sent with the warning "This comment will not be placed on the web page"; a quote over 4000 characters is refused. A single table cell, or a label inside a diagram, cannot be picked yet.
+- A comment on a Mermaid diagram or code block quotes its whole source; one on a table quotes one row, its cells joined by spaces; when that row's text repeats in the document, the rows above it are added, one at a time, until the quote is unique (up to the table's first row and 4000 characters). A quote the web page cannot find exactly once is sent with the warning "This comment will not be placed on the web page"; a quote over 4000 characters is refused. A single table cell, or a label inside a diagram, cannot be picked yet.
 - To make the link open the panel, the plugin draws messages that hold a review link itself. Paseo has no hook on link presses inside its own Markdown. Messages that also carry another plugin's ```ui or ```app blocks are left to that plugin: their review links open the browser, and `/review <link>` opens the panel.
 - Document text, comments and names come from the Review service and are shown as data.
 
