@@ -1,4 +1,4 @@
-import { MAX_QUOTE_LENGTH } from "../shared/review";
+import { isBlankQuote, MAX_QUOTE_LENGTH } from "../shared/review";
 import { HTML_ENTITIES } from "./html-entities";
 
 // Splits a Markdown document into top-level blocks that can each take a comment, and builds the
@@ -12,6 +12,11 @@ export interface DocBlock {
   heading: string | null;
   /** For a fence: whether a closing fence line ends it (false when it runs to the end). */
   closed?: boolean;
+  /**
+   * On the document's last block: the source ends in a line break, so Web's text keeps the one after
+   * it, unless the block is a fence, which Web renders with no line break after it.
+   */
+  lastLineEnded?: boolean;
 }
 
 export function splitBlocks(markdown: string): DocBlock[] {
@@ -73,6 +78,7 @@ export function splitBlocks(markdown: string): DocBlock[] {
     current.push(line);
   }
   flush(fence ? false : undefined);
+  if (blocks.length > 0 && markdown.endsWith("\n")) blocks[blocks.length - 1].lastLineEnded = true;
   return blocks;
 }
 
@@ -109,7 +115,8 @@ export function defaultQuote(block: DocBlock): string {
 //
 // Review Web places a comment by finding its quote (a TextQuoteSelector's `exact`) in the text of the
 // rendered page: every block element starts a new line, a table row is its cells joined by one space,
-// a diagram is its Mermaid source, and any whitespace run equals any other. A comment is placed only
+// a diagram is its Mermaid source, and a run of spaces, tabs and line breaks equals any other such run
+// (other whitespace, such as a no-break space, is an ordinary character). A comment is placed only
 // when its quote occurs exactly once. The functions below model that text from the Markdown so the
 // panel can pick a quote Web will place, and warn when it will not.
 
@@ -183,12 +190,23 @@ export function inlineText(source: string): string {
   );
 }
 
-/** One table row's cells, split on unescaped pipes, each as the reader sees it. */
+/**
+ * One table row's cells, split on unescaped pipes, each as the reader sees it. A cell's padding in the
+ * source is trimmed before its inline Markdown is read, as markdown-it does, so whitespace that comes
+ * from a character reference (`&nbsp;`, `&#9;`) stays. A cell left with only spaces, tabs or line
+ * breaks shows nothing in Web's text, which drops such a run after a separator. Web drops it per text
+ * node, so a decoded tab or space that is a whole text node of its own (`&#9;**b**`) is gone on Web
+ * but kept here. This text thus keeps some whitespace that Web drops between text nodes, and a quote
+ * that starts or ends on that whitespace can be counted differently.
+ */
 function rowCells(line: string): string[] {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
-  return row.split(/(?<!\\)\|/).map((cell) => inlineText(cell.trim().replace(/\\\|/g, "|")).trim());
+  return row.split(/(?<!\\)\|/).map((cell) => {
+    const text = inlineText(cell.trim().replace(/\\\|/g, "|"));
+    return /^[ \t\n\r\f]*$/.test(text) ? "" : text;
+  });
 }
 
 const rowsCache = new WeakMap<DocBlock, string[]>();
@@ -236,12 +254,30 @@ export function blockText(block: DocBlock): string {
   const cached = textCache.get(block);
   if (cached !== undefined) return cached;
   const text =
-    block.kind === "table" ? tableRows(block).join("\n") : isFence(block) ? fenceBody(block) : proseText(block.source);
+    block.kind === "table"
+      ? tableText(tableRows(block))
+      : isFence(block)
+        ? fenceBody(block)
+        : proseText(block.source);
   textCache.set(block, text);
   return text;
 }
 
 const isFence = (block: DocBlock) => block.kind === "mermaid" || block.kind === "code";
+
+/**
+ * Rows as Web's text has them: a row with no text (an empty one-cell row) adds nothing, and a row
+ * starts a new line only when the text before it does not already end in one (a decoded `&#10;`).
+ */
+function tableText(rows: string[]): string {
+  let text = "";
+  for (const row of rows) {
+    if (row === "") continue;
+    if (text !== "" && !text.endsWith("\n")) text += "\n";
+    text += row;
+  }
+  return text;
+}
 
 const isSpace = (c: string | undefined) => c === " " || c === "\t" || c === "\n";
 const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
@@ -253,6 +289,8 @@ interface AnchorModel {
   collapsed: string;
   /** Where each block's text starts and ends in `collapsed`. */
   spans: Map<DocBlock, { start: number; end: number }>;
+  /** Where each block's text starts in `text`. */
+  starts: Map<DocBlock, number>;
 }
 const models = new WeakMap<DocBlock[], AnchorModel>();
 
@@ -262,25 +300,49 @@ function anchorModel(blocks: DocBlock[]): AnchorModel {
   let text = "";
   let collapsed = "";
   const spans = new Map<DocBlock, { start: number; end: number }>();
-  for (const block of blocks) {
-    // Each block starts a new line; one that already ends in a newline gets no second one.
+  const textStarts = new Map<DocBlock, number>();
+  // Web ends each block with a line break, unless the text is empty or already ends in one.
+  let breakAt = -1;
+  let collapsedBreakAt = -1;
+  const breakLine = () => {
     if (text !== "" && !text.endsWith("\n")) {
       text += "\n";
-      if (!collapsed.endsWith(" ")) collapsed += " ";
+      breakAt = text.length;
+      if (!collapsed.endsWith(" ")) {
+        collapsed += " ";
+        collapsedBreakAt = collapsed.length;
+      }
     }
+  };
+  for (const block of blocks) {
     const part = blockText(block);
+    textStarts.set(block, text.length);
     text += part;
     let piece = collapse(part);
     if (collapsed.endsWith(" ") && piece.startsWith(" ")) piece = piece.slice(1);
     spans.set(block, { start: collapsed.length, end: collapsed.length + piece.length });
     collapsed += piece;
+    breakLine();
   }
-  const model = { text, collapsed, spans };
+  // When the text ends in a break Web added, Web takes it back unless the source ends in a line break
+  // and the last block is not a fence, which Web renders with no line break after it. A block with no
+  // text (an empty fence) adds none, so the break before it is the one taken back. A fence body's own
+  // last line break is text, and stays.
+  const last = blocks[blocks.length - 1];
+  if (breakAt === text.length && !(last?.lastLineEnded && !isFence(last))) {
+    text = text.slice(0, -1);
+    if (collapsedBreakAt === collapsed.length) collapsed = collapsed.slice(0, -1);
+  }
+  const model = { text, collapsed, spans, starts: textStarts };
   models.set(blocks, model);
   return model;
 }
 
-/** The whole document's text as Review Web anchors comments in it: each block starts a new line. */
+/**
+ * The whole document's text as Review Web anchors comments in it: each block starts a new line. The
+ * text ends in a line break Web added only when the source ends in one and the last block is not a
+ * fence; text that ends in a line break of its own (a fence body's last blank line) keeps it.
+ */
 export function anchorText(blocks: DocBlock[]): string {
   return anchorModel(blocks).text;
 }
@@ -366,9 +428,10 @@ export interface Quote {
  * row itself; each row added only checks the places still left.
  */
 export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quote {
-  const rows = tableRows(block).map((text) => text.trim());
+  // Only the separators at a row's edges go; a no-break space or other character there is text.
+  const rows = tableRows(block).map(trimSeparators);
   const alone = rows[row] ?? "";
-  if (!alone) return emptyRowQuote(blocks, rows, row);
+  if (!alone) return emptyRowQuote(blocks, block, rows, row);
   const { collapsed } = anchorModel(blocks);
   let exact = alone;
   let candidates = starts(collapsed, collapse(alone));
@@ -390,19 +453,36 @@ export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quot
   return { exact: alone, placed: false };
 }
 
+const trimSeparators = (text: string) => text.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+
 /**
  * An empty row has no text of its own to quote. It is quoted as the rows above it followed by the
- * line break that ends them, widened upwards like any repeated row until that occurs once.
+ * line break that ends them, widened upwards like any repeated row until that occurs once, and only
+ * where that break really follows the row above it: Web drops the break after a document's last line
+ * when the source does not end in one, so an empty row there has nothing to anchor to. Its quote then
+ * is the first one Web does not find exactly once, so the panel warns that it will not be placed; a
+ * single match somewhere else in the document is not this row. When no quote works the quote is
+ * empty, and an empty quote cannot be sent.
  */
-function emptyRowQuote(blocks: DocBlock[], rows: string[], row: number): Quote {
+function emptyRowQuote(blocks: DocBlock[], block: DocBlock, rows: string[], row: number): Quote {
   const model = anchorModel(blocks);
+  const raw = tableRows(block);
+  let last = row - 1;
+  while (last >= 0 && !rows[last]) last -= 1;
+  if (last < 0) return { exact: "", placed: false };
+  // Where the text of the row above ends in Web's text: a line break must follow it there.
+  let end = model.starts.get(block) ?? 0;
+  end += tableText(raw.slice(0, last + 1)).replace(/[ \t\n]+$/, "").length;
+  const ended = isSpace(model.text[end]);
   let above = "";
-  for (let top = row - 1; top >= 0; top -= 1) {
+  for (let top = last; top >= 0; top -= 1) {
     if (!rows[top]) continue;
     above = above ? `${rows[top]}\n${above}` : rows[top];
     const exact = `${above}\n`;
     if (exact.length > MAX_QUOTE_LENGTH) break;
-    if (countIn(model, exact) === 1) return { exact, placed: true };
+    const once = countIn(model, exact) === 1;
+    if (ended && once) return { exact, placed: true };
+    if (!ended && !once) return { exact, placed: false };
   }
   return { exact: "", placed: false };
 }
@@ -414,8 +494,8 @@ export function isPlaced(blocks: DocBlock[], exact: string): boolean {
 
 /**
  * The exact quote sent for a comment on `block`. A diagram, code or table quote goes as written, its
- * whitespace included (an empty row's quote ends in the line break that marks it); a heading's or
- * paragraph's quote loses the whitespace around it.
+ * whitespace included (an empty row's quote, when it has one, ends in the line break after the row
+ * above it); a heading's or paragraph's quote loses the whitespace around it.
  */
 export function sentQuote(block: DocBlock, quote: string): string {
   return isFence(block) || block.kind === "table" ? quote : quote.trim();
@@ -430,7 +510,7 @@ export function quoteProblem(blocks: DocBlock[], block: DocBlock, quote: string)
   // Measured on exactly what is sent.
   const exact = sentQuote(block, quote);
   if (exact.length > MAX_QUOTE_LENGTH) return "too-long";
-  if (!exact.trim() || (block.kind !== "table" && !isFence(block))) return null;
+  if (isBlankQuote(exact) || (block.kind !== "table" && !isFence(block))) return null;
   return isPlaced(blocks, exact) ? null : "not-placed";
 }
 
@@ -448,13 +528,14 @@ export function commentsByBlock<C extends { quote: string | null }>(blocks: DocB
   for (const comment of comments) {
     // The saved exact is matched as saved: its own whitespace can be what makes it unique.
     const exact = comment.quote ?? "";
-    const quote = exact.trim();
+    // Only spaces, tabs and line breaks are trimmed, as in isBlankQuote: a no-break space is text.
+    const quote = trimSeparators(exact);
     if (!quote) continue;
     const found = matchesIn(model, exact);
     const only = Array.isArray(found) && found.length === 1 ? found[0] : null;
     // A trailing whitespace run may match the line break after the block; it does not count as outside.
-    const reach = collapse(exact).trimEnd().length;
-    const lead = collapse(exact).length - collapse(exact).trimStart().length;
+    const reach = collapse(exact).replace(/ $/, "").length;
+    const lead = collapse(exact).length - collapse(exact).replace(/^ /, "").length;
     const wanted = collapse(quote).trim();
     const inside = (block: DocBlock) => {
       const span = model.spans.get(block);
