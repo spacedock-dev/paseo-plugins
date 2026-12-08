@@ -6,9 +6,11 @@
 
 ## 1. What it is and for whom
 
-Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. It is for people who run coding agents in Paseo and get their plans and reports back as Spacedock Review briefings: you read, comment and follow the decision in the same window as the agent that asked.
+Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. It is for people who run coding agents in Paseo and get their plans and reports back as Spacedock Review briefings: you read, comment and see the decision state in the same window as the agent that asked.
 
 It works on Paseo desktop, web and phones, and follows Paseo's light or dark theme with Spacedock Review's yellow and mark.
+
+Version 0.1.0 is anonymous only: you read and comment as a guest reviewer. The plugin does not sign in, pair this computer or decide. Pairing and the owner's Decide button are built but ship switched off, behind one switch in `shared/features.ts`.
 
 ## 2. What works today
 
@@ -31,16 +33,16 @@ It works on Paseo desktop, web and phones, and follows Paseo's light or dark the
   ![Card, light, narrow](design/v0.2/card-light-narrow.png)
   ![Card, light, wide](design/v0.2/card-light-wide.png)
 
-- **Links and commands.** A share link in any chat message opens in the panel instead of the browser. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
-- **Deciding** happens on the signed-in page. For a review this computer published, **Decide on the page** opens the owner's decision link (`#decide`) at Spacedock Review's Finish step, with nothing chosen; the tab shows the decision at its next refresh. Readers see who decides instead. The device key never decides (see OVERVIEW.md).
+- **Links and commands.** A review link in a chat message opens in the panel instead of the browser, in an agent's message once it is complete and in yours. Two kinds of message are left as they are, so their links open the browser: a message of yours with an image attached, and a message that carries another plugin's ```ui or ```app block. `/review <share link>` opens any of them in the panel. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
+- **Deciding** is not in the plugin. The owner decides on Spacedock Review's signed-in page in a browser; the tab shows the decision at its next refresh. 0.1.0 has no Decide button and no pairing: no **Pair this computer** on Home, no pairing card, no `spacedock_review_pair` tool. The device key never decides (see OVERVIEW.md).
 
-Limits today: Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block and one on a table takes a whole row, never a single cell or diagram label; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
+Limits today: no sign-in, no pairing from Paseo (pair `rr` in a terminal with `rr pair`) and no deciding; Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block; one on a table takes one row, and when that row's text repeats in the document, the rows above it are added until the quote is unique; never a single cell or diagram label; the tab shows the package's designated briefing document only, as Markdown, so a package's supporting files and HTML documents are read in the browser (the card's **Open in browser**); publishing needs the `rr` command on the daemon host, and the full comment list needs only `rr`'s stored device credential for that service.
 
 ## 3. Architecture
 
 **Front end.** React Native, built on `@getpaseo/plugin`. Documents render through Paseo's host Markdown, which also draws Mermaid. No Review Web code or UI library is reused. Colours and the mark come from Spacedock's brand tokens, the same ones Review Web uses.
 
-**Server half.** Node, running inside Paseo's daemon. Credentials never leave the daemon and are never logged.
+**Server half.** Node, running inside Paseo's daemon. The `rr` device credential never reaches the Paseo app or the chat, and is never logged. The daemon sends it, as a Bearer header, only to the Review service it belongs to.
 
 - **Reading and commenting** use the Room protocol as a guest, the same way a browser does: `POST /r/{s}` with `enter`, then submissions, each with `Origin`, the Room cookie and the CSRF header. Room sessions are kept in `~/.local/state/paseo-spacedock-review/sessions.json` (mode 600), so reopening a review resumes the same reviewer.
 - **The publisher's view** (every comment, the owner's decision) reads with the `rr` device credential: `GET /api/briefing/{b}/results`, then each `result.json`. Only a Resolution whose envelope says `owner: true` counts as the owner's decision.
@@ -64,7 +66,7 @@ flowchart LR
     RES["GET /api/briefing/{b}/results<br/>+ result.json"]
     LIST["GET /api/briefings"]
   end
-  Browser["Signed-in browser<br/>(decide)"]
+  Browser["Signed-in browser<br/>(owner decides)"]
   UI <--> S
   S <--> ST
   S --> ROOM
@@ -72,7 +74,7 @@ flowchart LR
   S -- device credential --> LIST
   S -- runs rr publish --> RR
   S -. reads titles .-> RR
-  UI -. Decide on the page .-> Browser
+  UI -. Open in browser .-> Browser
   Browser --> ROOM
 ```
 
@@ -83,19 +85,21 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **v0.0, pre-brand.** Paseo's own look, before any Spacedock Review styling. Its screenshots were not kept.
 - **v0.1, brand base.** Spacedock Review's accent and mark on top of Paseo's light and dark themes; amber headings, a thin top bar with the mark, status pills. Screens: [`design/v0.1/`](design/v0.1/).
 - **v0.2, roomier.** One spacing scale; wider margins, a 720 reading column, taller rows and bars, more room between passages. Screens: [`design/v0.2/`](design/v0.2/).
+- **v0.3, facts row.** The facts row (version, revision, sent) and link notices, as in Review Web. Screens: [`design/v0.3/`](design/v0.3/).
 
 ## 5. Open decisions
 
 - **Account list rows.** When Spacedock Review offers paired devices an account list, whether its rows carry the share path (so a row opens directly) or only the title and time.
-- **Pairing in the plugin.** Who sets `agent_name` and `controller` when the plugin pairs the computer itself. The plugin does not invent them.
+- **Pairing in the plugin** (switched off in 0.1.0). Who sets `agent_name` and `controller` when the plugin pairs the computer itself. The plugin does not invent them.
 
 ## 6. What's next
 
-1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, and CI (lint, 132 unit tests including a credential-leak test, a package check).
-2. **Reading parity with Review Web.** A full facts row (version, rev, sent time, status), a file switcher for packages with several files, and expiry shown in the tab.
+1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, the facts row (version, rev, sent time) beside the status pill, and CI (lint, 465 unit tests including a credential-leak test, a package check).
+2. **Reading parity with Review Web.** A file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
-4. **Pairing in the plugin.** Pair this computer from the Review tab (link and code shown together), sharing `rr`'s credential file. Works on today's Review service, with the account email until the service drops that requirement.
-5. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
+4. **Sign in and comment as yourself.** Separate work that is not built yet. Comments still go in as a guest reviewer through the Room session, and pairing does not change that. The pairing UI (from the Review tab or a card in the chat, sharing `rr`'s credential file) and the owner's **Decide on the page** button are already built. They ship switched off in 0.1.0, and setting the one switch in `shared/features.ts` turns both back on together. The switch alone signs no comment in your name.
+5. **Publish and decide as yourself.** Publishing and deciding under your own account. Today **Decide on the page** only opens the owner's signed-in page in the browser; the plugin itself never decides.
+6. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
 
 ## 7. Changelog
 
@@ -105,3 +109,4 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **2026-12-06** One shared Review tab with Back, Home and Refresh.
 - **2026-12-06** Brand base (v0.1): Spacedock Review's look on Paseo's theme, with its mark and colours.
 - **2026-12-06** Roomier layout (v0.2). CI runs typecheck, lint, unit tests and a package check; error messages no longer echo credentials a server sends back.
+- **2026-12-08** 0.1.0 is anonymous only: pairing and **Decide on the page** ship switched off behind one switch.

@@ -20,6 +20,7 @@ import {
 } from "../shared/review";
 import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
+import { PAIRING_AND_DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
@@ -103,6 +104,16 @@ function DecisionPill({ look, snapshot }: { look: Look; snapshot: ReviewSnapshot
       tone={decision === "approve" ? "good" : "bad"}
       dot
     />
+  );
+}
+
+/** The decision pill and, with deciding on, the owner's "Decide on the page" or a reader's notice. */
+export function DecisionRow({ look, snapshot, open }: { look: Look; snapshot: ReviewSnapshot; open(url: string): void }) {
+  return (
+    <>
+      <DecisionPill look={look} snapshot={snapshot} />
+      {PAIRING_AND_DECIDING ? <DecideControl look={look} snapshot={snapshot} open={open} /> : null}
+    </>
   );
 }
 
@@ -509,8 +520,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
             <View
               style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap" }}
             >
-              <DecisionPill look={look} snapshot={snapshot} />
-              <DecideControl look={look} snapshot={snapshot} open={(url) => void openExternalUrl(url)} />
+              <DecisionRow look={look} snapshot={snapshot} open={(url) => void openExternalUrl(url)} />
             </View>
             <Facts look={look} snapshot={snapshot} />
             <View
