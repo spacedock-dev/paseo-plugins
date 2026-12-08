@@ -193,6 +193,11 @@ export const openReviewRpc = defineRpc({
 
 /** The longest quote Review takes, in UTF-16 units as Review counts them. */
 export const MAX_QUOTE_LENGTH = 4000;
+/**
+ * A quote with nothing to find: only spaces, tabs and line breaks, the whitespace Review Web's matcher
+ * treats as equal. Any other character, a no-break space included, is text Web can find.
+ */
+export const isBlankQuote = (quote: string) => !/[^ \t\n]/.test(quote);
 export const QUOTE_TOO_LONG = `This quote is longer than ${MAX_QUOTE_LENGTH} characters, which Review does not take. Trim it to the part you mean.`;
 
 export const commentRpc = defineRpc({

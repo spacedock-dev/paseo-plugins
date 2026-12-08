@@ -12,6 +12,7 @@ import { type LayoutChangeEvent, type ScrollView as NativeScrollView, Pressable,
 import { z } from "zod";
 import {
   commentRpc,
+  isBlankQuote,
   openReviewRpc,
   QUOTE_TOO_LONG,
   refusalOfMessage,
@@ -671,7 +672,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 label={comment.isPending ? "Sending…" : "Send"}
                 icon="Send"
                 primary
-                disabled={comment.isPending || !body.trim() || !quote.trim() || quoteTooLong}
+                disabled={comment.isPending || !body.trim() || isBlankQuote(sentQuote(selected, quote)) || quoteTooLong}
                 onPress={() => comment.mutate({ key: selected.key, quote: sentQuote(selected, quote) })}
               />
             </View>

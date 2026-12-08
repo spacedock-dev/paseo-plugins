@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { anchorText, quoteMatchCount, quoteProblem, rowQuote, sentQuote, splitBlocks } from "../client/blocks";
+import { describe, expect, it, vi } from "vitest";
+import { anchorText, fenceBody, quoteMatchCount, quoteProblem, rowQuote, sentQuote, splitBlocks } from "../client/blocks";
+import { isBlankQuote } from "../shared/review";
+import { enterAnswer, json, mockFetch, roomCookie, SHARE, tempState } from "./helpers";
 
 // Each expected text below is Review Web's: its Markdown renderer's output read the way Web reads a
 // page's text for anchoring, and each count is how many times Web's quote matcher finds the quote.
@@ -44,15 +46,35 @@ describe("a table cell's text is Web's", () => {
     });
   }
 
-  it("a row of only a no-break space takes the row above, so its quote is not blank", () => {
+  it("a row of only a no-break space is quoted as that character, which Web finds once", () => {
     const blocks = splitBlocks("|h|\n|-|\n|a|\n|&nbsp;|");
     const web = `h\na\n${NBSP}`;
     expect(anchorText(blocks)).toBe(web);
     const quote = rowQuote(blocks, blocks[0], 2);
-    expect(quote).toEqual({ exact: `a\n${NBSP}`, placed: true });
-    expect(quote.exact.trim()).not.toBe("");
+    expect(quote).toEqual({ exact: NBSP, placed: true });
     expect(quoteMatchCount(web, quote.exact)).toBe(1);
     expect(quoteProblem(blocks, blocks[0], quote.exact)).toBeNull();
+  });
+
+  it("a header of only a no-break space is placed and can be sent", () => {
+    const blocks = splitBlocks("|&nbsp;|\n|-|\n|a|");
+    const web = `${NBSP}\na`;
+    expect(anchorText(blocks)).toBe(web);
+    const quote = rowQuote(blocks, blocks[0], 0);
+    expect(quote).toEqual({ exact: NBSP, placed: true });
+    expect(quoteMatchCount(web, quote.exact)).toBe(1);
+    const exact = sentQuote(blocks[0], quote.exact);
+    expect(quoteProblem(blocks, blocks[0], exact)).toBeNull();
+    // The panel's Send and the server take a quote unless it is only spaces, tabs and line breaks.
+    expect(isBlankQuote(exact)).toBe(false);
+  });
+
+  it("a decoded line break at the end of a row adds no second line break", () => {
+    const blocks = splitBlocks("|h|\n|-|\n|a&#10;|\n|b|");
+    const web = "h\na\nb";
+    expect(anchorText(blocks)).toBe(web);
+    expect(rowQuote(blocks, blocks[0], 1)).toEqual({ exact: "a", placed: true });
+    expect(quoteMatchCount(web, "a")).toBe(1);
   });
 });
 
@@ -104,5 +126,71 @@ describe("an empty row's quote ends at that row", () => {
     expect(quote).toEqual({ exact: "h\na\n", placed: false });
     expect(quoteMatchCount(web, quote.exact)).toBe(0);
     expect(quoteProblem(blocks, blocks[1], quote.exact)).toBe("not-placed");
+  });
+});
+
+describe("the end of the document", () => {
+  it("has no line break after a fence, even when the source ends in one", () => {
+    for (const info of ["", "mermaid"]) {
+      const blocks = splitBlocks(`~~~${info}\na\n\n~~~\n\n~~~\na\n~~~\n`);
+      const web = "a\na";
+      expect(anchorText(blocks)).toBe(web);
+      // The first fence's whole body is "a\n": Web finds it once, so it is placed.
+      const exact = fenceBody(blocks[0]);
+      expect(exact).toBe("a\n");
+      expect(quoteMatchCount(web, exact)).toBe(1);
+      expect(quoteProblem(blocks, blocks[0], exact)).toBeNull();
+    }
+  });
+
+  it("counts a paragraph's \"a\\n\" once before a final fence", () => {
+    const blocks = splitBlocks("a\n\n~~~\na\n~~~\n");
+    expect(anchorText(blocks)).toBe("a\na");
+    expect(quoteMatchCount(anchorText(blocks), "a\n")).toBe(1);
+  });
+
+  it("keeps a fence body's own last line break with no final line break in the source", () => {
+    expect(anchorText(splitBlocks("~~~\na\n\n~~~"))).toBe("a\n");
+  });
+
+  it("keeps the final line break after a paragraph, heading, list or table", () => {
+    expect(anchorText(splitBlocks("p\n"))).toBe("p\n");
+    expect(anchorText(splitBlocks("# h\n"))).toBe("h\n");
+    expect(anchorText(splitBlocks("- x\n"))).toBe("x\n");
+    expect(anchorText(splitBlocks("|h|\n|-|\n|a|\n"))).toBe("h\na\n");
+    // So a fence body "a\n" before a final paragraph "a" occurs twice, as on Web.
+    const blocks = splitBlocks("~~~\na\n\n~~~\n\na\n");
+    expect(anchorText(blocks)).toBe("a\na\n");
+    expect(quoteMatchCount(anchorText(blocks), "a\n")).toBe(2);
+    expect(quoteProblem(blocks, blocks[0], "a\n")).toBe("not-placed");
+  });
+});
+
+describe("a blank quote", () => {
+  it("is only spaces, tabs and line breaks; a no-break space is text", () => {
+    expect(isBlankQuote("")).toBe(true);
+    expect(isBlankQuote(" \t\n")).toBe(true);
+    expect(isBlankQuote(NBSP)).toBe(false);
+  });
+
+  it("the server sends a no-break-space quote and refuses a blank one", async () => {
+    const state = await tempState();
+    try {
+      vi.resetModules();
+      const { postComment } = await import("../server/relay");
+      const calls = mockFetch((call) =>
+        (call.body as { action?: string }).action === "enter"
+          ? json(enterAnswer(), { cookies: [roomCookie("c")] })
+          : json({ resultId: "result:1" }),
+      );
+      await expect(
+        postComment({ shareUrl: SHARE, briefingId: "briefing:abc123", quote: " \n", body: "Hm.", name: "" }),
+      ).rejects.toThrow("A comment needs a quote from the document.");
+      await postComment({ shareUrl: SHARE, briefingId: "briefing:abc123", quote: NBSP, body: "Hm.", name: "" });
+      const annotation = JSON.parse((calls[1].body as { review: string }).review);
+      expect(annotation.selectors).toEqual([{ type: "TextQuoteSelector", exact: NBSP }]);
+    } finally {
+      await state.cleanup();
+    }
   });
 });

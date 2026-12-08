@@ -1,4 +1,4 @@
-import { MAX_QUOTE_LENGTH } from "../shared/review";
+import { isBlankQuote, MAX_QUOTE_LENGTH } from "../shared/review";
 import { HTML_ENTITIES } from "./html-entities";
 
 // Splits a Markdown document into top-level blocks that can each take a comment, and builds the
@@ -191,7 +191,9 @@ export function inlineText(source: string): string {
  * One table row's cells, split on unescaped pipes, each as the reader sees it. A cell's padding in the
  * source is trimmed before its inline Markdown is read, as markdown-it does, so whitespace that comes
  * from a character reference (`&nbsp;`, `&#9;`) stays. A cell left with only spaces, tabs or line
- * breaks shows nothing in Web's text, which drops such a run after a separator.
+ * breaks shows nothing in Web's text, which drops such a run after a separator. Web drops it per text
+ * node, so a decoded tab or space that is a whole text node of its own (`&#9;**b**`) is gone on Web
+ * but kept here; it sits right after a separator, so the quote matches the same places either way.
  */
 function rowCells(line: string): string[] {
   let row = line.trim();
@@ -247,12 +249,9 @@ const textCache = new WeakMap<DocBlock, string>();
 export function blockText(block: DocBlock): string {
   const cached = textCache.get(block);
   if (cached !== undefined) return cached;
-  // A row with no text (an empty one-cell row) adds no line: Web starts a line only after text.
   const text =
     block.kind === "table"
-      ? tableRows(block)
-          .filter((row) => row !== "")
-          .join("\n")
+      ? tableText(tableRows(block))
       : isFence(block)
         ? fenceBody(block)
         : proseText(block.source);
@@ -261,6 +260,20 @@ export function blockText(block: DocBlock): string {
 }
 
 const isFence = (block: DocBlock) => block.kind === "mermaid" || block.kind === "code";
+
+/**
+ * Rows as Web's text has them: a row with no text (an empty one-cell row) adds nothing, and a row
+ * starts a new line only when the text before it does not already end in one (a decoded `&#10;`).
+ */
+function tableText(rows: string[]): string {
+  let text = "";
+  for (const row of rows) {
+    if (row === "") continue;
+    if (text !== "" && !text.endsWith("\n")) text += "\n";
+    text += row;
+  }
+  return text;
+}
 
 const isSpace = (c: string | undefined) => c === " " || c === "\t" || c === "\n";
 const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
@@ -301,16 +314,19 @@ function anchorModel(blocks: DocBlock[]): AnchorModel {
     spans.set(block, { start: collapsed.length, end: collapsed.length + piece.length });
     collapsed += piece;
   }
-  // The break after the last block stays only when the source ends in a line break.
-  if (blocks[blocks.length - 1]?.lastLineEnded) breakLine();
+  // The break after the last block stays only when the source ends in a line break, and never after a
+  // fence: Web renders one with no line break after it. A fence body's own last line break stays.
+  const last = blocks[blocks.length - 1];
+  if (last?.lastLineEnded && !isFence(last)) breakLine();
   const model = { text, collapsed, spans, starts: textStarts };
   models.set(blocks, model);
   return model;
 }
 
 /**
- * The whole document's text as Review Web anchors comments in it: each block starts a new line, and
- * the document ends in a line break only when its source does.
+ * The whole document's text as Review Web anchors comments in it: each block starts a new line. After
+ * the last block there is a line break only when the source ends in one and that block is not a
+ * fence; text that ends in a line break of its own (a fence body's last blank line) keeps it.
  */
 export function anchorText(blocks: DocBlock[]): string {
   return anchorModel(blocks).text;
@@ -405,8 +421,7 @@ export function rowQuote(blocks: DocBlock[], block: DocBlock, row: number): Quot
   let exact = alone;
   let candidates = starts(collapsed, collapse(alone));
   for (let top = row; ; top -= 1) {
-    // A quote of only no-break spaces cannot be sent, so it takes the rows above like a repeated one.
-    if (candidates.length === 1 && exact.trim()) return { exact, placed: true };
+    if (candidates.length === 1) return { exact, placed: true };
     if (candidates.length === 0 || top === 0) break;
     const above = rows[top - 1];
     const next = above ? `${above}\n${exact}` : exact;
@@ -431,7 +446,8 @@ const trimSeparators = (text: string) => text.replace(/^[ \t\n]+|[ \t\n]+$/g, ""
  * where that break really follows the row above it: Web drops the break after a document's last line
  * when the source does not end in one, so an empty row there has nothing to anchor to. Its quote then
  * is the first one Web does not find exactly once, so the panel warns that it will not be placed; a
- * single match somewhere else in the document is not this row.
+ * single match somewhere else in the document is not this row. When no quote works the quote is
+ * empty, and an empty quote cannot be sent.
  */
 function emptyRowQuote(blocks: DocBlock[], block: DocBlock, rows: string[], row: number): Quote {
   const model = anchorModel(blocks);
@@ -441,8 +457,7 @@ function emptyRowQuote(blocks: DocBlock[], block: DocBlock, rows: string[], row:
   if (last < 0) return { exact: "", placed: false };
   // Where the text of the row above ends in Web's text: a line break must follow it there.
   let end = model.starts.get(block) ?? 0;
-  for (let i = 0; i < last; i += 1) if (raw[i] !== "") end += raw[i].length + 1;
-  end += raw[last].replace(/[ \t\n]+$/, "").length;
+  end += tableText(raw.slice(0, last + 1)).replace(/[ \t\n]+$/, "").length;
   const ended = isSpace(model.text[end]);
   let above = "";
   for (let top = last; top >= 0; top -= 1) {
@@ -464,8 +479,8 @@ export function isPlaced(blocks: DocBlock[], exact: string): boolean {
 
 /**
  * The exact quote sent for a comment on `block`. A diagram, code or table quote goes as written, its
- * whitespace included (an empty row's quote ends in the line break after the row above it); a heading's or
- * paragraph's quote loses the whitespace around it.
+ * whitespace included (an empty row's quote, when it has one, ends in the line break after the row
+ * above it); a heading's or paragraph's quote loses the whitespace around it.
  */
 export function sentQuote(block: DocBlock, quote: string): string {
   return isFence(block) || block.kind === "table" ? quote : quote.trim();
@@ -480,7 +495,7 @@ export function quoteProblem(blocks: DocBlock[], block: DocBlock, quote: string)
   // Measured on exactly what is sent.
   const exact = sentQuote(block, quote);
   if (exact.length > MAX_QUOTE_LENGTH) return "too-long";
-  if (!exact.trim() || (block.kind !== "table" && !isFence(block))) return null;
+  if (isBlankQuote(exact) || (block.kind !== "table" && !isFence(block))) return null;
   return isPlaced(blocks, exact) ? null : "not-placed";
 }
 
