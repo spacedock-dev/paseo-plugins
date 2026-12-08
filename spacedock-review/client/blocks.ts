@@ -196,7 +196,8 @@ export function inlineText(source: string): string {
  * from a character reference (`&nbsp;`, `&#9;`) stays. A cell left with only spaces, tabs or line
  * breaks shows nothing in Web's text, which drops such a run after a separator. Web drops it per text
  * node, so a decoded tab or space that is a whole text node of its own (`&#9;**b**`) is gone on Web
- * but kept here; it sits right after a separator, so the quote matches the same places either way.
+ * but kept here. This text thus keeps some whitespace that Web drops between text nodes, and a quote
+ * that starts or ends on that whitespace can be counted differently.
  */
 function rowCells(line: string): string[] {
   let row = line.trim();
