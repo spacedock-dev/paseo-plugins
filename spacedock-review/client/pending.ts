@@ -4,7 +4,8 @@
 // One shared Review tab takes every ordinary request. A request made with "new" opens a second tab
 // for side-by-side reading; only a tab that mounted after the request may claim it, and only once.
 // A "home" request names the tab the header button opened, and only that tab takes it: it shows Home
-// in a tab of its own in the main area, which never takes an ordinary request.
+// in a tab of its own in the main area, which never takes an ordinary request. While Home is open, a
+// card's request names the side tab that must take it too, whenever that tab mounted; no other tab does.
 import { useSyncExternalStore } from "react";
 
 export interface ReviewRequest {
@@ -12,7 +13,10 @@ export interface ReviewRequest {
   shareUrl: string;
   at: number;
   mode: "shared" | "new" | "home";
-  /** For "home": the layout tab the header button opened. Only that tab takes the request. */
+  /**
+   * For "home": the layout tab the header button opened. For "shared" or "new", the side tab a card's
+   * review goes to while Home is open. Only that tab takes the request.
+   */
   tabId?: string;
 }
 
@@ -32,9 +36,20 @@ const ownTabs = new Set<string>();
 const sharedTabIds = new Set<string>();
 const listeners = new Set<() => void>();
 let nextId = 1;
+let lastReviewAt = 0;
 
-export function requestReview(workspaceId: string, shareUrl: string, mode: ReviewRequest["mode"] = "shared"): void {
-  latest.set(workspaceId, { id: nextId++, shareUrl, at: Date.now(), mode });
+/**
+ * Makes `shareUrl` the workspace's latest request. With `tabId`, only that tab takes it. Each request
+ * gets a later time than the one before, so a second card in the same millisecond is not taken as seen.
+ */
+export function requestReview(
+  workspaceId: string,
+  shareUrl: string,
+  mode: "shared" | "new" = "shared",
+  tabId?: string,
+): void {
+  lastReviewAt = Math.max(Date.now(), lastReviewAt + 1);
+  latest.set(workspaceId, { id: nextId++, shareUrl, at: lastReviewAt, mode, ...(tabId ? { tabId } : {}) });
   for (const listener of listeners) listener();
 }
 
@@ -110,6 +125,13 @@ export function nextTabState<T extends TabFollow>(
     if (requested.tabId !== context.tabId || !context.claim(requested.id)) return null;
     return { ...state, history: [requested.shareUrl], shared: false, seen: requested.at, own: true };
   }
+  if (requested.tabId !== undefined) {
+    // Named by a card while Home is open: that tab alone, whenever it mounted. "new" makes it a
+    // side-by-side tab, as a new beside tab is; "shared" goes to the shared tab and keeps it shared.
+    if (requested.tabId !== context.tabId || state.own || !context.claim(requested.id)) return null;
+    const shared = requested.mode === "shared" && state.shared;
+    return { ...state, history: follow(state.history, requested.shareUrl), shared, seen: requested.at };
+  }
   if (requested.mode === "new") {
     // A side tab: only the tab Paseo just opened for it takes it.
     if (context.mountedAt < requested.at - 50 || !context.claim(requested.id)) return null;
@@ -117,7 +139,10 @@ export function nextTabState<T extends TabFollow>(
   }
   if (state.own) return null;
   if (!state.shared && context.sharedTabs > 0) return null;
-  const history =
-    state.history.at(-1) === requested.shareUrl ? state.history : [...state.history, requested.shareUrl].slice(-30);
-  return { ...state, history, shared: true, seen: requested.at };
+  return { ...state, history: follow(state.history, requested.shareUrl), shared: true, seen: requested.at };
+}
+
+/** `history` with `shareUrl` on top, unless it already is; at most 30 entries. */
+function follow(history: string[], shareUrl: string): string[] {
+  return history.at(-1) === shareUrl ? history : [...history, shareUrl].slice(-30);
 }
