@@ -11,7 +11,7 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 ## Opening a review
 
 - **Which links count.** A share link counts as a review link only on `https://review.spacedock.md`, or on a Review server that `rr` on the daemon host is paired with (`rr pair`). Any other `/r/` link, such as `https://www.reddit.com/r/...`, stays an ordinary link: no card, and `/review` refuses it. A pairing or unpairing made while Paseo runs counts at once for `/review`, for a link pasted in Home's search box and for the daemon's own requests. In chat, the plugin hears of it within about 10 seconds, and only messages drawn after that use the new list: Paseo decides when a message already on screen is drawn again, so until then it keeps its card or plain link. Opening a review from an older card or link is still checked against the pairing at that moment.
-- An agent calls the `spacedock_review_show` tool with a share link (or a Markdown file path, which it publishes first). A Spacedock Review card appears in the chat under the agent's reply, with **Open in panel** and **Open in browser**. Every agent gets the tool when it opens; Claude Code asks once before an agent uses it.
+- An agent calls the `spacedock_review_show` tool with a share link (or a Markdown file path, which it publishes first). A Spacedock Review card appears in the chat under the agent's reply, with **Open in panel**, **Open in browser** and **Copy link**. Every agent gets the tool when it opens; Claude Code asks once before an agent uses it.
 
 ## What it adds to an agent
 

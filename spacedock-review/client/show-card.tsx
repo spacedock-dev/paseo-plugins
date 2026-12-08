@@ -1,9 +1,11 @@
 // The card the `spacedock_review_show` agent tool puts in a chat.
 import { openExternalUrl, type PluginTimelineItemProps, useAgent } from "@getpaseo/plugin/client";
+import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import type { z } from "zod";
 import type { reviewCardSchema } from "../shared/review";
+import { copyShareLink } from "./copy-link";
 import { useOpenReview } from "./review-card";
 import { Button, lookOf, Mark, Pill, SPACE } from "./ui";
 
@@ -22,6 +24,7 @@ export function ReviewCard({
   const workspaceId = useAgent(agentId, (agent) => agent.workspaceId);
   const open = useOpenReview(workspaceId);
   const look = useMemo(() => lookOf(theme), [theme]);
+  const toast = useToast();
   const c = theme.colors;
   const d = item.data;
   const title = d.title ?? d.question ?? d.documentName ?? "Spacedock Review";
@@ -89,6 +92,7 @@ export function ReviewCard({
           icon="ExternalLink"
           onPress={() => void openExternalUrl(d.shareUrl)}
         />
+        <Button look={look} label="Copy link" icon="Link" onPress={() => void copyShareLink(d.shareUrl, copyText, toast)} />
       </View>
     </View>
   );
