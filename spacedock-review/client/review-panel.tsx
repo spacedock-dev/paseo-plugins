@@ -319,10 +319,11 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const quoteTooLong = problem === "too-long";
   const notPlaced = problem === "not-placed";
 
-  // Keeps the selected passage's bottom, with the comments shown under it, above the composer. Every
-  // passage shows its comments, selected or not; only the selected one is kept in view. The
-  // ScrollView's height (already short of the composer) comes from its layout, the offset from its
-  // scroll events, and the passage's place is measured against the scroll content when needed: a
+  // Scrolls the selected passage, with the comments shown under it, back into view above the composer
+  // when it is cut off, as revealOffset decides: its bottom edge when it fits in the view, its top when
+  // it is taller. Every passage shows its comments, selected or not; only the selected one is scrolled
+  // to. The ScrollView's height (already short of the composer) comes from its layout, the offset from
+  // its scroll events, and the passage's place is measured against the scroll content when needed: a
   // layout event alone misses a passage that moved without changing size.
   const scrollRef = useRef<NativeScrollView>(null);
   const contentRef = useRef<View>(null);
@@ -346,9 +347,10 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       scrollRef.current?.scrollTo({ y, animated: true });
     });
   }, []);
-  // Selection, the composer opening or closing, and the selected passage's comment count changing (after
-  // Send, or a refresh that brings one).
-  useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
+  // Selection, the composer opening or closing, the selected passage's comment count changing (after
+  // Send, or a refresh that brings one), and any change to the comments shown: a card added above the
+  // selected passage moves it without resizing it, and on the web no layout event reports that move.
+  useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount, listed]);
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);

@@ -1,18 +1,41 @@
 // Every passage shows its comments under it, selected or not. ReviewPanel is called as a plain
-// function with React's state and refs kept between calls in hook order, as React keeps them, so a
-// test can tap a bubble, type a draft, refresh the snapshot and render again. No renderer is involved:
-// the tests read the element tree the panel returns. Every name, link and comment here is demo data.
+// function with React's state, refs and effect dependencies kept between calls in hook order, as React
+// keeps them, so a test can tap a bubble, type a draft, refresh the snapshot and render again; after
+// each render the effects whose dependencies changed run, as React runs them after a commit. No
+// renderer is involved: the tests read the element tree the panel returns, and stand in for the
+// native views a ref would hold. Every name, link and comment here is demo data.
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewComment, ReviewSnapshot } from "../shared/review";
 
 let slots: unknown[] = [];
 let cursor = 0;
+let pendingEffects: (() => void)[] = [];
+type EffectSlot = { deps?: unknown[]; cleanup?: void | (() => void) };
+const sameDeps = (a: unknown[] | undefined, b: unknown[] | undefined) =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every((d, k) => Object.is(d, b[k]));
+/** useMemo as React keeps it: the value made last time, until a dependency changes. */
+function memo<T>(make: () => T, deps: unknown[] | undefined): T {
+  const i = cursor++;
+  const prev = slots[i] as { deps?: unknown[]; value: T } | undefined;
+  if (prev && sameDeps(prev.deps, deps)) return prev.value;
+  const value = make();
+  slots[i] = { deps, value };
+  return value;
+}
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useCallback: <T>(fn: T) => fn,
-  useEffect: () => {},
-  useMemo: <T>(make: () => T) => make(),
+  useCallback: <T>(fn: T, deps?: unknown[]) => memo(() => fn, deps),
+  useEffect: (effect: () => void | (() => void), deps?: unknown[]) => {
+    const i = cursor++;
+    const prev = slots[i] as EffectSlot | undefined;
+    if (prev && sameDeps(prev.deps, deps)) return;
+    pendingEffects.push(() => {
+      if (typeof prev?.cleanup === "function") prev.cleanup();
+      slots[i] = { deps, cleanup: effect() };
+    });
+  },
+  useMemo: <T>(make: () => T, deps?: unknown[]) => memo(make, deps),
   useRef: <T>(current: T) => {
     const i = cursor++;
     if (!(i in slots)) slots[i] = { current };
@@ -101,10 +124,13 @@ function all(node: ReactNode): El[] {
   return [node, ...all(node.props.children)];
 }
 
-/** One render, as React renders the panel after its state changed. */
+/** One render, as React renders the panel after its state changed, then its changed effects. */
 function render(compact = false): El {
   cursor = 0;
-  return ReviewPanel({ theme, layout: { compact }, workspaceId: "w1", tab: { id: "t1" } } as never) as El;
+  pendingEffects = [];
+  const tree = ReviewPanel({ theme, layout: { compact }, workspaceId: "w1", tab: { id: "t1" } } as never) as El;
+  for (const effect of pendingEffects.splice(0)) effect();
+  return tree;
 }
 
 interface Row {
@@ -264,33 +290,56 @@ describe("each passage shows its comments under it, without selecting it", () =>
     expect(bodies(row)).toEqual(["late"]);
   });
 
-  it("a draft is open on Alpha while Beta's card stays visible; only Alpha is selected", () => {
-    current = snapshotOf("Alpha is here.\n\nBeta is here.\n", [{ quote: "Beta is here.", author: "Jo", mine: false, body: "on beta" }]);
+  it("a draft is open on Alpha while Alpha's and Beta's cards stay visible; only Alpha is selected", () => {
+    current = snapshotOf("Alpha is here.\n\nBeta is here.\n", [
+      { quote: "Alpha is here.", author: "Lin", mine: true, body: "on alpha" },
+      { quote: "Beta is here.", author: "Jo", mine: false, body: "on beta" },
+    ]);
     rowOf(render(), "Alpha").tap();
     type(render(), "draft on alpha");
     const tree = render();
     expect(rowOf(tree, "Alpha")).toMatchObject({ selected: true });
     expect(rowOf(tree, "Beta")).toMatchObject({ selected: false });
+    expect(bodies(rowOf(tree, "Alpha"))).toEqual(["on alpha"]);
     expect(bodies(rowOf(tree, "Beta"))).toEqual(["on beta"]);
     expect(composer(tree)!.props.value).toBe("draft on alpha");
   });
 
-  it("two things at once: a long peer comment arrives above an open draft; the draft, selection and composer survive", () => {
+  it("two things at once: a long peer comment arrives above an open draft; the draft, selection and composer survive, and the draft's passage is scrolled back into view", () => {
     const document = "Alpha is here.\n\nBeta is here.\n";
     current = snapshotOf(document, []);
     rowOf(render(true), "Beta").tap();
     type(render(true), "draft on beta");
+
+    // Stand-ins for the native views: the ScrollView, its content, and Beta's row, which reports
+    // where it is now. Beta's row is 80 high at y=300 in a 400-high view scrolled to the top.
+    let tree = render(true);
+    const scrollTo = vi.fn();
+    const betaAt = { y: 300, height: 80 };
+    const scroll = all(tree).find((el) => el.type === "ScrollView")!;
+    (scroll.props.ref as { current: unknown }).current = { scrollTo };
+    ((scroll.props.children as El).props.ref as { current: unknown }).current = {};
+    const betaRow = all(tree).find((el) => el.key === rowOf(tree, "Beta").key)!;
+    (betaRow.props.ref as { current: unknown }).current = {
+      measureLayout: (_content: unknown, done: (x: number, y: number, w: number, h: number) => void) =>
+        done(0, betaAt.y, 335, betaAt.height),
+    };
+    (scroll.props.onLayout as (e: unknown) => void)({ nativeEvent: { layout: { height: 400 } } });
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    // The peer card under Alpha pushes Beta down by 900 without changing Beta's size, count or focus.
+    // No layout event is sent for Beta: on the web none comes for a move alone.
     const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
     current = snapshotOf(document, [{ quote: "Alpha is here.", author: "Jo", mine: false, body: long }]);
-    const tree = render(true);
+    betaAt.y = 1200;
+    tree = render(true);
     expect(bodies(rowOf(tree, "Alpha"))).toEqual([long]);
     expect(rowOf(tree, "Alpha").selected).toBe(false);
     expect(rowOf(tree, "Beta").selected).toBe(true);
     expect(composer(tree)!.props.value).toBe("draft on beta");
-    // The selected row is still the one measured and kept in view.
-    const beta = all(tree).find((el) => el.key === rowOf(tree, "Beta").key)!;
-    const alpha = all(tree).find((el) => el.key === rowOf(tree, "Alpha").key)!;
-    expect(beta.props.onLayout).toBeTypeOf("function");
-    expect(alpha.props.onLayout).toBeUndefined();
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    const { y } = scrollTo.mock.calls[0][0] as { y: number };
+    expect(betaAt.y).toBeGreaterThanOrEqual(y);
+    expect(betaAt.y + betaAt.height).toBeLessThanOrEqual(y + 400);
   });
 });
