@@ -137,8 +137,8 @@ export function nextTabState<T extends TabFollow>(
   if (!requested) return null;
   if (requested.mode !== "home" && requested.tabId !== undefined) {
     // Named by a card while Home is open: that tab alone, whenever it mounted, and once, by its claim
-    // rather than its time. "new" makes it a side-by-side tab, as a new beside tab is; "shared" goes to
-    // the shared tab and keeps it shared.
+    // rather than its time. "new" makes it a side-by-side tab, as a new beside tab is; "shared" keeps
+    // the role the tab has: the shared tab stays shared and a side-by-side reader stays a reader.
     if (requested.tabId !== context.tabId || state.own || !context.claim(requested.id)) return null;
     const shared = requested.mode === "shared" && state.shared;
     const seen = Math.max(state.seen, requested.at);

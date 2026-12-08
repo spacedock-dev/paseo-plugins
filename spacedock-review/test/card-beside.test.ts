@@ -1028,3 +1028,290 @@ describe("a beside tab that became the shared tab while Home was closed stays sh
     expect(ws.mounted.get(fresh)?.state).toMatchObject({ shared: false, history: [R("b")] });
   });
 });
+
+// Each sequence below names the role every Review tab ends with: Home stays Home ("own"), a tab opened
+// beside for a card reads side by side (a reader, shared: false), and the shared tab stays shared.
+describe("tab roles, sequence by sequence", () => {
+  const role = (ws: ReturnType<typeof workspace>, tabId: string) => {
+    const state = ws.mounted.get(tabId)?.state;
+    if (!state) return "not mounted";
+    return state.own ? "own" : state.shared ? "shared" : "reader";
+  };
+
+  it("Home open, one card, its beside tab mounts much later: a reader showing the card", () => {
+    const ws = workspace("seq-late");
+    const homeId = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const beside = ws.tabs.at(-1)!.id;
+    tick(60_000);
+    ws.mount(beside);
+    expect(role(ws, beside)).toBe("reader");
+    expect(ws.history(beside)).toEqual([R("a")]);
+    expect(role(ws, homeId)).toBe("own");
+  });
+
+  it("Home open, three cards before the beside tab mounts: one reader showing the last", () => {
+    const ws = workspace("seq-three");
+    const homeId = ws.home();
+    tick(100);
+    for (const name of ["a", "b", "c"]) {
+      ws.card(R(name));
+      tick(5);
+    }
+    const reviewTabs = ws.tabs.filter((t) => t.panelId === QUALIFIED);
+    expect(reviewTabs.map((t) => t.id)).toHaveLength(2);
+    const beside = reviewTabs.find((t) => t.id !== homeId)!.id;
+    ws.mount(beside);
+    expect(role(ws, beside)).toBe("reader");
+    expect(ws.history(beside)).toEqual([R("c")]);
+    expect(role(ws, homeId)).toBe("own");
+  });
+
+  it("two workspaces with Home open: cards A1, B1, A2 before either beside tab mounts; both mount readers", () => {
+    const a = workspace("seq-ws-a");
+    const b = workspace("seq-ws-b");
+    const homeA = a.home();
+    const homeB = b.home();
+    tick(100);
+    a.card(R("a1"));
+    const besideA = a.tabs.at(-1)!.id;
+    tick(5);
+    b.card(R("b1"));
+    const besideB = b.tabs.at(-1)!.id;
+    tick(5);
+    a.card(R("a2"));
+    expect(a.tabs.at(-1)!.id).toBe(besideA); // A2 goes to the same beside tab
+    a.mount(besideA);
+    b.mount(besideB);
+    expect(role(a, besideA)).toBe("reader");
+    expect(a.history(besideA)).toEqual([R("a2")]);
+    expect(pending.isSharedTab(besideA)).toBe(false);
+    expect(role(b, besideB)).toBe("reader");
+    expect(b.history(besideB)).toEqual([R("b1")]);
+    expect(role(a, homeA)).toBe("own");
+    expect(role(b, homeB)).toBe("own");
+  });
+
+  it("Home open, the beside reader has taken A, then B: the same reader shows B", () => {
+    const ws = workspace("seq-reader-ab");
+    const homeId = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const beside = ws.tabs.at(-1)!.id;
+    ws.mount(beside);
+    tick(10);
+    ws.card(R("b"));
+    expect(ws.tabs.at(-1)!.id).toBe(beside);
+    expect(role(ws, beside)).toBe("reader");
+    expect(ws.history(beside)).toEqual([R("a"), R("b")]);
+    expect(role(ws, homeId)).toBe("own");
+  });
+
+  it("Home open, a shared and a reader beside: the focused one takes the card, else the first in pane order", () => {
+    const ws = workspace("seq-focus");
+    const homeId = ws.home();
+    ws.addTab("shared", "side");
+    ws.mount("shared", { history: [R("s")], shared: true, seen: 0 });
+    ws.addTab("reader", "side");
+    ws.mount("reader", { history: [R("r")], shared: false, seen: 0 });
+    tick(100);
+    ws.focusTab("reader");
+    ws.card(R("a"));
+    expect(ws.history("reader")).toEqual([R("r"), R("a")]);
+    expect(ws.history("shared")).toEqual([R("s")]);
+    tick(10);
+    ws.focusTab(homeId);
+    ws.card(R("b"));
+    expect(ws.history("shared")).toEqual([R("s"), R("b")]);
+    expect(ws.history("reader")).toEqual([R("r"), R("a")]);
+    expect(role(ws, "shared")).toBe("shared");
+    expect(role(ws, "reader")).toBe("reader");
+    expect(role(ws, homeId)).toBe("own");
+  });
+
+  it("Home open, the beside tab closes before it mounts: the next card opens a fresh reader", () => {
+    const ws = workspace("seq-closed");
+    const homeId = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const lost = ws.tabs.at(-1)!.id;
+    ws.close(lost);
+    tick(10);
+    ws.card(R("b"));
+    const fresh = ws.tabs.at(-1)!.id;
+    expect(fresh).not.toBe(lost);
+    ws.mount(fresh);
+    expect(role(ws, fresh)).toBe("reader");
+    expect(ws.history(fresh)).toEqual([R("b")]);
+    expect(role(ws, homeId)).toBe("own");
+  });
+
+  it("Home open, the only reader moved into the center and focused: the next card opens a new reader beside", () => {
+    const ws = workspace("seq-center");
+    const homeId = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const moved = ws.tabs.at(-1)!.id;
+    ws.mount(moved);
+    ws.move(moved, "center");
+    ws.focusTab(moved);
+    tick(10);
+    ws.card(R("b"));
+    const fresh = ws.tabs.at(-1)!.id;
+    expect(fresh).not.toBe(moved);
+    ws.mount(fresh);
+    expect(role(ws, moved)).toBe("reader");
+    expect(ws.history(moved)).toEqual([R("a")]);
+    expect(role(ws, fresh)).toBe("reader");
+    expect(ws.history(fresh)).toEqual([R("b")]);
+    expect(role(ws, homeId)).toBe("own");
+  });
+
+  it("Home closed, a shared tab and a reader mounted: the shared tab takes the card, the reader keeps its review", () => {
+    const ws = workspace("seq-no-home");
+    ws.addTab("shared", "side");
+    ws.mount("shared", { history: [R("s")], shared: true, seen: 0 });
+    ws.addTab("reader", "side");
+    ws.mount("reader", { history: [R("r")], shared: false, seen: 0 });
+    tick(100);
+    ws.card(R("a"));
+    expect(ws.history("shared")).toEqual([R("s"), R("a")]);
+    expect(ws.history("reader")).toEqual([R("r")]);
+    expect(role(ws, "shared")).toBe("shared");
+    expect(role(ws, "reader")).toBe("reader");
+  });
+
+  it("a reader that took its first card is promoted while Home is closed; Home reopens: it stays shared", () => {
+    const ws = workspace("seq-promoted");
+    const firstHome = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const beside = ws.tabs.at(-1)!.id;
+    ws.mount(beside);
+    expect(role(ws, beside)).toBe("reader");
+    ws.close(firstHome);
+    tick(100);
+    ws.card(R("b"));
+    expect(role(ws, beside)).toBe("shared");
+    tick(100);
+    const secondHome = ws.home();
+    tick(100);
+    ws.card(R("c"));
+    expect(role(ws, beside)).toBe("shared");
+    expect(ws.history(beside)).toEqual([R("a"), R("b"), R("c")]);
+    expect(role(ws, secondHome)).toBe("own");
+  });
+
+  it("Home closes before the beside tab mounts, a card is pressed, the tab mounts shared; Home reopens: it stays shared", () => {
+    const ws = workspace("seq-superseded");
+    const firstHome = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const beside = ws.tabs.at(-1)!.id;
+    ws.close(firstHome); // before the beside tab mounts, so A is never taken
+    tick(100);
+    ws.card(R("b"));
+    ws.mount(beside);
+    expect(role(ws, beside)).toBe("shared");
+    expect(ws.history(beside)).toEqual([R("b")]);
+    tick(100);
+    const secondHome = ws.home();
+    tick(100);
+    ws.card(R("c"));
+    expect(ws.layout.focus).toHaveBeenLastCalledWith(beside);
+    expect(role(ws, beside)).toBe("shared");
+    expect(pending.isSharedTab(beside)).toBe(true);
+    expect(ws.history(beside)).toEqual([R("b"), R("c")]);
+    expect(role(ws, secondHome)).toBe("own");
+  });
+
+  it("after a reload with Home mounted again, a reader and the shared tab each take a card and keep their roles", () => {
+    const ws = workspace("seq-reload");
+    const seen = Date.now() - 1_000;
+    ws.addTab("home", "center");
+    ws.mount("home", { history: [""], shared: false, seen, own: true });
+    ws.addTab("reader", "side");
+    ws.addTab("shared", "side");
+    tick(100);
+    ws.focusTab("reader");
+    ws.card(R("a")); // the reader has not remounted yet
+    ws.mount("reader", { history: [R("r")], shared: false, seen });
+    ws.mount("shared", { history: [R("s")], shared: true, seen });
+    tick(10);
+    ws.focusTab("shared");
+    ws.card(R("b"));
+    expect(ws.history("reader")).toEqual([R("r"), R("a")]);
+    expect(ws.history("shared")).toEqual([R("s"), R("b")]);
+    expect(role(ws, "reader")).toBe("reader");
+    expect(role(ws, "shared")).toBe("shared");
+    expect(role(ws, "home")).toBe("own");
+  });
+
+  it("unchanged here: after a reload, a card pressed before Home remounts is the ordinary request, and a lone reader takes it as the shared tab", () => {
+    const ws = workspace("seq-reload-early");
+    const seen = Date.now() - 1_000;
+    ws.addTab("home", "center"); // open, not mounted yet, so not known as Home
+    ws.addTab("reader", "side");
+    ws.mount("reader", { history: [R("r")], shared: false, seen });
+    tick(100);
+    open.openReviewBeside(ws.layout, ws.id, R("a"));
+    expect(pending.latestRequest(ws.id)).toMatchObject({ shareUrl: R("a"), mode: "shared" });
+    expect(pending.latestRequest(ws.id)?.tabId).toBeUndefined();
+    ws.deliver(["reader"]);
+    expect(role(ws, "reader")).toBe("shared");
+    ws.mount("home", { history: [""], shared: false, seen, own: true });
+    expect(role(ws, "home")).toBe("own");
+  });
+
+  it("toolbar side-by-side request: a shared tab mounted 51 ms before stays shared, the new tab 500 ms after becomes the reader", () => {
+    const ws = workspace("seq-toolbar-51");
+    ws.addTab("old", "side");
+    ws.mount("old", { history: [R("s")], shared: true, seen: 0 });
+    tick(51);
+    pending.requestReview(ws.id, R("x"), "new");
+    ws.deliver(["old"]);
+    tick(500);
+    ws.addTab("fresh", "side");
+    ws.mount("fresh");
+    expect(role(ws, "old")).toBe("shared");
+    expect(ws.history("old")).toEqual([R("s")]);
+    expect(role(ws, "fresh")).toBe("reader");
+    expect(ws.history("fresh")).toEqual([R("x")]);
+  });
+
+  it("unchanged here: toolbar side-by-side request, a shared tab mounted exactly 50 ms before claims it first and becomes the reader", () => {
+    const ws = workspace("seq-toolbar-50");
+    ws.addTab("old", "side");
+    ws.mount("old", { history: [R("s")], shared: true, seen: 0 });
+    tick(50);
+    pending.requestReview(ws.id, R("x"), "new");
+    ws.deliver(["old"]);
+    tick(500);
+    ws.addTab("fresh", "side");
+    ws.mount("fresh");
+    expect(role(ws, "old")).toBe("reader");
+    expect(ws.history("old")).toEqual([R("x")]);
+    expect(role(ws, "fresh")).toBe("shared");
+    expect(ws.history("fresh")).toEqual([]);
+  });
+
+  it("a toolbar side-by-side request replaced by a card before its tab mounts makes no reader; the fresh tab takes the card as shared", () => {
+    const ws = workspace("seq-toolbar-replaced");
+    ws.addTab("old", "side");
+    ws.mount("old", { history: [R("r")], shared: false, seen: 0 });
+    tick(100);
+    pending.requestReview(ws.id, R("x"), "new");
+    ws.deliver(["old"]); // mounted too early to claim it
+    tick(10);
+    pending.requestReview(ws.id, R("b")); // an ordinary card replaces it
+    tick(10);
+    ws.addTab("fresh", "side");
+    ws.mount("fresh");
+    ws.deliver(["old"]);
+    expect(role(ws, "fresh")).toBe("shared");
+    expect(ws.history("fresh")).toEqual([R("b")]);
+    expect(role(ws, "old")).toBe("reader");
+    expect(ws.history("old")).toEqual([R("r")]);
+  });
+});
