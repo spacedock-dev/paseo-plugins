@@ -53,7 +53,9 @@ const panelClip = async (screen) => {
   return { x, y: back.y - 10, width: vw - x, height: 1000 - (back.y - 10) };
 };
 await shot("review", await panelClip("review"));
-const g = p.locator('[aria-label$="comments on this passage"]:visible').first();
+// A passage with comments: "1 comment on this passage" or "N comments on this passage" (the leading space
+// leaves out an empty passage's "Comment on this passage").
+const g = p.locator('[aria-label$=" comment on this passage"]:visible, [aria-label$=" comments on this passage"]:visible').first();
 if (!(await g.count())) missing("comment", "no passage comment control");
 await g.click(); await p.waitForTimeout(1500); await shot("comment", await panelClip("comment"));
 await p.locator('[aria-label="Cancel"]:visible').last().click().catch(() => {});

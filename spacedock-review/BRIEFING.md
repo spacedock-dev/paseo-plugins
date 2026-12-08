@@ -28,7 +28,7 @@ Version 0.1.0 is anonymous only: you read and comment as a guest reviewer. The p
   ![Comment, light, narrow](design/v0.2/comment-light-narrow.png)
 
 - **Seeing comments.** Your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
-- **Agent card.** An agent calls `spacedock_review_show` with a share link or a Markdown path (published first). A Review card appears under the reply with **Open in panel** and **Open in browser**.
+- **Agent card.** An agent calls `spacedock_review_show` with a share link or a Markdown path (published first). A Review card appears under the reply with **Open in panel**, **Open in browser** and **Copy link**.
 
   ![Card, light, narrow](design/v0.2/card-light-narrow.png)
   ![Card, light, wide](design/v0.2/card-light-wide.png)
