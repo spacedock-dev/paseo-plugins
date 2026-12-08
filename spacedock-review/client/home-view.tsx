@@ -1,16 +1,17 @@
 // Review Home for this computer: the reviews its rr device published and the ones opened in Paseo.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PAIRING_AND_DECIDING } from "../shared/features";
 import { type PairOverview, pairOverviewSubscription, pairStartRpc } from "../shared/pair";
 import { hasShareShape, type HomeRow, homeRpc, originsRpc, REVIEW_ORIGIN } from "../shared/review";
+import { copyShareLink } from "./copy-link";
 import { checkTypedLink } from "./links";
 import { PairBlock } from "./pair-card";
 import { pairedLine } from "./pair-view";
-import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, until } from "./ui";
+import { ago, Button, gutterFor, type Look, READING_WIDTH, SectionLabel, SPACE, ToolButton, until } from "./ui";
 
 export const HOME_QUERY_KEY = ["spacedock-review", "home"] as const;
 
@@ -21,7 +22,22 @@ function matches(row: HomeRow, keyword: string): boolean {
   return [row.title, row.documentName].some((v) => v?.normalize("NFKC").toLowerCase().includes(k));
 }
 
-function Row({ look, row, onOpen }: { look: Look; row: HomeRow; onOpen(shareUrl: string): void }) {
+/**
+ * One review on Home. Pressing the row opens the review; the icon beside it copies the share link and opens
+ * nothing. A revoked or expired row has no copy icon, because its link no longer works. The state is the one
+ * Home last fetched: a row that expires while Home stays open keeps its icon until the next fetch.
+ */
+export function Row({
+  look,
+  row,
+  onOpen,
+  onCopy,
+}: {
+  look: Look;
+  row: HomeRow;
+  onOpen(shareUrl: string): void;
+  onCopy(shareUrl: string): void;
+}) {
   const c = look.theme.colors;
   const shareId = row.shareUrl.split("/r/")[1] ?? row.shareUrl;
   const facts = [
@@ -30,47 +46,55 @@ function Row({ look, row, onOpen }: { look: Look; row: HomeRow; onOpen(shareUrl:
     row.state === "revoked" ? "revoked" : row.state === "expired" ? "expired" : until(row.expiresAt),
   ].filter(Boolean);
   const published = row.source === "published";
+  const name = row.title ?? shareId;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${row.title ?? shareId}`}
-      onPress={() => onOpen(row.shareUrl)}
-      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-        flexDirection: "row",
-        gap: SPACE.md,
-        alignItems: "flex-start",
-        paddingHorizontal: SPACE.md,
-        paddingVertical: SPACE.md,
-        borderRadius: 10,
-        opacity: row.state === "active" ? 1 : 0.5,
-        backgroundColor: pressed || hovered ? c.surface1 : "transparent",
-      })}
-    >
-      <View
-        style={{
-          width: 36,
-          height: 36,
-          borderRadius: 9,
-          backgroundColor: published ? look.brand.tint : c.surface2,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${name}`}
+        onPress={() => onOpen(row.shareUrl)}
+        style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+          flex: 1,
+          minWidth: 0,
+          flexDirection: "row",
+          gap: SPACE.md,
+          alignItems: "flex-start",
+          paddingHorizontal: SPACE.md,
+          paddingVertical: SPACE.md,
+          borderRadius: 10,
+          opacity: row.state === "active" ? 1 : 0.5,
+          backgroundColor: pressed || hovered ? c.surface1 : "transparent",
+        })}
       >
-        <Icon
-          name={published ? "FileText" : "ExternalLink"}
-          size={17}
-          color={published ? look.brand.ink : c.foregroundMuted}
-        />
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: SPACE.xs }}>
-        <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "600", lineHeight: 20 }} numberOfLines={2}>
-          {row.title ?? `Untitled review · ${shareId}`}
-        </Text>
-        <Text style={{ color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono }} numberOfLines={1}>
-          {facts.join(" · ")}
-        </Text>
-      </View>
-    </Pressable>
+        <View
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 9,
+            backgroundColor: published ? look.brand.tint : c.surface2,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon
+            name={published ? "FileText" : "ExternalLink"}
+            size={17}
+            color={published ? look.brand.ink : c.foregroundMuted}
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: SPACE.xs }}>
+          <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "600", lineHeight: 20 }} numberOfLines={2}>
+            {row.title ?? `Untitled review · ${shareId}`}
+          </Text>
+          <Text style={{ color: c.foregroundMuted, fontSize: 12, fontFamily: look.brand.mono }} numberOfLines={1}>
+            {facts.join(" · ")}
+          </Text>
+        </View>
+      </Pressable>
+      {row.state === "active" ? (
+        <ToolButton look={look} icon="Link" label={`Copy link to ${name}`} onPress={() => onCopy(row.shareUrl)} />
+      ) : null}
+    </View>
   );
 }
 
@@ -119,6 +143,8 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
   const listHome = useRpc(homeRpc);
   const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
   const askOrigins = useRpc(originsRpc);
+  const toast = useToast();
+  const onCopy = (shareUrl: string) => void copyShareLink(shareUrl, copyText, toast);
   const [keyword, setKeyword] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
   const typedLink = keyword.trim().replace(/#.*$/, "");
@@ -158,14 +184,20 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
         </View>
         <View style={{ marginHorizontal: -SPACE.md, gap: 2 }}>
           {list.map((row) => (
-            <Row key={row.shareUrl} look={look} row={row} onOpen={onOpen} />
+            <Row key={row.shareUrl} look={look} row={row} onOpen={onOpen} onCopy={onCopy} />
           ))}
         </View>
       </View>
     );
 
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: SPACE.xxxl }}>
+    // "handled": with the search keyboard up, a press on a row or its copy icon acts at once instead of
+    // only closing the keyboard.
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingBottom: SPACE.xxxl }}
+      keyboardShouldPersistTaps="handled"
+    >
       <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.xs }]}>
         <Text style={{ color: c.foreground, fontSize: 22, fontWeight: "700", letterSpacing: -0.2 }}>Reviews</Text>
         <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>

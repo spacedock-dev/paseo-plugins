@@ -4,9 +4,9 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 
 ## Home and navigation
 
-- The Review tab opens on **Reviews**, its Home: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; pasting a review link opens it.
+- The Review tab opens on **Reviews**, its Home: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; pasting a review link opens it. The link icon at the right of a row copies that review's share link and opens nothing; a revoked or expired row has none. Home shows each row's state as of its last fetch, so a row that expires while Home stays open keeps its icon until Home fetches again, and that link then opens Review's expired page.
 - The **Spacedock Review** button in every workspace header opens Home in a new tab of the main area, where it has more room. That tab stays on what you open from it; a card, link or `/review` still opens in the side panel. On phones the button is a row of the workspace menu (`···`).
-- Every card, link and `/review` opens in the same Review tab. **Back** returns to where you were, **Home** shows the list and **Refresh** fetches again. The button at the right of the top bar opens the review in a second tab for reading side by side.
+- Every card, link and `/review` opens in the same Review tab. **Back** returns to where you were, **Home** shows the list, **Refresh** fetches again and **Copy link** copies the open review's share link. On Home and in the panel, a copy that went through says "Link copied"; one the clipboard refused says so and suggests copying the address from the browser. The button at the right of the top bar opens the review in a second tab for reading side by side.
 
 ## Opening a review
 
