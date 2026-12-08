@@ -147,47 +147,131 @@ function validCodePoint(c: number): boolean {
   return c <= 0x10ffff;
 }
 
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+
 /**
- * Inline Markdown as the reader sees it: emphasis, links and code marks gone, escapes and character
- * references resolved. Text that later rules must not touch (code spans, decoded references and any
- * private-use placeholder characters already in the source) is parked as a numbered placeholder and
- * put back in one final pass, which never rescans what it puts back.
+ * Code spans as CommonMark finds them in one inline container (a paragraph, heading, list item or
+ * table cell), which may hold line breaks: a run of backticks opens a span only when it is not
+ * escaped, and the span is closed by the next run of exactly as many backticks; with none, the run is
+ * literal text. Inside a span a backslash is literal. Each span's content goes to `span`.
  */
-export function inlineText(source: string): string {
+function replaceCodeSpans(text: string, span: (content: string) => string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (text[i] !== "`") {
+      out += text[i];
+      i += 1;
+      continue;
+    }
+    let open = i;
+    while (text[open] === "`") open += 1;
+    const ticks = open - i;
+    let close = -1;
+    for (let at = open; at < text.length; ) {
+      if (text[at] !== "`") {
+        at += 1;
+        continue;
+      }
+      let end = at;
+      while (text[end] === "`") end += 1;
+      if (end - at === ticks) {
+        close = at;
+        break;
+      }
+      at = end;
+    }
+    if (close < 0) {
+      out += text.slice(i, open);
+      i = open;
+      continue;
+    }
+    out += span(text.slice(open, close));
+    i = close + ticks;
+  }
+  return out;
+}
+
+/**
+ * A code span's text: each line ending is a space, and one space goes from each edge when both edges
+ * have one and the content is not all spaces.
+ */
+function codeText(content: string): string {
+  const text = content.replace(/\r\n?|\n/g, " ");
+  return text.length >= 2 && text.startsWith(" ") && text.endsWith(" ") && /[^ ]/.test(text) ? text.slice(1, -1) : text;
+}
+
+const WEB_SPACE = /^[ \t\n\r\f]*$/;
+
+/**
+ * One inline container's text, line by line, as the reader sees it: emphasis, links and code marks
+ * gone, escapes and character references resolved. Code spans are found over the whole container, so
+ * a span can cross a line break; every other rule reads one line at a time. Text that later rules
+ * must not touch (code spans, escaped characters, decoded references and any private-use placeholder
+ * characters already in the source) is parked as a numbered placeholder and put back in one final
+ * pass per line, which never rescans what it puts back. Escapes are parked before references are
+ * decoded, so an escaped reference (`\&copy;`) is not decoded. A code span with only whitespace in it
+ * is a text node of its own on Web, which drops it after whitespace or at a line's start; it is
+ * dropped there here too.
+ */
+function inlineLines(source: string): string[] {
   const parked: string[] = [];
+  const blank = new Set<number>();
   const park = (text: string) => {
     parked.push(text);
     return `\ue000${parked.length - 1}\ue001`;
   };
-  const restore = (text: string) => text.replace(/\ue000(\d+)\ue001/g, (_m, i: string) => parked[Number(i)]);
-  return restore(
-    source
-      .replace(/[\ue000\ue001]/g, park)
-      // Code spans keep their content as written.
-      .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_m, _ticks: string, body: string) => {
-        const text = restore(body);
-        return park(/^ [\s\S]* $/.test(text) && text.trim() ? text.slice(1, -1) : text);
-      })
-      // A backslash escape is the character itself, before any other rule can read it as a mark.
-      .replace(/\\([!-/:-@[-`{-~])/g, (_m, c: string) => park(c))
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/<((?:https?|mailto|ftp):[^>\s]*|[^@>\s]+@[^>\s]+)>/g, "$1")
-      .replace(/<\/?[A-Za-z][^>]*>/g, "")
-      .replace(/\*\*(.+?)\*\*/g, "$1")
-      .replace(/(^|[^\w])__(.+?)__(?!\w)/g, "$1$2")
-      .replace(/~~(.+?)~~/g, "$1")
-      .replace(/\*(.+?)\*/g, "$1")
-      .replace(/(^|[^\w])_(.+?)_(?!\w)/g, "$1$2")
-      // Character references as markdown-it reads them: every HTML named reference, and numeric ones.
-      .replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, name: string) => {
-        if (name[0] === "#") {
-          const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
-          return park(String.fromCodePoint(validCodePoint(code) ? code : 0xfffd));
-        }
-        return Object.prototype.hasOwnProperty.call(HTML_ENTITIES, name) ? park(HTML_ENTITIES[name]) : m;
-      }),
+  const restore = (text: string) => {
+    let out = "";
+    let last = 0;
+    for (const m of text.matchAll(/\ue000(\d+)\ue001/g)) {
+      out += text.slice(last, m.index);
+      last = m.index + m[0].length;
+      const i = Number(m[1]);
+      if (!(blank.has(i) && (out === "" || /[ \t\n\r\f]$/.test(out)))) out += parked[i];
+    }
+    return out + text.slice(last);
+  };
+  const spanned = replaceCodeSpans(source.replace(/[\ue000\ue001]/g, park), (content) => {
+    const text = codeText(restore(content));
+    const placeholder = park(text);
+    if (WEB_SPACE.test(text)) blank.add(parked.length - 1);
+    return placeholder;
+  });
+  return spanned.split("\n").map((line) =>
+    restore(
+      line
+        // A backslash escape is the character itself, before any other rule can read it as a mark.
+        .replace(/\\([!-/:-@[-`{-~])/g, (_m, c: string) => park(c))
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/<((?:https?|mailto|ftp):[^>\s]*|[^@>\s]+@[^>\s]+)>/g, "$1")
+        .replace(/<\/?[A-Za-z][^>]*>/g, "")
+        .replace(/\*\*(.+?)\*\*/g, "$1")
+        .replace(/(^|[^\w])__(.+?)__(?!\w)/g, "$1$2")
+        .replace(/~~(.+?)~~/g, "$1")
+        .replace(/\*(.+?)\*/g, "$1")
+        .replace(/(^|[^\w])_(.+?)_(?!\w)/g, "$1$2")
+        // Character references as markdown-it reads them: every HTML named reference, and numeric ones.
+        .replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, name: string) => {
+          if (name[0] === "#") {
+            const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+            return park(String.fromCodePoint(validCodePoint(code) ? code : 0xfffd));
+          }
+          return Object.prototype.hasOwnProperty.call(HTML_ENTITIES, name) ? park(HTML_ENTITIES[name]) : m;
+        }),
+    ),
   );
+}
+
+/** Inline Markdown as the reader sees it, read as one inline container; see inlineLines. */
+export function inlineText(source: string): string {
+  return inlineLines(source).join("\n");
 }
 
 /**
@@ -231,18 +315,44 @@ export function tableRows(block: DocBlock): string[] {
   return rows;
 }
 
-/** A heading's or paragraph's text as Web shows it: block marks gone, inline Markdown read. */
+/**
+ * A heading's or paragraph's text as Web shows it: block marks gone, inline Markdown read. Its lines
+ * are grouped into the inline containers Web renders (a heading, a list item, a paragraph inside or
+ * outside a quote), so a code span can cross a soft line break but never the edge of a container.
+ */
 function proseText(source: string): string {
-  return source
-    .split("\n")
-    .map((line) =>
-      inlineText(
-        line
-          .replace(/^#{1,6}\s+/, "")
-          .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "")
-          .replace(/^\s*>\s?/, ""),
-      ).trim(),
-    )
+  const containers: string[][] = [];
+  let current: string[] | null = null;
+  let quoted = false;
+  // A list item's continuation lines lose the indentation up to its content, as Web renders them.
+  let indent = 0;
+  for (let raw of source.split("\n")) {
+    const heading = /^#{1,6}\s+/.test(raw);
+    const item = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(raw);
+    const quote = /^\s*>/.test(raw);
+    if (current && !heading && !item && !quote && indent > 0) {
+      raw = raw.replace(new RegExp(`^ {0,${indent}}`), "");
+    }
+    const line = raw
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "")
+      .replace(/^\s*>\s?/, "");
+    if (line.trim() === "") {
+      current = null;
+      continue;
+    }
+    // A quoted line after an unquoted one starts a quote; an unquoted one after a quote continues it.
+    if (!current || heading || item || (quote && !quoted)) {
+      current = [];
+      containers.push(current);
+      quoted = quote;
+      indent = item ? item[0].length : 0;
+    }
+    current.push(line);
+    if (heading) current = null;
+  }
+  return containers
+    .flatMap((lines) => inlineLines(lines.join("\n")).map((line) => line.trim()))
     .filter((line) => line !== "")
     .join("\n");
 }
