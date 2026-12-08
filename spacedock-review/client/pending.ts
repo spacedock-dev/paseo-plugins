@@ -39,6 +39,8 @@ const claimed = new Set<number>();
 const sharedTabs = new Map<string, number>();
 const ownTabs = new Set<string>();
 const sharedTabIds = new Set<string>();
+/** Per tab: the id of the newest ordinary request it took (see ordinaryTakenBy). */
+const ordinaryTaken = new Map<string, number>();
 const listeners = new Set<() => void>();
 let nextId = 1;
 
@@ -91,6 +93,11 @@ export function isSharedTab(tabId: string): boolean {
   return sharedTabIds.has(tabId);
 }
 
+/** The id of the newest ordinary (unnamed "shared") request the tab `tabId` took, if any. */
+export function ordinaryTakenBy(tabId: string): number | undefined {
+  return ordinaryTaken.get(tabId);
+}
+
 export function sharedTabCount(workspaceId: string): number {
   return sharedTabs.get(workspaceId) ?? 0;
 }
@@ -125,7 +132,8 @@ export function isOwnTab(tabId: string): boolean {
 }
 
 /**
- * What a tab does with the workspace's latest request: its new state, or null to ignore it.
+ * What a tab does with the workspace's latest request: its new state, or null to ignore it. An
+ * ordinary request the tab takes is recorded for ordinaryTakenBy.
  * `tabId` is the tab's layout id, `mountedAt` when it mounted; `sharedTabs` how many shared tabs the
  * workspace has open.
  */
@@ -137,8 +145,8 @@ export function nextTabState<T extends TabFollow>(
   if (!requested) return null;
   if (requested.mode !== "home" && requested.tabId !== undefined) {
     // Named by a card while Home is open: that tab alone, whenever it mounted, and once, by its claim
-    // rather than its time. "new" makes it a side-by-side tab, as a new beside tab is; "shared" goes to
-    // the shared tab and keeps it shared.
+    // rather than its time. "new" makes it a side-by-side tab, as a new beside tab is; "shared" keeps
+    // the role the tab has: the shared tab stays shared and a side-by-side reader stays a reader.
     if (requested.tabId !== context.tabId || state.own || !context.claim(requested.id)) return null;
     const shared = requested.mode === "shared" && state.shared;
     const seen = Math.max(state.seen, requested.at);
@@ -157,6 +165,7 @@ export function nextTabState<T extends TabFollow>(
   }
   if (state.own) return null;
   if (!state.shared && context.sharedTabs > 0) return null;
+  ordinaryTaken.set(context.tabId, requested.id);
   return { ...state, history: follow(state.history, requested.shareUrl), shared: true, seen: requested.at };
 }
 

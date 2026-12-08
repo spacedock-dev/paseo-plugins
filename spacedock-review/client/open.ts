@@ -2,7 +2,16 @@
 // (with a Home tab open, the request names the side tab that must take it); the header button opens
 // Home in a new tab of the workspace's main area.
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { isClaimed, isOwnTab, markOwnTab, requestHome, requestReview } from "./pending";
+import {
+  isClaimed,
+  isOwnTab,
+  isSharedTab,
+  markOwnTab,
+  ordinaryTakenBy,
+  requestHome,
+  requestReview,
+  sharedTabCount,
+} from "./pending";
 
 export const PLUGIN_ID = "spacedock-review";
 export const REVIEW_PANEL_ID = "review";
@@ -40,6 +49,8 @@ export function openReviewBeside(
   const qualified = `${PLUGIN_ID}/${panelId}`;
   const reviewTabs = state.tabs.filter((tab) => tab.panelId === qualified);
   const openIds = new Set(state.tabs.map((tab) => tab.id));
+  let awaitingFirst = awaitingFirstByWorkspace.get(workspaceId);
+  if (!awaitingFirst) awaitingFirstByWorkspace.set(workspaceId, (awaitingFirst = new Map()));
   for (const tabId of awaitingFirst.keys()) if (!openIds.has(tabId)) awaitingFirst.delete(tabId);
   if (!reviewTabs.some((tab) => isOwnTab(tab.id))) {
     requestReview(workspaceId, shareUrl);
@@ -58,18 +69,27 @@ export function openReviewBeside(
     awaitingFirst.set(tabId, requestReview(workspaceId, shareUrl, "new", tabId));
     return;
   }
-  // Named, so no other tab takes it. A tab opened beside for a card reads side by side ("new") until
-  // it has taken its first review; after that, and for any other tab, it keeps the role it has,
-  // persisted or not yet mounted ("shared"), even when it became the shared tab while Home was closed.
-  const pending = awaitingFirst.get(target);
-  if (pending !== undefined && isClaimed(pending)) awaitingFirst.delete(target);
+  // Named, so no other tab takes it. A tab opened beside for a card is asked to read side by side
+  // ("new") while its first-delivery intent is outstanding. The intent ends when the tab has claimed
+  // the request last named to it, or when the tab has since taken an ordinary request (a card pressed
+  // with Home closed) and is the workspace's only mounted shared tab. Otherwise it stays. Every other
+  // tab, mounted or not yet, is asked to keep the role it has ("shared" names the request, not the
+  // role): a shared tab stays shared, a reader stays a reader.
+  const intent = awaitingFirst.get(target);
+  const tookOrdinary = intent !== undefined && (ordinaryTakenBy(target) ?? 0) > intent;
+  const soleShared = isSharedTab(target) && sharedTabCount(workspaceId) === 1;
+  if (intent !== undefined && (isClaimed(intent) || (tookOrdinary && soleShared))) awaitingFirst.delete(target);
   if (awaitingFirst.has(target)) awaitingFirst.set(target, requestReview(workspaceId, shareUrl, "new", target));
   else requestReview(workspaceId, shareUrl, "shared", target);
   layout.focus(target);
 }
 
 /**
- * Tabs this client opened beside for a card that have not taken a review yet, with the id of the
- * latest request named to them. A closed tab is dropped on the next card.
+ * Per workspace: each tab this client opened beside for a card whose first-delivery intent is still
+ * outstanding, with the id of the latest request named to it. The intent can outlive the request it
+ * names. It is dropped at the next card that names the tab once the tab has claimed that request, or
+ * once the tab has taken a later ordinary request and is the workspace's only mounted shared tab; and
+ * at its workspace's next card once the tab is no longer open there. A card in one workspace never
+ * drops another's tabs.
  */
-const awaitingFirst = new Map<string, number>();
+const awaitingFirstByWorkspace = new Map<string, Map<string, number>>();
