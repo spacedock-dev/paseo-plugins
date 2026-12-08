@@ -98,7 +98,7 @@ describe("daemon refuses links on origins that do not count, before any request"
     const calls = mockFetch(() => json({}));
     await expect(openReview(REDDIT)).rejects.toThrow(
       "www.reddit.com is not a Spacedock Review service this computer knows. " +
-        "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo.",
+        "Only review.spacedock.md links, or links on a server this computer is paired with, open in Paseo.",
     );
     await expect(openReview(OTHER_SHARE)).rejects.toThrow(REFUSAL);
     expect(calls).toHaveLength(0);
@@ -158,7 +158,7 @@ describe("daemon refuses links on origins that do not count, before any request"
       } as never),
     ).rejects.toThrow(
       "www.reddit.com is not a Spacedock Review service this computer knows. " +
-        "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo.",
+        "Only review.spacedock.md links, or links on a server this computer is paired with, open in Paseo.",
     );
     // It asked the daemon for the paired origins, published nothing and opened no panel.
     expect(rpcCalls).toEqual(["review.origins"]);
@@ -250,7 +250,7 @@ describe("case 5: a pairing made while Paseo runs counts without a restart", () 
 
 const MESSAGE =
   "other.example.test is not a Spacedock Review service this computer knows. " +
-  "Only review.spacedock.md links and links on a server rr here is paired with open in Paseo.";
+  "Only review.spacedock.md links, or links on a server this computer is paired with, open in Paseo.";
 const sessionsFile = () => join(state.dir, "paseo-spacedock-review", "sessions.json");
 async function writeSessions(sessions: Record<string, unknown>) {
   await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true });

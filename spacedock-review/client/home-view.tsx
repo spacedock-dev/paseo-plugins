@@ -263,11 +263,10 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
           ) : null}
           {section("Published from this computer", published)}
           {section("Opened in Paseo", opened)}
-          {rows.length === 0 ? (
+          {rows.length === 0 && !hasShareShape(typedLink) ? (
+            // A pasted share link hides the rows but says nothing about them: Open answers for the link.
             <Text style={[column, { color: c.foregroundMuted, fontSize: 13.5, lineHeight: 20, marginTop: SPACE.xxl }]}>
-              {keyword && !hasShareShape(typedLink)
-                ? "Nothing matches."
-                : "No reviews yet. Publish one with /review <file.md>, or paste a share link above."}
+              {keyword ? "Nothing matches." : "No reviews yet. Publish one with /review <file.md>, or paste a share link above."}
             </Text>
           ) : null}
         </>
