@@ -2,7 +2,7 @@
 // (with a Home tab open, the request names the side tab that must take it); the header button opens
 // Home in a new tab of the workspace's main area.
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { isOwnTab, isSharedTab, markOwnTab, requestHome, requestReview, sharedTabCount } from "./pending";
+import { isOwnTab, isSharedTab, markOwnTab, requestHome, requestReview } from "./pending";
 
 export const PLUGIN_ID = "spacedock-review";
 export const REVIEW_PANEL_ID = "review";
@@ -27,8 +27,8 @@ export function openHome(layout: Layout, workspaceId: string): void {
 /**
  * Opens a review in the side pane. With no Home tab open this is the call it always was. With one, the
  * review goes to a Review tab in a side pane, never to the Home tab or to a tab moved into the center:
- * the request names that tab, so only it takes the review. Of several side tabs, the shared one is
- * preferred, then the focused one, then the first in pane order; with none, a new tab opens beside.
+ * the request names that tab, so only it takes the review. Of several side tabs, the focused one,
+ * else the first in pane order; with none, a new tab opens beside.
  */
 export function openReviewBeside(
   layout: Layout,
@@ -53,25 +53,22 @@ export function openReviewBeside(
     requestReview(workspaceId, shareUrl, "new", tabId);
     return;
   }
-  // The one mounted shared tab takes an ordinary request anyway. Any other tab needs the request named;
-  // a tab that is not the shared one reads side by side, as a tab opened beside for a card does.
-  if (!isSharedTab(target.id)) requestReview(workspaceId, shareUrl, "new", target.id);
-  else requestReview(workspaceId, shareUrl, "shared", sharedTabCount(workspaceId) === 1 ? undefined : target.id);
+  // Named, so no other tab takes it. A tab that is not the shared one reads side by side, as a tab
+  // opened beside for a card does.
+  requestReview(workspaceId, shareUrl, isSharedTab(target.id) ? "shared" : "new", target.id);
   layout.focus(target.id);
 }
 
 type LayoutTab = ReturnType<Layout["get"]>["tabs"][number];
 
-/** The shared side tab, else the focused one, else the first in pane order. */
+/** The focused side tab, else the first in pane order. */
 function pickSideTab(state: ReturnType<Layout["get"]>, side: LayoutTab[]): LayoutTab | undefined {
-  const shared = side.filter((tab) => isSharedTab(tab.id));
-  const pool = shared.length > 0 ? shared : side;
-  const focused = pool.find((tab) => tab.id === state.focusedTabId);
+  const focused = side.find((tab) => tab.id === state.focusedTabId);
   if (focused) return focused;
   const order = state.panes.flatMap((pane) => pane.tabIds);
   const rank = (tab: LayoutTab) => {
     const index = order.indexOf(tab.id);
-    return index === -1 ? order.length + pool.indexOf(tab) : index;
+    return index === -1 ? order.length + side.indexOf(tab) : index;
   };
-  return [...pool].sort((a, b) => rank(a) - rank(b))[0];
+  return [...side].sort((a, b) => rank(a) - rank(b))[0];
 }

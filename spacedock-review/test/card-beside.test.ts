@@ -102,7 +102,7 @@ function workspace(id: string) {
 
   /** The panel's effects for one tab: register while shared, then follow the latest request. */
   const deliver = (tab: Tab) => {
-    const nextState = pending.nextTabState(tab.state, pending.latestRequest(id), {
+    const nextState = pending.nextTabState(tab.state, pending.latestRequest(id, tab.id), {
       tabId: tab.id,
       mountedAt: tab.mountedAt,
       sharedTabs: pending.sharedTabCount(id),
@@ -513,7 +513,7 @@ describe("case 6: a Home tab mounted just before a card's request does not take 
     });
   }
 
-  it("Home mounted after the request does not take it either", () => {
+  it("Home mounted after the request does not take it either, and still becomes Home", () => {
     const ws = workspace("w6-after");
     open.openHome(ws.layout, ws.id);
     const homeId = ws.tabs.at(-1)!.id;
@@ -522,7 +522,8 @@ describe("case 6: a Home tab mounted just before a card's request does not take 
     tick(5);
     ws.mount(homeId);
     ws.mount(beside);
-    expect(ws.history(homeId)).toEqual([]);
+    expect(ws.history(homeId)).toEqual([""]);
+    expect(ws.mounted.get(homeId)?.state.own).toBe(true);
     expect(ws.shows(beside)).toBe(R("card"));
   });
 
@@ -565,4 +566,214 @@ describe("case 6: a Home tab mounted just before a card's request does not take 
     expect(ws.history("n1")).toEqual([R("side-by-side")]);
     expect(ws.history("n2")).toEqual([]);
   });
+});
+
+// Fix round 1: one regression test group per verifier finding.
+
+describe("V1: of several side tabs, the focused one, else the first in pane order; being shared does not override it", () => {
+  function setup(name: string) {
+    const ws = workspace(name);
+    const shared = sharedTabBeside(ws, R("first")); // the shared tab, first in the side pane
+    tick(100);
+    const homeId = ws.home();
+    ws.addTab("reader", "side-2");
+    ws.mount("reader", { history: [R("reading")], shared: false, seen: 0 });
+    tick(100);
+    return { ws, shared, homeId };
+  }
+
+  it("a focused reader is chosen over the shared side tab", () => {
+    const { ws, shared, homeId } = setup("v1-focused");
+    ws.focusTab("reader");
+    open.openReviewBeside(ws.layout, ws.id, R("b"));
+    ws.deliver([shared, homeId, "reader"]);
+    expect(ws.layout.focus).toHaveBeenCalledWith("reader");
+    expect(ws.history("reader")).toEqual([R("reading"), R("b")]);
+    expect(ws.history(shared)).toEqual([R("first")]);
+  });
+
+  it("with nothing focused on the side, a reader earlier in pane order is chosen over the shared tab", () => {
+    const { ws, shared, homeId } = setup("v1-order");
+    ws.move(shared, "side-2"); // the shared tab now comes after the reader
+    ws.focusTab("chat");
+    open.openReviewBeside(ws.layout, ws.id, R("b"));
+    ws.deliver([shared, homeId, "reader"]);
+    expect(ws.layout.focus).toHaveBeenCalledWith("reader");
+    expect(ws.history("reader")).toEqual([R("reading"), R("b")]);
+    expect(ws.history(shared)).toEqual([R("first")]);
+  });
+
+  it("a focused shared tab is chosen, and stays the shared tab", () => {
+    const { ws, shared } = setup("v1-shared-focused");
+    ws.focusTab(shared);
+    open.openReviewBeside(ws.layout, ws.id, R("b"));
+    ws.deliver();
+    expect(ws.layout.focus).toHaveBeenCalledWith(shared);
+    expect(ws.history(shared)).toEqual([R("first"), R("b")]);
+    expect(ws.mounted.get(shared)?.state.shared).toBe(true);
+    expect(ws.history("reader")).toEqual([R("reading")]);
+  });
+});
+
+describe("V2: with a Home tab open, every card request names its tab", () => {
+  for (const paneId of ["center", "side"]) {
+    it(`a fresh tab that mounts in the ${paneId} after the request does not take the only shared tab's review`, () => {
+      const ws = workspace(`v2-${paneId}`);
+      const shared = sharedTabBeside(ws, R("first"));
+      tick(100);
+      const homeId = ws.home();
+      tick(100);
+      expect(pending.sharedTabCount(ws.id)).toBe(1);
+      open.openReviewBeside(ws.layout, ws.id, R("b"));
+      expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: shared, mode: "shared" });
+      tick(5);
+      ws.addTab("late", paneId);
+      ws.mount("late"); // a fresh Review tab, mounted after publication, sees the request first
+      ws.deliver([homeId, shared]);
+      expect(ws.history("late")).toEqual([]);
+      expect(ws.history(shared)).toEqual([R("first"), R("b")]);
+      expect(ws.history(homeId)).toEqual([""]);
+    });
+  }
+
+  it("every path with Home open publishes a named request: shared tab, reader, new beside tab", () => {
+    const ws = workspace("v2-all");
+    const shared = sharedTabBeside(ws, R("first"));
+    tick(100);
+    ws.home();
+    open.openReviewBeside(ws.layout, ws.id, R("to-shared"));
+    expect(pending.latestRequest(ws.id)?.tabId).toBe(shared);
+    ws.addTab("reader", "side");
+    ws.mount("reader", { history: [], shared: false, seen: 0 });
+    ws.focusTab("reader");
+    open.openReviewBeside(ws.layout, ws.id, R("to-reader"));
+    expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: "reader", mode: "new" });
+    ws.move(shared, "center");
+    ws.move("reader", "center");
+    open.openReviewBeside(ws.layout, ws.id, R("to-new"));
+    expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: ws.tabs.at(-1)!.id, mode: "new" });
+  });
+});
+
+describe("V3: Home's own request survives a card pressed before Home mounts", () => {
+  for (const order of ["home-first", "beside-first"]) {
+    it(`one card, then Home and the beside tab mount (${order})`, () => {
+      const ws = workspace(`v3-one-${order}`);
+      open.openHome(ws.layout, ws.id);
+      const homeId = ws.tabs.at(-1)!.id;
+      open.openReviewBeside(ws.layout, ws.id, R("card"));
+      const beside = ws.tabs.at(-1)!.id;
+      tick(5);
+      for (const tabId of order === "home-first" ? [homeId, beside] : [beside, homeId]) ws.mount(tabId);
+      ws.deliver();
+      expect(ws.mounted.get(homeId)?.state).toMatchObject({ history: [""], own: true, shared: false });
+      expect(pending.isSharedTab(homeId)).toBe(false);
+      expect(ws.shows(beside)).toBe(R("card"));
+    });
+  }
+
+  it("two cards before Home mounts: Home is Home, the beside tab shows both", () => {
+    const ws = workspace("v3-two");
+    open.openHome(ws.layout, ws.id);
+    const homeId = ws.tabs.at(-1)!.id;
+    open.openReviewBeside(ws.layout, ws.id, R("a"));
+    const beside = ws.tabs.at(-1)!.id;
+    ws.mount(beside);
+    open.openReviewBeside(ws.layout, ws.id, R("b"));
+    ws.deliver();
+    ws.mount(homeId);
+    ws.deliver();
+    expect(ws.layout.open).toHaveBeenCalledTimes(2);
+    expect(ws.mounted.get(homeId)?.state).toMatchObject({ history: [""], own: true });
+    expect(ws.history(beside)).toEqual([R("a"), R("b")]);
+  });
+
+  it("once claimed, Home's request no longer stands in for the workspace's latest", () => {
+    const ws = workspace("v3-claimed");
+    const homeId = ws.home();
+    open.openReviewBeside(ws.layout, ws.id, R("card"));
+    expect(pending.latestRequest(ws.id, homeId)).toMatchObject({ shareUrl: R("card") });
+    // A tab that is not Home only ever sees the workspace's latest request.
+    expect(pending.latestRequest(ws.id, "someone-else")).toBe(pending.latestRequest(ws.id));
+  });
+});
+
+describe("V4: a link's side-by-side request keeps its 50 ms window", () => {
+  for (const [before, claims] of [
+    [51, false],
+    [50, true],
+    [49, true],
+  ] as const) {
+    for (const [home, prior] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const) {
+      const label = `${home ? "Home open" : "no Home"}${prior ? ", another request in the same millisecond first" : ""}`;
+      it(`a reader mounted ${before} ms before the request ${claims ? "claims" : "does not claim"} it (${label})`, () => {
+        const ws = workspace(`v4-${before}-${home}-${prior}`);
+        if (home) ws.home();
+        ws.addTab("reader", "side");
+        ws.mount("reader", { history: [], shared: true, seen: 0 });
+        tick(before);
+        if (prior) pending.requestReview("v4-elsewhere", R("prior"));
+        pending.requestReview(ws.id, R("link"), "new");
+        expect(pending.latestRequest(ws.id)?.at).toBe(Date.now());
+        ws.deliver(["reader"]);
+        expect(ws.history("reader")).toEqual(claims ? [R("link")] : []);
+      });
+    }
+  }
+});
+
+describe("V5: with no Home tab, requests are exactly as on main", () => {
+  it("each request carries Date.now(), unnamed, even two in the same millisecond", () => {
+    const ws = workspace("v5-stamp");
+    ws.card(R("a"));
+    const a = pending.latestRequest(ws.id);
+    ws.card(R("b"));
+    const b = pending.latestRequest(ws.id);
+    expect(a).toMatchObject({ at: Date.now(), mode: "shared" });
+    expect(b).toMatchObject({ at: Date.now(), mode: "shared" });
+    expect(a?.tabId).toBeUndefined();
+    expect(b?.tabId).toBeUndefined();
+  });
+
+  it("the shared tab treats a second card in the same millisecond as seen, as on main", () => {
+    const ws = workspace("v5-same-ms");
+    const shared = sharedTabBeside(ws, R("a"));
+    tick(100);
+    ws.card(R("b"));
+    ws.card(R("c")); // same millisecond as b
+    expect(ws.history(shared)).toEqual([R("a"), R("b")]);
+    tick(1);
+    ws.card(R("d"));
+    expect(ws.history(shared)).toEqual([R("a"), R("b"), R("d")]);
+  });
+});
+
+describe("V6: after a reload, a named request at the persisted seen time is still taken", () => {
+  for (const mode of ["new", "shared"] as const) {
+    it(`a ${mode} request named to a tab whose persisted seen equals its time`, async () => {
+      const at = Date.now();
+      const persistedHome = { history: [""], shared: false, seen: at - 10, own: true };
+      const persistedTab = { history: [R("before-reload")], shared: mode === "shared", seen: at };
+      await load(); // ids restart at 1; claims and registries are empty
+      const ws = workspace(`v6-${mode}`);
+      ws.addTab("home", "center");
+      ws.mount("home", persistedHome);
+      ws.addTab("side-tab", "side");
+      ws.mount("side-tab", persistedTab);
+      open.openReviewBeside(ws.layout, ws.id, R("after-reload"));
+      expect(pending.latestRequest(ws.id)).toMatchObject({ id: 1, at, tabId: "side-tab", mode });
+      ws.deliver();
+      expect(ws.history("side-tab")).toEqual([R("before-reload"), R("after-reload")]);
+      expect(ws.mounted.get("side-tab")?.state.seen).toBe(at);
+      expect(ws.history("home")).toEqual([""]);
+      // Delivered again (a re-render), the named request is not taken twice.
+      ws.deliver();
+      expect(ws.history("side-tab")).toEqual([R("before-reload"), R("after-reload")]);
+    });
+  }
 });
