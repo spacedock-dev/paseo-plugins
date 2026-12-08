@@ -147,6 +147,9 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
   const onCopy = (shareUrl: string) => void copyShareLink(shareUrl, copyText, toast);
   const [keyword, setKeyword] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Which Open is current: typing and each Open move it on, so the answer to an older Open is dropped.
+  // Held in state, not a ref: one object for the life of Home, changed in place.
+  const [openRequest] = useState({ current: 0 });
   const typedLink = keyword.trim().replace(/#.*$/, "");
   const rows = useMemo(() => (home.data?.rows ?? []).filter((r) => matches(r, keyword)), [home.data, keyword]);
   const published = rows.filter((r) => r.source === "published");
@@ -221,6 +224,7 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
             style={{ flex: 1, color: c.foreground, paddingVertical: 10, fontSize: 13.5 }}
             value={keyword}
             onChangeText={(text) => {
+              openRequest.current += 1;
               setKeyword(text);
               setLinkError(null);
             }}
@@ -237,9 +241,15 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
             onPress={() => {
               // Asks the daemon which origins count now; a link that does not count shows why.
               setLinkError(null);
+              const request = ++openRequest.current;
+              const current = () => request === openRequest.current;
               checkTypedLink(typedLink, () => askOrigins({})).then(
-                () => onOpen(typedLink),
-                (error: unknown) => setLinkError(error instanceof Error ? error.message : String(error)),
+                () => {
+                  if (current()) onOpen(typedLink);
+                },
+                (error: unknown) => {
+                  if (current()) setLinkError(error instanceof Error ? error.message : String(error));
+                },
               );
             }}
           />

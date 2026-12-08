@@ -18,9 +18,16 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   copyText: (text: string) => clipboard.copyText(text),
   useToast: () => toast,
 }));
-// Every RPC answers with the origins this computer counts now: only the public service.
+// Every RPC answers with the origins this computer counts now: only the public service. A test can
+// hold the answers back and settle them later.
+const origins = vi.hoisted(() => ({ held: null as null | (() => void)[] }));
 vi.mock("@getpaseo/plugin/client", () => ({
-  useRpc: () => () => Promise.resolve({ paired: ["https://review.spacedock.md"] }),
+  useRpc: () => () => {
+    const answer = { paired: ["https://review.spacedock.md"] };
+    if (!origins.held) return Promise.resolve(answer);
+    const held = origins.held;
+    return new Promise((resolve) => held.push(() => resolve(answer)));
+  },
   useSubscription: () => {},
 }));
 
@@ -98,9 +105,10 @@ function texts(node: ReactNode, out: string[] = []): string[] {
   return out;
 }
 
+let onOpen = vi.fn();
 function drawHome() {
   hooks.index = 0;
-  const home = HomeView({ look, compact: true, onOpen: vi.fn() }) as ReactElement<object>;
+  const home = HomeView({ look, compact: true, onOpen }) as ReactElement<object>;
   return expand((home.type as (p: object) => ReactNode)(home.props));
 }
 function find(node: ReactNode, test: (el: ReactElement<Record<string, unknown>>) => boolean): ReactElement<Record<string, unknown>> | undefined {
@@ -124,7 +132,23 @@ const REFUSAL =
 
 beforeEach(() => {
   hooks.slots = [];
+  origins.held = null;
+  onOpen = vi.fn();
 });
+
+const pressOpen = () => {
+  const open = find(drawHome(), (el) => el.props.label === "Open" && typeof el.props.onPress === "function")!;
+  (open.props.onPress as () => void)();
+};
+/** Holds the origins answers back; returns a function that settles every held one, then waits. */
+function holdOrigins() {
+  const held: (() => void)[] = [];
+  origins.held = held;
+  return async () => {
+    for (const settle of held.splice(0)) settle();
+    await flush();
+  };
+}
 
 describe("what Home says when no row is listed", () => {
   it("a pasted link that is not a Review link is refused without saying Home has no reviews", async () => {
@@ -164,5 +188,48 @@ describe("what Home says when no row is listed", () => {
     expect(shown).toContain("Demo review three");
     expect(shown).not.toContain("Nothing matches.");
     expect(shown).not.toContain(NO_REVIEWS);
+  });
+
+  it("a refusal that arrives after the field was cleared is dropped: only the empty Home's text shows", async () => {
+    query.data = list([]);
+    type("https://example.com/r/abc123");
+    const settle = holdOrigins();
+    pressOpen();
+    type("");
+    await settle();
+    const shown = texts(drawHome());
+    expect(shown).not.toContain(REFUSAL);
+    expect(shown).toContain(NO_REVIEWS);
+  });
+
+  it("a link that counts does not open when the field changed before the answer came", async () => {
+    query.data = list(SIX);
+    type("https://review.spacedock.md/r/demo_seven");
+    const settle = holdOrigins();
+    pressOpen();
+    type("https://review.spacedock.md/r/demo_seve");
+    await settle();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("of two Opens, only the newer one's answer counts", async () => {
+    query.data = list(SIX);
+    type("https://example.com/r/abc123");
+    const settle = holdOrigins();
+    pressOpen();
+    type("https://review.spacedock.md/r/demo_seven");
+    pressOpen();
+    await settle();
+    expect(onOpen.mock.calls).toEqual([["https://review.spacedock.md/r/demo_seven"]]);
+    expect(texts(drawHome())).not.toContain(REFUSAL);
+  });
+
+  it("an answer that is still current opens the link", async () => {
+    query.data = list(SIX);
+    type("https://review.spacedock.md/r/demo_seven");
+    const settle = holdOrigins();
+    pressOpen();
+    await settle();
+    expect(onOpen.mock.calls).toEqual([["https://review.spacedock.md/r/demo_seven"]]);
   });
 });
