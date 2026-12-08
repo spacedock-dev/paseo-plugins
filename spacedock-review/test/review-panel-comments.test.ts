@@ -139,6 +139,7 @@ function rows(tree: El): Row[] {
 
 const bodies = (row: Row) => row.cards.map((cm) => cm.body);
 const composer = (tree: El) => all(tree).find((el) => el.props.placeholder === "Your comment") ?? null;
+const type = (tree: El, text: string) => (composer(tree)!.props.onChangeText as (text: string) => void)(text);
 const rowOf = (tree: El, text: string) => {
   const found = rows(tree).find((row) => row.source.includes(text));
   if (!found) throw new Error(`no passage with ${text}`);
@@ -266,9 +267,7 @@ describe("each passage shows its comments under it, without selecting it", () =>
   it("a draft is open on Alpha while Beta's card stays visible; only Alpha is selected", () => {
     current = snapshotOf("Alpha is here.\n\nBeta is here.\n", [{ quote: "Beta is here.", author: "Jo", mine: false, body: "on beta" }]);
     rowOf(render(), "Alpha").tap();
-    all(render())
-      .find((el) => el.props.placeholder === "Your comment")!
-      .props.onChangeText?.call(null, "draft on alpha");
+    type(render(), "draft on alpha");
     const tree = render();
     expect(rowOf(tree, "Alpha")).toMatchObject({ selected: true });
     expect(rowOf(tree, "Beta")).toMatchObject({ selected: false });
@@ -280,7 +279,7 @@ describe("each passage shows its comments under it, without selecting it", () =>
     const document = "Alpha is here.\n\nBeta is here.\n";
     current = snapshotOf(document, []);
     rowOf(render(true), "Beta").tap();
-    composer(render(true))!.props.onChangeText?.call(null, "draft on beta");
+    type(render(true), "draft on beta");
     const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
     current = snapshotOf(document, [{ quote: "Alpha is here.", author: "Jo", mine: false, body: long }]);
     const tree = render(true);
