@@ -1,6 +1,7 @@
 // A Home row's facts line (file · age · expiry). The file name and the age-and-expiry are two one-line
-// texts in a row that wraps: when both do not fit, the age and expiry move whole to a second line and
-// the file name keeps the first; only a name wider than the row on its own is cut short. Rows here are
+// texts; the age and expiry never shrink. On a compact Home the row wraps: when both do not fit, the age
+// and expiry move whole to a second line and the file name keeps the first. Otherwise the line stays
+// one line and the file name is cut short. Rows here are
 // demo data. No renderer runs here: the narrow-layout cases apply flex-wrap's line breaking to the
 // row's own style props.
 import { isValidElement, type ReactElement, type ReactNode } from "react";
@@ -53,8 +54,8 @@ const flat = (style: unknown): Record<string, unknown> =>
 const textOf = (el: El) => ([] as ReactNode[]).concat(el.props.children).filter((c) => typeof c === "string").join("");
 
 /** The facts line: the style of the View that holds it, and its texts. */
-function factsLine(r: HomeRow) {
-  const els = all(Row({ look, row: r, onOpen: vi.fn(), onCopy: vi.fn() }));
+function factsLine(r: HomeRow, compact: boolean) {
+  const els = all(Row({ look, row: r, onOpen: vi.fn(), onCopy: vi.fn(), compact }));
   // The first text is the title; the rest make the facts line, the children of one View.
   const texts = els.filter((el) => el.type === "Text").slice(1);
   const line = els.find(
@@ -62,9 +63,9 @@ function factsLine(r: HomeRow) {
   )!;
   return { style: flat(line.props.style), texts };
 }
-/** The facts line's texts: text, shrink and line count for each. */
+/** The facts line's texts on a compact Home: text, shrink and line count for each. */
 function facts(r: HomeRow) {
-  return factsLine(r).texts.map((el) => ({
+  return factsLine(r, true).texts.map((el) => ({
     text: textOf(el),
     shrink: flat(el.props.style).flexShrink,
     lines: el.props.numberOfLines,
@@ -132,7 +133,7 @@ describe("on a narrow row the age and expiry wrap to a second line instead of sq
     ["an expired published row", { documentName: "export-to-pdf-layout.md", state: "expired" }],
   ];
   it.each(cases)("%s: the file name stays whole on line 1, the age and expiry whole on line 2", (_name, over) => {
-    const { style, texts } = factsLine(row(over));
+    const { style, texts } = factsLine(row(over), true);
     const [name, when] = layOut(style, texts, PHONE);
     expect(name).toMatchObject({ line: 1, whole: true });
     expect(when).toMatchObject({ line: 2, whole: true });
@@ -140,14 +141,14 @@ describe("on a narrow row the age and expiry wrap to a second line instead of sq
   });
 
   it("a file name wider than the row on its own is cut short on line 1; the expiry stays whole on line 2", () => {
-    const { style, texts } = factsLine(row({}));
+    const { style, texts } = factsLine(row({}), true);
     const [name, when] = layOut(style, texts, PHONE);
     expect(name).toMatchObject({ line: 1, whole: false });
     expect(when).toMatchObject({ line: 2, whole: true, text: "2 d ago · expires in 5 d" });
   });
 
   it("a short line that fits stays on one line, nothing cut", () => {
-    const { style, texts } = factsLine(row({ documentName: "pdf-export.md", state: "expired" }));
+    const { style, texts } = factsLine(row({ documentName: "pdf-export.md", state: "expired" }), true);
     expect(layOut(style, texts, PHONE).map((i) => [i.line, i.whole])).toEqual([
       [1, true],
       [1, true],
@@ -156,11 +157,38 @@ describe("on a narrow row the age and expiry wrap to a second line instead of sq
 
   it("on a desktop row the facts stay on one line, nothing cut", () => {
     for (const [, over] of cases) {
-      const { style, texts } = factsLine(row(over));
+      const { style, texts } = factsLine(row(over), false);
       expect(layOut(style, texts, DESKTOP).map((i) => [i.line, i.whole])).toEqual([
         [1, true],
         [1, true],
       ]);
     }
+  });
+});
+
+describe("the same file name, too long for the row, on a compact and a desktop Home", () => {
+  const LONG = "field-notes-offline-sync-queue-migration-plan-for-the-v2-rollout.md";
+
+  it("compact: the name keeps line 1 (cut short), the expiry is whole on line 2", () => {
+    const { style, texts } = factsLine(row({ documentName: LONG }), true);
+    expect(layOut(style, texts, PHONE).map((i) => [i.text, i.line, i.whole])).toEqual([
+      [`${LONG}\u00a0·\u00a0`, 1, false],
+      ["2 d ago · expires in 5 d", 2, true],
+    ]);
+  });
+
+  it("desktop: one line, the name cut short, the expiry whole on line 1", () => {
+    const { style, texts } = factsLine(row({ documentName: LONG }), false);
+    expect(layOut(style, texts, DESKTOP).map((i) => [i.text, i.line, i.whole])).toEqual([
+      [LONG, 1, false],
+      ["\u00a0· 2 d ago · expires in 5 d", 1, true],
+    ]);
+  });
+
+  it("desktop rows keep the line as it was: name, then '· age · expiry'", () => {
+    expect(factsLine(row({}), false).texts.map((el) => [textOf(el), flat(el.props.style).flexShrink])).toEqual([
+      ["offline-sync-queue-migration-plan-v2.md", 1],
+      ["\u00a0· 2 d ago · expires in 5 d", 0],
+    ]);
   });
 });

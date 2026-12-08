@@ -32,17 +32,21 @@ export function Row({
   row,
   onOpen,
   onCopy,
+  compact = false,
 }: {
   look: Look;
   row: HomeRow;
   onOpen(shareUrl: string): void;
   onCopy(shareUrl: string): void;
+  /** Home's narrow layout, as on a phone. */
+  compact?: boolean;
 }) {
   const c = look.theme.colors;
   const shareId = row.shareUrl.split("/r/")[1] ?? row.shareUrl;
-  // The facts line is the file name, then the age and expiry. When both do not fit on one line, the age
-  // and expiry wrap whole to a second line and the file name keeps the first; only a file name wider
-  // than the row on its own is cut short.
+  // The facts line is the file name, then the age and expiry, which never shrink. On a compact Home, when
+  // both do not fit on one line, the age and expiry wrap whole to a second line and the file name keeps
+  // the first. Otherwise the line stays one line and the file name is cut short. Either way, only the
+  // file name is ever cut.
   const when = [
     row.source === "published" ? ago(row.createdAt) : row.openedAt ? `opened ${ago(row.openedAt)}` : null,
     row.state === "revoked" ? "revoked" : row.state === "expired" ? "expired" : until(row.expiresAt),
@@ -91,17 +95,18 @@ export function Row({
           <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "600", lineHeight: 20 }} numberOfLines={2}>
             {row.title ?? `Untitled review · ${shareId}`}
           </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", minWidth: 0 }}>
+          <View style={{ flexDirection: "row", flexWrap: compact ? "wrap" : "nowrap", minWidth: 0 }}>
+            {/* The separator sits where it survives: at the end of the name when the age can wrap to a
+                second line, at the start of the age when the name may be cut. No-break spaces: a plain
+                space at the edge of a text is dropped on the web. */}
             {row.documentName ? (
               <Text style={[factStyle, { flexShrink: 1 }]} numberOfLines={1}>
-                {/* The separator ends the name, so a wrapped second line starts with the age. No-break
-                    spaces: a plain space at the edge of a text is dropped on the web. */}
-                {when ? `${row.documentName}\u00a0·\u00a0` : row.documentName}
+                {compact && when ? `${row.documentName}\u00a0·\u00a0` : row.documentName}
               </Text>
             ) : null}
             {when ? (
               <Text style={[factStyle, { flexShrink: 0 }]} numberOfLines={1}>
-                {when}
+                {!compact && row.documentName ? `\u00a0· ${when}` : when}
               </Text>
             ) : null}
           </View>
@@ -200,7 +205,7 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
         </View>
         <View style={{ marginHorizontal: -SPACE.md, gap: 2 }}>
           {list.map((row) => (
-            <Row key={row.shareUrl} look={look} row={row} onOpen={onOpen} onCopy={onCopy} />
+            <Row key={row.shareUrl} look={look} row={row} onOpen={onOpen} onCopy={onCopy} compact={compact} />
           ))}
         </View>
       </View>
