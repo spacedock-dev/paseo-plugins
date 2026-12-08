@@ -46,13 +46,7 @@ const theme = { colors: new Proxy({}, { get: () => "#000000" }) };
 function mountPanel(workspaceId: string, tabId: string) {
   effects.length = 0;
   ReviewPanel({ theme, layout: { compact: false }, workspaceId, tab: { id: tabId } } as never);
-  for (const effect of effects.splice(0)) {
-    try {
-      effect();
-    } catch {
-      // Effects unrelated to requests may need a real renderer; only the request effect matters here.
-    }
-  }
+  for (const effect of effects.splice(0)) effect();
 }
 
 beforeEach(() => {

@@ -42,15 +42,17 @@ const sharedTabIds = new Set<string>();
 const listeners = new Set<() => void>();
 let nextId = 1;
 
-/** Makes `shareUrl` the workspace's latest request. With `tabId`, only that tab takes it. */
+/** Makes `shareUrl` the workspace's latest request and returns its id. With `tabId`, only that tab takes it. */
 export function requestReview(
   workspaceId: string,
   shareUrl: string,
   mode: "shared" | "new" = "shared",
   tabId?: string,
-): void {
-  latest.set(workspaceId, { id: nextId++, shareUrl, at: Date.now(), mode, ...(tabId ? { tabId } : {}) });
+): number {
+  const id = nextId++;
+  latest.set(workspaceId, { id, shareUrl, at: Date.now(), mode, ...(tabId ? { tabId } : {}) });
   for (const listener of listeners) listener();
+  return id;
 }
 
 /** Asks the tab `tabId`, just opened by the header button, to show Home. */
@@ -67,6 +69,11 @@ export function claimRequest(id: number): boolean {
   claimed.add(id);
   for (const [workspaceId, home] of homeRequests) if (home.id === id) homeRequests.delete(workspaceId);
   return true;
+}
+
+/** True once a tab has claimed the request `id`. */
+export function isClaimed(id: number): boolean {
+  return claimed.has(id);
 }
 
 /** Counts the workspace's shared tabs, so a side tab takes ordinary requests when none is open. */

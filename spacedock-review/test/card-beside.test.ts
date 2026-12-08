@@ -948,7 +948,10 @@ describe("Home open: the tab a card names keeps its shared role", () => {
       if (when.startsWith("after")) ws.mount(beside);
       tick(5);
       open.openReviewBeside(ws.layout, ws.id, R("b"));
-      expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: beside, mode: "new" });
+      // Before its first review is taken the tab is still to read side by side ("new"); after, it keeps
+      // the role it has ("shared" names the request, the tab's own flag stays false).
+      const mode = when.startsWith("after") ? "shared" : "new";
+      expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: beside, mode });
       if (!ws.mounted.has(beside)) ws.mount(beside);
       ws.deliver();
       expect(ws.mounted.get(beside)?.state.shared).toBe(false);
@@ -979,5 +982,49 @@ describe("a claimed Home request stops waiting for its tab", () => {
     const beside = ws.tabs.at(-1)!.id;
     ws.mount(beside); // claims the card's request
     expect(pending.latestRequest(ws.id, homeId)).toMatchObject({ mode: "home", tabId: homeId });
+  });
+});
+
+describe("a beside tab that became the shared tab while Home was closed stays shared", () => {
+  it("Home closes, the beside tab is promoted, Home reopens, a card is pressed: the tab keeps its shared role", () => {
+    const ws = workspace("promoted");
+    const firstHome = ws.home();
+    tick(100);
+    ws.card(R("a")); // opens a beside tab for the card
+    const beside = ws.tabs.at(-1)!.id;
+    ws.mount(beside);
+    expect(ws.mounted.get(beside)?.state.shared).toBe(false);
+    // Home closes; with no shared tab open, the next card's ordinary request promotes the beside tab.
+    ws.close(firstHome);
+    tick(100);
+    ws.card(R("b"));
+    expect(ws.layout.open).toHaveBeenLastCalledWith({ panelId: "review" }, { placement: { type: "beside" } });
+    expect(ws.mounted.get(beside)?.state).toMatchObject({ shared: true, history: [R("a"), R("b")] });
+    expect(pending.isSharedTab(beside)).toBe(true);
+    // Home reopens and a card is pressed: the tab takes it and is still the shared tab.
+    tick(100);
+    const secondHome = ws.home();
+    tick(100);
+    ws.card(R("c"));
+    expect(ws.layout.focus).toHaveBeenLastCalledWith(beside);
+    expect(ws.mounted.get(beside)?.state).toMatchObject({ shared: true, history: [R("a"), R("b"), R("c")] });
+    expect(pending.isSharedTab(beside)).toBe(true);
+    expect(ws.history(secondHome)).toEqual([""]);
+  });
+
+  it("a beside tab closed before it took its first review leaves nothing behind for a new tab", () => {
+    const ws = workspace("closed-beside");
+    ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const lost = ws.tabs.at(-1)!.id;
+    ws.close(lost);
+    tick(10);
+    ws.card(R("b"));
+    const fresh = ws.tabs.at(-1)!.id;
+    expect(fresh).not.toBe(lost);
+    expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: fresh, mode: "new" });
+    ws.mount(fresh);
+    expect(ws.mounted.get(fresh)?.state).toMatchObject({ shared: false, history: [R("b")] });
   });
 });
