@@ -50,6 +50,19 @@ describe("a code span in prose reads as Web reads it", () => {
     expect(anchorText(splitBlocks("- x `a\n  b` y"))).toBe("x a b y");
   });
 
+  it("a span at a paragraph's edges keeps the spaces left after its padding, over a line break", () => {
+    expect(anchorText(splitBlocks(`\`${SP}${SP}a\nb${SP}${SP}\``))).toBe(`${SP}a b${SP}`);
+  });
+
+  it("a span at a paragraph's edges keeps the spaces left after its padding, on one line", () => {
+    expect(anchorText(splitBlocks(`\`${SP}${SP}a${SP}${SP}\``))).toBe(`${SP}a${SP}`);
+  });
+
+  it("a paragraph with no span still loses the spaces at its edges", () => {
+    const blocks = splitBlocks(`${SP}${SP}x\n${SP}y${SP}${SP}\n`);
+    expect(anchorText(blocks)).toBe("x\ny\n");
+  });
+
   it("the default quote for a paragraph keeps its first-sentence reading", () => {
     const [block] = splitBlocks("x `a\nb` y");
     expect(defaultQuote(block)).toBe("x a");

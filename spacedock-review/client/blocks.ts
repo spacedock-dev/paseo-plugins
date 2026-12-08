@@ -219,9 +219,10 @@ const WEB_SPACE = /^[ \t\n\r\f]*$/;
  * is a text node of its own on Web, which drops it after whitespace or at a line's start; it is
  * dropped there here too.
  */
-function inlineLines(source: string): string[] {
+function inlineLines(source: string, trim = false): string[] {
   const parked: string[] = [];
   const blank = new Set<number>();
+  const code = new Set<number>();
   const park = (text: string) => {
     parked.push(text);
     return `\ue000${parked.length - 1}\ue001`;
@@ -240,11 +241,23 @@ function inlineLines(source: string): string[] {
   const spanned = replaceCodeSpans(source.replace(/[\ue000\ue001]/g, park), (content) => {
     const text = codeText(restore(content));
     const placeholder = park(text);
+    code.add(parked.length - 1);
     if (WEB_SPACE.test(text)) blank.add(parked.length - 1);
     return placeholder;
   });
+  // With `trim`, a line loses the whitespace at its edges, except the spaces a code span keeps there.
+  const trimmed = (line: string) => {
+    if (!trim) return restore(line);
+    const inner = line.replace(/^[ \t]+|[ \t]+$/g, "");
+    const first = /^\ue000(\d+)\ue001/.exec(inner);
+    const last = /\ue000(\d+)\ue001$/.exec(inner);
+    let text = restore(inner);
+    if (!(first && code.has(Number(first[1])))) text = text.trimStart();
+    if (!(last && code.has(Number(last[1])))) text = text.trimEnd();
+    return text;
+  };
   return spanned.split("\n").map((line) =>
-    restore(
+    trimmed(
       line
         // A backslash escape is the character itself, before any other rule can read it as a mark.
         .replace(/\\([!-/:-@[-`{-~])/g, (_m, c: string) => park(c))
@@ -316,9 +329,13 @@ export function tableRows(block: DocBlock): string[] {
 }
 
 /**
- * A heading's or paragraph's text as Web shows it: block marks gone, inline Markdown read. Its lines
- * are grouped into the inline containers Web renders (a heading, a list item, a paragraph inside or
- * outside a quote), so a code span can cross a soft line break but never the edge of a container.
+ * A heading's or paragraph's text as Web shows it: block marks gone, inline Markdown read, each line
+ * trimmed except for the padding a code span keeps at its edge. Its lines are grouped into the
+ * containers this plugin finds (a paragraph, a heading, a list item; a table cell is read on its own
+ * in rowCells), and a code span pairs only within one of them, so it can cross a soft line break but
+ * not a container's edge. Not modelled: the block structure inside a blockquote (list items, headings
+ * and nested quotes there), an empty ATX heading line (`#` alone), and the rule that only an ordered
+ * list starting at "1." can interrupt a paragraph: any list marker starts a new list item here.
  */
 function proseText(source: string): string {
   const containers: string[][] = [];
@@ -352,7 +369,7 @@ function proseText(source: string): string {
     if (heading) current = null;
   }
   return containers
-    .flatMap((lines) => inlineLines(lines.join("\n")).map((line) => line.trim()))
+    .flatMap((lines) => inlineLines(lines.join("\n"), true))
     .filter((line) => line !== "")
     .join("\n");
 }
