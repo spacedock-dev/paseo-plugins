@@ -245,7 +245,9 @@ function Gutter({ look, count, selected, onPress }: { look: Look; count: number;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={count > 0 ? `${count} comments on this passage` : "Comment on this passage"}
+      accessibilityLabel={
+        count === 0 ? "Comment on this passage" : `${count} ${count === 1 ? "comment" : "comments"} on this passage`
+      }
       onPress={onPress}
       style={{ width: 40, alignItems: "center", paddingTop: 6 }}
     >
