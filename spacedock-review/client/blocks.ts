@@ -359,12 +359,13 @@ export function tableRows(block: DocBlock): string[] {
  * trimmed except for the padding a code span keeps at its edge. Its lines are grouped into the
  * containers this plugin finds (a paragraph, a heading, a list item; a table cell is read on its own
  * in rowCells), and a code span pairs only within one of them, so it can cross a soft line break but
- * not a container's edge. A thematic break or setext underline ends a paragraph and adds no text, and
- * a line indented as code where no paragraph is open is read on its own line (its inline marks are
- * still read, which Web's code block does not do). Not modelled: the block structure inside a
- * blockquote (list items, headings and nested quotes there), an empty ATX heading line (`#` alone),
- * and the rule that of ordered list items only one numbered 1 (`1.` or `1)`) can interrupt a
- * paragraph: any list marker starts a new list item here.
+ * not a container's edge. A thematic break (three or more `-`, `*` or `_`), which under a paragraph
+ * may be a dash underline, ends a paragraph and adds no text; an `=` underline is not modelled. A
+ * line indented as code where no paragraph is open is read on its own line (its inline marks are
+ * still read, which Web's code block does not do), and is never a thematic break. Not modelled: the
+ * block structure inside a blockquote (list items, headings and nested quotes there), an empty ATX
+ * heading line (`#` alone), and the rule that of ordered list items only one numbered 1 (`1.` or
+ * `1)`) can interrupt a paragraph: any list marker starts a new list item here.
  */
 function proseText(source: string, indented = false): string {
   const containers: string[][] = [];
@@ -374,13 +375,14 @@ function proseText(source: string, indented = false): string {
   let indent = 0;
   for (const [n, written] of source.split("\n").entries()) {
     let raw = written;
-    // A thematic break (or a setext underline) ends the paragraph and adds no text.
-    if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(raw)) {
+    // A line indented as code where no paragraph is open is read on its own, never joined to the next.
+    const code = !current && (n === 0 ? indented : columns(/^[ \t]*/.exec(raw)?.[0] ?? "") >= 4);
+    // Outside such code, a thematic break (or a dash underline under a paragraph) ends the paragraph
+    // and adds no text.
+    if (!code && /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(raw)) {
       current = null;
       continue;
     }
-    // A line indented as code where no paragraph is open is read on its own, never joined to the next.
-    const code = !current && (n === 0 ? indented : columns(/^[ \t]*/.exec(raw)?.[0] ?? "") >= 4);
     const heading = /^#{1,6}\s+/.test(raw);
     const item = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(raw);
     const quote = /^\s*>/.test(raw);
