@@ -44,8 +44,8 @@ export function revealOffset({ blockY, blockHeight, viewportHeight, offset, marg
 
 /**
  * Which passage is selected, and whether the composer is open on it. Every passage shows its comments
- * whether or not it is selected; the selected one is highlighted and scrolled back into view when it is
- * cut off (see revealOffset), and the composer is open only while writing.
+ * whether or not it is selected; the selected one is highlighted and is the one a reveal scrolls to
+ * (see revealOffset), and the composer is open only while writing.
  */
 export type Focus = { key: string; composing: boolean } | null;
 
@@ -62,8 +62,8 @@ export function isComposing(focus: Focus, key: string): boolean {
 
 /**
  * After a comment on `sentKey` is sent: when that passage is still the one being written on, close
- * the composer but keep the passage selected, so it is still the one scrolled back into view (see
- * revealOffset) with its comments, the new one included. When the reader has moved on to another
+ * the composer but keep the passage selected, so it is still the one a reveal scrolls to (see
+ * revealOffset), its comments, the new one included, shown under it. When the reader has moved on to another
  * passage meanwhile, leave that one as it is.
  */
 export function afterSend(focus: Focus, sentKey: string): Focus {

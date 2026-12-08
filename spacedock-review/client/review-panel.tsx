@@ -319,8 +319,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const quoteTooLong = problem === "too-long";
   const notPlaced = problem === "not-placed";
 
-  // Scrolls the selected passage, with the comments shown under it, back into view above the composer
-  // when it is cut off, as revealOffset decides: one that fits is shown whole, from the edge that was
+  // A reveal scrolls the selected passage, with the comments shown under it, back into view above the
+  // composer when it is cut off, as revealOffset decides: one that fits is shown whole, from the edge that was
   // cut off; one taller than the view shows its top, unless it already fills the view. Every passage
   // shows its comments, selected or not; only the selected one is scrolled to. The ScrollView's height
   // (already short of the composer) comes from its layout, the offset from its scroll events, and the
@@ -331,14 +331,11 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const selectedRow = useRef<View>(null);
   const viewportHeight = useRef(0);
   const scrollOffset = useRef(0);
-  // Where the selected passage was when last measured, in the scroll content.
-  const selectedPlace = useRef<{ y: number; height: number } | null>(null);
   const reveal = useCallback(() => {
     const row = selectedRow.current;
     const content = contentRef.current;
     if (!row || !content) return;
     row.measureLayout(content, (_x, blockY, _width, blockHeight) => {
-      selectedPlace.current = { y: blockY, height: blockHeight };
       const y = revealOffset({
         blockY,
         blockHeight,
@@ -351,30 +348,11 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       scrollRef.current?.scrollTo({ y, animated: true });
     });
   }, []);
-  // Selection, the composer opening or closing, and the selected passage's comment count changing
-  // (after Send, or a refresh that brings one).
+  // A reveal is scheduled on selection, the composer opening or closing, and the selected passage's
+  // comment count changing (after Send, or a refresh that brings one). A change to another passage's
+  // comments does not by itself schedule one. The selected row's own layout event (onLayout below) and
+  // the ScrollView's also run a reveal.
   useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
-  // While the composer is open, a change to the comments shown can add a card above the passage being
-  // written on, which moves it without resizing it; on the web no layout event reports that move. So
-  // the passage is measured again, and brought back only when some of it was in view before and it
-  // moved. A reader who scrolled away from it stays where they are. With the composer closed, a
-  // refresh moves the scroll only when it changes the selected passage's own comment count.
-  const followMove = useCallback(() => {
-    const row = selectedRow.current;
-    const content = contentRef.current;
-    const before = selectedPlace.current;
-    if (!row || !content || !before) return;
-    row.measureLayout(content, (_x, blockY, _width, blockHeight) => {
-      const top = scrollOffset.current;
-      const wasInView = before.y < top + viewportHeight.current && before.y + before.height > top;
-      if (wasInView && blockY !== before.y) reveal();
-      else selectedPlace.current = { y: blockY, height: blockHeight };
-    });
-  }, [reveal]);
-  const shownWhileComposing = focus?.composing ? listed : null;
-  useEffect(() => {
-    if (shownWhileComposing) followMove();
-  }, [followMove, shownWhileComposing]);
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);
