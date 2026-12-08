@@ -1,19 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
-import { anchorText, fenceBody, quoteMatchCount, quoteProblem, rowQuote, sentQuote, splitBlocks } from "../client/blocks";
+import {
+  anchorText,
+  commentsByBlock,
+  fenceBody,
+  quoteMatchCount,
+  quoteProblem,
+  rowQuote,
+  sentQuote,
+  splitBlocks,
+} from "../client/blocks";
 import { isBlankQuote } from "../shared/review";
 import { enterAnswer, json, mockFetch, roomCookie, SHARE, tempState } from "./helpers";
 
 // Each expected text below is Review Web's: its Markdown renderer's output read the way Web reads a
 // page's text for anchoring, and each count is how many times Web's quote matcher finds the quote.
 
-const NBSP = " ";
+const NBSP = "\u00a0";
 
 describe("a table cell's text is Web's", () => {
   // Each cell X sits in `|h|i|\n|-|-|\n|a|X|`; Web's text is "h i\na " and then the cell's text.
   const cells: [string, string, string][] = [
     ["a named no-break space at the start", "&nbsp;b", `${NBSP}b`],
     ["a decimal no-break space at the start", "&#160;b", `${NBSP}b`],
-    ["a narrow no-break space at the start", "&#x202f;b", " b"],
+    ["a narrow no-break space at the start", "&#x202f;b", "\u202fb"],
     ["a no-break space at the end", "b&nbsp;", `b${NBSP}`],
     ["a no-break space inside", "b&nbsp;c", `b${NBSP}c`],
     ["a cell that is only a no-break space", "&nbsp;", NBSP],
@@ -21,14 +30,14 @@ describe("a table cell's text is Web's", () => {
     ["space and tab padding in the source", "  b\t", "b"],
     ["a literal tab inside", "b\tc", "b\tc"],
     ["a decoded tab at the start", "&#9;b", "\tb"],
-    ["a named reference", "&copy;", "©"],
+    ["a named reference", "&copy;", "\u00a9"],
     ["an escaped named reference", "\\&copy;", "&copy;"],
     ["an escaped numeric reference", "\\&#169;", "&#169;"],
-    ["two backslashes before a reference", "\\\\&copy;", "\\©"],
+    ["two backslashes before a reference", "\\\\&copy;", "\\\u00a9"],
     ["three backslashes before a reference", "\\\\\\&copy;", "\\&copy;"],
     ["a reference decoded once", "&amp;copy;", "&copy;"],
     ["an unknown name", "&bogus;", "&bogus;"],
-    ["an invalid numeric reference", "&#0;", "�"],
+    ["an invalid numeric reference", "&#0;", "\ufffd"],
     ["escaped emphasis", "\\*x\\*", "*x*"],
     ["an escaped pipe", "x\\|y", "x|y"],
     ["an escape and a reference inside code", "`\\&copy;`", "\\&copy;"],
@@ -67,6 +76,13 @@ describe("a table cell's text is Web's", () => {
     expect(quoteProblem(blocks, blocks[0], exact)).toBeNull();
     // The panel's Send and the server take a quote unless it is only spaces, tabs and line breaks.
     expect(isBlankQuote(exact)).toBe(false);
+  });
+
+  it("a saved quote of only a no-break space is listed under its table", () => {
+    const blocks = splitBlocks("|&nbsp;|\n|-|\n|a|");
+    expect(quoteMatchCount(anchorText(blocks), NBSP)).toBe(1);
+    const saved = { quote: NBSP };
+    expect(commentsByBlock(blocks, [saved]).get(blocks[0].key)).toEqual([saved]);
   });
 
   it("a decoded line break at the end of a row adds no second line break", () => {
@@ -192,5 +208,53 @@ describe("a blank quote", () => {
     } finally {
       await state.cleanup();
     }
+  });
+});
+
+describe("an empty fence", () => {
+  // A one-cell table with a no-break-space header and an empty last row, then an empty fence.
+  const D = "|&nbsp;|\n|-|\n|a|\n||\n\n~~~\n~~~\n";
+
+  it("at the end adds no text, so Web takes back the line break before it", () => {
+    const blocks = splitBlocks(D);
+    const web = `${NBSP}\na`;
+    expect(anchorText(blocks)).toBe(web);
+    // The empty row's quote "a\n" has no line break after "a" to match.
+    const quote = rowQuote(blocks, blocks[0], 2);
+    expect(quote).toEqual({ exact: "a\n", placed: false });
+    expect(quoteMatchCount(web, quote.exact)).toBe(0);
+    expect(quoteProblem(blocks, blocks[0], quote.exact)).toBe("not-placed");
+  });
+
+  it("with text at the end keeps the line break before it", () => {
+    const blocks = splitBlocks("|&nbsp;|\n|-|\n|a|\n||\n\n~~~\na\n~~~\n");
+    const web = `${NBSP}\na\na`;
+    expect(anchorText(blocks)).toBe(web);
+    const quote = rowQuote(blocks, blocks[0], 2);
+    expect(quote).toEqual({ exact: "a\n", placed: true });
+    expect(quoteMatchCount(web, quote.exact)).toBe(1);
+  });
+
+  it("in the middle adds nothing between the blocks around it", () => {
+    expect(anchorText(splitBlocks("p\n\n~~~\n~~~\n\nq"))).toBe("p\nq");
+    const blocks = splitBlocks("|h|\n|-|\n|a|\n||\n\n~~~\n~~~\n\np");
+    const web = "h\na\np";
+    expect(anchorText(blocks)).toBe(web);
+    expect(rowQuote(blocks, blocks[0], 2)).toEqual({ exact: "a\n", placed: true });
+    expect(quoteMatchCount(web, "a\n")).toBe(1);
+  });
+
+  it("a saved no-break-space header comment is listed under its table, beside an unplaced empty row", () => {
+    const blocks = splitBlocks(D);
+    const web = `${NBSP}\na`;
+    expect(anchorText(blocks)).toBe(web);
+    const header = rowQuote(blocks, blocks[0], 0);
+    expect(header).toEqual({ exact: NBSP, placed: true });
+    expect(quoteMatchCount(web, NBSP)).toBe(1);
+    const saved = { quote: NBSP };
+    const listed = commentsByBlock(blocks, [saved]);
+    expect(listed.get(blocks[0].key)).toEqual([saved]);
+    expect(listed.get(blocks[1].key)).toEqual([]);
+    expect(quoteProblem(blocks, blocks[0], rowQuote(blocks, blocks[0], 2).exact)).toBe("not-placed");
   });
 });

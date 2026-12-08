@@ -12,7 +12,10 @@ export interface DocBlock {
   heading: string | null;
   /** For a fence: whether a closing fence line ends it (false when it runs to the end). */
   closed?: boolean;
-  /** On the document's last block: the source ends in a line break, so Web's text keeps the one after it. */
+  /**
+   * On the document's last block: the source ends in a line break, so Web's text keeps the one after
+   * it, unless the block is a fence, which Web renders with no line break after it.
+   */
   lastLineEnded?: boolean;
 }
 
@@ -297,15 +300,20 @@ function anchorModel(blocks: DocBlock[]): AnchorModel {
   let collapsed = "";
   const spans = new Map<DocBlock, { start: number; end: number }>();
   const textStarts = new Map<DocBlock, number>();
-  // Web ends each line it starts with a line break, unless the text is empty or already ends in one.
+  // Web ends each block with a line break, unless the text is empty or already ends in one.
+  let breakAt = -1;
+  let collapsedBreakAt = -1;
   const breakLine = () => {
     if (text !== "" && !text.endsWith("\n")) {
       text += "\n";
-      if (!collapsed.endsWith(" ")) collapsed += " ";
+      breakAt = text.length;
+      if (!collapsed.endsWith(" ")) {
+        collapsed += " ";
+        collapsedBreakAt = collapsed.length;
+      }
     }
   };
   for (const block of blocks) {
-    breakLine();
     const part = blockText(block);
     textStarts.set(block, text.length);
     text += part;
@@ -313,19 +321,25 @@ function anchorModel(blocks: DocBlock[]): AnchorModel {
     if (collapsed.endsWith(" ") && piece.startsWith(" ")) piece = piece.slice(1);
     spans.set(block, { start: collapsed.length, end: collapsed.length + piece.length });
     collapsed += piece;
+    breakLine();
   }
-  // The break after the last block stays only when the source ends in a line break, and never after a
-  // fence: Web renders one with no line break after it. A fence body's own last line break stays.
+  // When the text ends in a break Web added, Web takes it back unless the source ends in a line break
+  // and the last block is not a fence, which Web renders with no line break after it. A block with no
+  // text (an empty fence) adds none, so the break before it is the one taken back. A fence body's own
+  // last line break is text, and stays.
   const last = blocks[blocks.length - 1];
-  if (last?.lastLineEnded && !isFence(last)) breakLine();
+  if (breakAt === text.length && !(last?.lastLineEnded && !isFence(last))) {
+    text = text.slice(0, -1);
+    if (collapsedBreakAt === collapsed.length) collapsed = collapsed.slice(0, -1);
+  }
   const model = { text, collapsed, spans, starts: textStarts };
   models.set(blocks, model);
   return model;
 }
 
 /**
- * The whole document's text as Review Web anchors comments in it: each block starts a new line. After
- * the last block there is a line break only when the source ends in one and that block is not a
+ * The whole document's text as Review Web anchors comments in it: each block starts a new line. The
+ * text ends in a line break Web added only when the source ends in one and the last block is not a
  * fence; text that ends in a line break of its own (a fence body's last blank line) keeps it.
  */
 export function anchorText(blocks: DocBlock[]): string {
@@ -513,13 +527,14 @@ export function commentsByBlock<C extends { quote: string | null }>(blocks: DocB
   for (const comment of comments) {
     // The saved exact is matched as saved: its own whitespace can be what makes it unique.
     const exact = comment.quote ?? "";
-    const quote = exact.trim();
+    // Only spaces, tabs and line breaks are trimmed, as in isBlankQuote: a no-break space is text.
+    const quote = trimSeparators(exact);
     if (!quote) continue;
     const found = matchesIn(model, exact);
     const only = Array.isArray(found) && found.length === 1 ? found[0] : null;
     // A trailing whitespace run may match the line break after the block; it does not count as outside.
-    const reach = collapse(exact).trimEnd().length;
-    const lead = collapse(exact).length - collapse(exact).trimStart().length;
+    const reach = collapse(exact).replace(/ $/, "").length;
+    const lead = collapse(exact).length - collapse(exact).replace(/^ /, "").length;
     const wanted = collapse(quote).trim();
     const inside = (block: DocBlock) => {
       const span = model.spans.get(block);
