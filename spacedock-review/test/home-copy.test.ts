@@ -119,7 +119,10 @@ function drawRow(r: HomeRow) {
 /** Draws Home (again) with the data it last fetched and the keyword it holds. */
 function drawHome(onOpen = vi.fn()) {
   hooks.index = 0;
-  return { tree: expand(HomeView({ look, compact: false, onOpen })), onOpen };
+  // With pairing off, HomeView hands its props to the layout that draws Home; draw that layout.
+  const home = HomeView({ look, compact: false, onOpen }) as ReactElement<object>;
+  const layout = home.type as (p: object) => ReactNode;
+  return { tree: expand(layout(home.props)), onOpen };
 }
 const homePressables = (tree: ReactNode) => pressables(tree);
 const setKeyword = (tree: ReactNode, text: string) => {
