@@ -18,7 +18,7 @@ Version 0.1.0 is anonymous only: you read and comment as a guest reviewer. The p
 
   ![Home, light, narrow](design/v0.2/home-light-narrow.png)
 
-- **Where a card opens.** With Home closed, a card, link or `/review` goes to the shared Review tab; a tab opened beside for an earlier card can be shared too and follow it, until a card pressed with Home open goes to that tab. With Home open, it opens in the focused Review tab in a side pane (not Home), otherwise the first such tab in pane order, otherwise a new tab beside. Each tab has **Back**, **Home** and **Refresh**. A second tab is one press away for reading side by side.
+- **Where a card opens.** With Home closed, a card, link or `/review` goes to the shared Review tab; a tab opened beside for an earlier card can be shared too and follow it, until a card pressed with Home open goes to that tab while another shared tab is still open. With Home open, it opens in the focused Review tab in a side pane (not Home), otherwise the first such tab in pane order, otherwise a new tab beside. Each tab has **Back**, **Home** and **Refresh**. A second tab is one press away for reading side by side.
 - **Reading.** The document, its question, version and the owner's decision state. Mermaid diagrams, tables and code render with Paseo's own Markdown.
 
   ![Review, light, narrow](design/v0.2/review-light-narrow.png)
