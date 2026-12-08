@@ -234,12 +234,14 @@ describe("case 2: press isolation", () => {
     expect(icon.props.onPress).toBeUndefined();
   });
 
-  it("a press acts at once while the search keyboard is up", () => {
+  it("with the search keyboard up, the first tap only closes it: it opens nothing and copies nothing", () => {
+    // Home leaves keyboardShouldPersistTaps unset, so React Native's default "never" applies: the scroll
+    // view takes the first tap to close the keyboard and neither the row nor its copy icon receives it.
     query.data = list(SAME_TITLE);
     const { tree } = drawHome();
     const scroll = tree as ReactElement<{ keyboardShouldPersistTaps?: string }>;
     expect(scroll.type).toBe("ScrollView");
-    expect(scroll.props.keyboardShouldPersistTaps).toBe("handled");
+    expect(scroll.props.keyboardShouldPersistTaps ?? "never").toBe("never");
   });
 });
 

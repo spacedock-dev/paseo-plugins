@@ -191,13 +191,7 @@ function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: H
     );
 
   return (
-    // "handled": with the search keyboard up, a press on a row or its copy icon acts at once instead of
-    // only closing the keyboard.
-    <ScrollView
-      style={{ flex: 1 }}
-      contentContainerStyle={{ paddingBottom: SPACE.xxxl }}
-      keyboardShouldPersistTaps="handled"
-    >
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: SPACE.xxxl }}>
       <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.xs }]}>
         <Text style={{ color: c.foreground, fontSize: 22, fontWeight: "700", letterSpacing: -0.2 }}>Reviews</Text>
         <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>
