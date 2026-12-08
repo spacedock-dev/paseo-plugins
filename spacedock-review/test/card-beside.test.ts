@@ -104,15 +104,18 @@ function workspace(id: string) {
 
   /** The panel's effects for one tab: register while shared, then follow the latest request. */
   const deliver = (tab: Tab) => {
-    const nextState = pending.nextTabState(tab.state, pending.latestRequest(id, tab.id), {
+    const requested = pending.latestRequest(id, tab.id); // read once, before the transition can claim it
+    const nextState = pending.nextTabState(tab.state, requested, {
       tabId: tab.id,
       mountedAt: tab.mountedAt,
       sharedTabs: pending.sharedTabCount(id),
       claim: pending.claimRequest,
     });
     if (!nextState) return;
-    const taken = pending.latestRequest(id, tab.id);
-    if (taken?.tabId === undefined && taken?.mode === "shared") tab.tookOrdinary = true;
+    if (requested?.tabId === undefined && requested?.mode === "shared") {
+      tab.tookOrdinary = true;
+      expect(pending.ordinaryTakenBy(tab.id)).toBe(requested.id); // the store's own delivery record agrees
+    }
     const wasShared = tab.state.shared;
     tab.state = nextState;
     if (nextState.own) pending.markOwnTab(tab.id);
@@ -1345,6 +1348,29 @@ describe("tab roles, sequence by sequence", () => {
     }
   });
 
+  it("Home closes before the beside tab mounts, a card is pressed, Home reopens, then the tab mounts: it never took the card, so it is a reader at the next card", () => {
+    const ws = workspace("seq-superseded-late");
+    const firstHome = ws.home();
+    tick(100);
+    ws.card(R("a"));
+    const beside = ws.tabs.at(-1)!.id;
+    ws.close(firstHome);
+    tick(100);
+    ws.card(R("b"));
+    tick(100);
+    const secondHome = ws.home();
+    tick(10);
+    ws.mount(beside); // Home's request is the latest now, so the tab takes nothing
+    expect(ws.history(beside)).toEqual([]);
+    expect(pending.ordinaryTakenBy(beside)).toBeUndefined();
+    tick(100);
+    ws.card(R("c"));
+    expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: beside, mode: "new" });
+    expect(role(ws, beside)).toBe("reader");
+    expect(ws.history(beside)).toEqual([R("c")]);
+    expect(role(ws, secondHome)).toBe("own");
+  });
+
   it("after a reload with Home mounted again, a reader and the shared tab each take a card and keep their roles", () => {
     const ws = workspace("seq-reload");
     const seen = Date.now() - 1_000;
@@ -1511,14 +1537,6 @@ function sequences(length: number): Step[][] {
   return out;
 }
 
-/**
- * The one sequence these rules still break. The beside tab mounts after Home reopens, so it never takes
- * the card pressed with Home closed, but it is the only shared tab at the next card; this client cannot
- * tell it from a tab that took that card, so it keeps the tab's role.
- */
-const KNOWN_GAP =
-  "no center: open Home > card, Home open > close Home > card, Home closed > open Home > mount beside > card, Home open";
-
 describe("every interleaving of up to 7 steps keeps the beside-tab rules", () => {
   it("checks each one after every card pressed with Home open", () => {
     let played = 0;
@@ -1532,6 +1550,6 @@ describe("every interleaving of up to 7 steps keeps the beside-tab rules", () =>
       });
     }
     expect(played).toBe(9044);
-    expect(broken).toEqual([KNOWN_GAP]);
+    expect(broken).toEqual([]);
   });
 });
