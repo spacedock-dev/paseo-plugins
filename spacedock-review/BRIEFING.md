@@ -97,8 +97,8 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, the facts row (version, rev, sent time) beside the status pill, and CI (lint, 465 unit tests including a credential-leak test, a package check).
 2. **Reading parity with Review Web.** A file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
-4. **Sign in and comment as yourself.** Turns pairing in the plugin on: pair this computer from the Review tab or a card in the chat, sharing `rr`'s credential file. The code is built and ships switched off in 0.1.0.
-5. **Publish and decide as yourself.** Turns the owner's **Decide on the page** button on.
+4. **Sign in and comment as yourself.** Separate work that is not built yet. Comments still go in as a guest reviewer through the Room session, and pairing does not change that. The pairing UI (from the Review tab or a card in the chat, sharing `rr`'s credential file) and the owner's **Decide on the page** button are already built. They ship switched off in 0.1.0, and setting the one switch in `shared/features.ts` turns both back on together. The switch alone signs no comment in your name.
+5. **Publish and decide as yourself.** Publishing and deciding under your own account. Today **Decide on the page** only opens the owner's signed-in page in the browser; the plugin itself never decides.
 6. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
 
 ## 7. Changelog
