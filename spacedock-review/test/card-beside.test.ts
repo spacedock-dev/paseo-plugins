@@ -777,3 +777,72 @@ describe("V6: after a reload, a named request at the persisted seen time is stil
     });
   }
 });
+
+describe("V7: a newer Home request drops an older one no tab has claimed, as on main", () => {
+  /** Home pressed twice before either tab mounts; optionally a card in between or after. */
+  function twice(name: string, card: "none" | "between" | "after") {
+    const ws = workspace(name);
+    open.openHome(ws.layout, ws.id);
+    const first = ws.tabs.at(-1)!.id;
+    if (card === "between") open.openReviewBeside(ws.layout, ws.id, R("card"));
+    tick(3);
+    open.openHome(ws.layout, ws.id);
+    const second = ws.tabs.at(-1)!.id;
+    if (card === "after") open.openReviewBeside(ws.layout, ws.id, R("card"));
+    return { ws, first, second };
+  }
+
+  for (const order of ["first-mounts-first", "second-mounts-first"]) {
+    it(`two Home presses before mount (${order}): only the second tab becomes Home`, () => {
+      const { ws, first, second } = twice(`v7-${order}`, "none");
+      const mounts = order === "first-mounts-first" ? [first, second] : [second, first];
+      for (const tabId of mounts) ws.mount(tabId);
+      ws.deliver();
+      // As on main: the first tab never sees a request it may take and keeps its fresh state.
+      expect(ws.mounted.get(first)?.state).toEqual({ history: [], shared: true, seen: 0 });
+      expect(ws.mounted.get(second)?.state).toMatchObject({ history: [""], own: true, shared: false });
+      // The same result main's store gives: the latest request is the second Home request.
+      expect(pending.latestRequest(ws.id)).toMatchObject({ mode: "home", tabId: second });
+    });
+  }
+
+  for (const card of ["between", "after"] as const) {
+    it(`two Home presses with a card ${card === "between" ? "between them" : "after them"}: the second is Home`, () => {
+      const { ws, first, second } = twice(`v7-card-${card}`, card);
+      const beside = ws.tabs.find((t) => t.paneId === "side")!.id;
+      for (const tabId of [first, second, beside]) ws.mount(tabId);
+      ws.deliver();
+      expect(ws.mounted.get(second)?.state).toMatchObject({ history: [""], own: true });
+      expect(ws.mounted.get(first)?.state.own).toBeUndefined();
+      expect(ws.history(first)).toEqual([]);
+      // After them, the card goes beside. Between them, the second Home request replaces it as the
+      // workspace's latest, as a Home press replaces a pending review on main.
+      expect(ws.history(beside)).toEqual(card === "after" ? [R("card")] : []);
+    });
+  }
+
+  it("V3 still holds: one Home press, a card before Home mounts, Home stays Home", () => {
+    const ws = workspace("v7-v3");
+    open.openHome(ws.layout, ws.id);
+    const homeId = ws.tabs.at(-1)!.id;
+    open.openReviewBeside(ws.layout, ws.id, R("card"));
+    open.openReviewBeside(ws.layout, ws.id, R("card-2"));
+    const beside = ws.tabs.at(-1)!.id;
+    ws.mount(homeId);
+    ws.mount(beside);
+    ws.deliver();
+    expect(ws.mounted.get(homeId)?.state).toMatchObject({ history: [""], own: true });
+    expect(ws.history(beside)).toEqual([R("card-2")]);
+  });
+
+  it("Home requests of different workspaces do not drop each other", () => {
+    const a = workspace("v7-ws-a");
+    const b = workspace("v7-ws-b");
+    open.openHome(a.layout, a.id);
+    const homeA = a.tabs.at(-1)!.id;
+    open.openHome(b.layout, b.id);
+    open.openReviewBeside(a.layout, a.id, R("card"));
+    a.mount(homeA);
+    expect(a.mounted.get(homeA)?.state).toMatchObject({ history: [""], own: true });
+  });
+});

@@ -7,8 +7,8 @@
 // in a tab of its own in the main area, which never takes an ordinary request. While Home is open, a
 // card's request names the side tab that must take it too, whenever that tab mounted; no other tab does.
 // A named request is taken once, by its claim, and not by time: the time check is the ordinary
-// requests' own. A Home request waits for its tab apart from the latest request, so a card pressed
-// before Home mounts does not replace it.
+// requests' own. The newest Home request waits for its tab apart from the latest request, so a card
+// pressed before Home mounts does not replace it; a newer Home request does, as before.
 import { useSyncExternalStore } from "react";
 
 export interface ReviewRequest {
@@ -33,7 +33,7 @@ export interface TabFollow {
 }
 
 const latest = new Map<string, ReviewRequest>();
-/** Home requests by the tab they name, until that tab claims them. */
+/** Each workspace's newest Home request, until the tab it names claims it. */
 const homeRequests = new Map<string, ReviewRequest>();
 const claimed = new Set<number>();
 const sharedTabs = new Map<string, number>();
@@ -57,7 +57,7 @@ export function requestReview(
 export function requestHome(workspaceId: string, tabId: string): void {
   const home: ReviewRequest = { id: nextId++, shareUrl: "", at: Date.now(), mode: "home", tabId };
   latest.set(workspaceId, home);
-  homeRequests.set(tabId, home);
+  homeRequests.set(workspaceId, home);
   for (const listener of listeners) listener();
 }
 
@@ -98,12 +98,12 @@ export function usePendingReview(workspaceId: string, tabId?: string): ReviewReq
 }
 
 /**
- * The request the tab `tabId` follows, as usePendingReview reads it: the Home request naming that tab
- * while no tab has claimed it, otherwise the workspace's latest request.
+ * The request the tab `tabId` follows, as usePendingReview reads it: the workspace's newest Home
+ * request when it names that tab and is not claimed yet, otherwise the workspace's latest request.
  */
 export function latestRequest(workspaceId: string, tabId?: string): ReviewRequest | null {
-  const home = tabId === undefined ? undefined : homeRequests.get(tabId);
-  if (home && !claimed.has(home.id)) return home;
+  const home = homeRequests.get(workspaceId);
+  if (home && tabId !== undefined && home.tabId === tabId && !claimed.has(home.id)) return home;
   return latest.get(workspaceId) ?? null;
 }
 
