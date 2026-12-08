@@ -334,8 +334,9 @@ export function tableRows(block: DocBlock): string[] {
  * containers this plugin finds (a paragraph, a heading, a list item; a table cell is read on its own
  * in rowCells), and a code span pairs only within one of them, so it can cross a soft line break but
  * not a container's edge. Not modelled: the block structure inside a blockquote (list items, headings
- * and nested quotes there), an empty ATX heading line (`#` alone), and the rule that only an ordered
- * list starting at "1." can interrupt a paragraph: any list marker starts a new list item here.
+ * and nested quotes there), an empty ATX heading line (`#` alone), and the rule that of ordered list
+ * items only one numbered 1 (`1.` or `1)`) can interrupt a paragraph: any list marker starts a new
+ * list item here.
  */
 function proseText(source: string): string {
   const containers: string[][] = [];
