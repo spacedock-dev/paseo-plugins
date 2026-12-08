@@ -42,7 +42,11 @@ export function splitBlocks(markdown: string): DocBlock[] {
     } else if (/^(```|~~~)\s*mermaid\b/i.test(first)) kind = "mermaid";
     else if (/^(```|~~~)/.test(first)) kind = "code";
     else if (isTable(source)) kind = "table";
-    blocks.push({ key: `b${blocks.length}`, source, kind, heading, ...(closed === undefined ? {} : { closed }) });
+    const block: DocBlock = { key: `b${blocks.length}`, source, kind, heading, ...(closed === undefined ? {} : { closed }) };
+    // The source is trimmed, so whether its first line was indented as code is kept aside.
+    const lead = /^[ \t]*/.exec(joined.replace(/^\s*\n/, ""))?.[0] ?? "";
+    if (kind === "text" && columns(lead) >= 4) indentedStart.add(block);
+    blocks.push(block);
   };
 
   for (const line of lines) {
@@ -149,20 +153,37 @@ function validCodePoint(c: number): boolean {
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 
+/** A link's destination and title after its text, from the `]`: Web reads ticks there as no code. */
+const LINK_TAIL =
+  /^\]\([ \t]*\n?[ \t]*(?:<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)(?:[ \t]*\n?[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\n?[ \t]*\)/;
+
 /**
  * Code spans as CommonMark finds them in one inline container (a paragraph, heading, list item or
  * table cell), which may hold line breaks: a run of backticks opens a span only when it is not
  * escaped, and the span is closed by the next run of exactly as many backticks; with none, the run is
- * literal text. Inside a span a backslash is literal. Each span's content goes to `span`.
+ * literal text. Inside a span a backslash is literal. A link's destination and title, after a `]`
+ * that closes an open `[`, are passed over, so a tick there opens no span. Each span's content goes to
+ * `span`.
  */
 function replaceCodeSpans(text: string, span: (content: string) => string): string {
   let out = "";
   let i = 0;
+  let brackets = 0;
   while (i < text.length) {
     if (text[i] === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) {
       out += text.slice(i, i + 2);
       i += 2;
       continue;
+    }
+    if (text[i] === "[") brackets += 1;
+    if (text[i] === "]" && brackets > 0) {
+      brackets -= 1;
+      const tail = LINK_TAIL.exec(text.slice(i));
+      if (tail) {
+        out += tail[0];
+        i += tail[0].length;
+        continue;
+      }
     }
     if (text[i] !== "`") {
       out += text[i];
@@ -227,14 +248,19 @@ function inlineLines(source: string, trim = false): string[] {
     parked.push(text);
     return `\ue000${parked.length - 1}\ue001`;
   };
+  const afterSpace = (out: string) => out === "" || /[ \t\n\r\f]$/.test(out);
   const restore = (text: string) => {
     let out = "";
     let last = 0;
+    let afterCode = false;
     for (const m of text.matchAll(/\ue000(\d+)\ue001/g)) {
-      out += text.slice(last, m.index);
-      last = m.index + m[0].length;
       const i = Number(m[1]);
-      if (!(blank.has(i) && (out === "" || /[ \t\n\r\f]$/.test(out)))) out += parked[i];
+      const between = text.slice(last, m.index);
+      // Whitespace alone between two code spans is a text node of its own, dropped after whitespace.
+      if (!(afterCode && code.has(i) && WEB_SPACE.test(between) && afterSpace(out))) out += between;
+      last = m.index + m[0].length;
+      if (!(blank.has(i) && afterSpace(out))) out += parked[i];
+      afterCode = code.has(i);
     }
     return out + text.slice(last);
   };
@@ -333,24 +359,32 @@ export function tableRows(block: DocBlock): string[] {
  * trimmed except for the padding a code span keeps at its edge. Its lines are grouped into the
  * containers this plugin finds (a paragraph, a heading, a list item; a table cell is read on its own
  * in rowCells), and a code span pairs only within one of them, so it can cross a soft line break but
- * not a container's edge. Not modelled: the block structure inside a blockquote (list items, headings
- * and nested quotes there), an empty ATX heading line (`#` alone), and the rule that of ordered list
- * items only one numbered 1 (`1.` or `1)`) can interrupt a paragraph: any list marker starts a new
- * list item here.
+ * not a container's edge. A thematic break or setext underline ends a paragraph and adds no text, and
+ * a line indented as code where no paragraph is open is read on its own line (its inline marks are
+ * still read, which Web's code block does not do). Not modelled: the block structure inside a
+ * blockquote (list items, headings and nested quotes there), an empty ATX heading line (`#` alone),
+ * and the rule that of ordered list items only one numbered 1 (`1.` or `1)`) can interrupt a
+ * paragraph: any list marker starts a new list item here.
  */
-function proseText(source: string): string {
+function proseText(source: string, indented = false): string {
   const containers: string[][] = [];
   let current: string[] | null = null;
   let quoted = false;
   // A list item's continuation lines lose the indentation up to its content, as Web renders them.
   let indent = 0;
-  for (let raw of source.split("\n")) {
+  for (const [n, written] of source.split("\n").entries()) {
+    let raw = written;
+    // A thematic break (or a setext underline) ends the paragraph and adds no text.
+    if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(raw)) {
+      current = null;
+      continue;
+    }
+    // A line indented as code where no paragraph is open is read on its own, never joined to the next.
+    const code = !current && (n === 0 ? indented : columns(/^[ \t]*/.exec(raw)?.[0] ?? "") >= 4);
     const heading = /^#{1,6}\s+/.test(raw);
     const item = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(raw);
     const quote = /^\s*>/.test(raw);
-    if (current && !heading && !item && !quote && indent > 0) {
-      raw = raw.replace(new RegExp(`^ {0,${indent}}`), "");
-    }
+    if (current && !heading && !item && !quote && indent > 0) raw = stripColumns(raw, indent);
     const line = raw
       .replace(/^#{1,6}\s+/, "")
       .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "")
@@ -364,15 +398,38 @@ function proseText(source: string): string {
       current = [];
       containers.push(current);
       quoted = quote;
-      indent = item ? item[0].length : 0;
+      indent = item ? columns(item[0]) : 0;
     }
     current.push(line);
-    if (heading) current = null;
+    if (heading || code) current = null;
   }
   return containers
     .flatMap((lines) => inlineLines(lines.join("\n"), true))
     .filter((line) => line !== "")
     .join("\n");
+}
+
+/** Text blocks whose first line was indented four columns or more, as code. */
+const indentedStart = new WeakSet<DocBlock>();
+
+/** How many columns a run of spaces and tabs takes, a tab reaching the next multiple of 4. */
+function columns(text: string): number {
+  let col = 0;
+  for (const c of text) col = c === "\t" ? col + 4 - (col % 4) : col + 1;
+  return col;
+}
+
+/** `line` without up to `n` columns of leading spaces and tabs; a tab only partly used leaves spaces. */
+function stripColumns(line: string, n: number): string {
+  let col = 0;
+  let i = 0;
+  while (i < line.length && col < n && (line[i] === " " || line[i] === "\t")) {
+    const width = line[i] === "\t" ? 4 - (col % 4) : 1;
+    if (col + width > n) return " ".repeat(col + width - n) + line.slice(i + 1);
+    col += width;
+    i += 1;
+  }
+  return line.slice(i);
 }
 
 const textCache = new WeakMap<DocBlock, string>();
@@ -386,7 +443,7 @@ export function blockText(block: DocBlock): string {
       ? tableText(tableRows(block))
       : isFence(block)
         ? fenceBody(block)
-        : proseText(block.source);
+        : proseText(block.source, indentedStart.has(block));
   textCache.set(block, text);
   return text;
 }

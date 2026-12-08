@@ -63,6 +63,25 @@ describe("a code span in prose reads as Web reads it", () => {
     expect(anchorText(blocks)).toBe("x\ny\n");
   });
 
+  const blockEdges: [string, string, string][] = [
+    ["a tick in a link destination opens no span", "[x](foo`)\n`bar`", "x\nbar"],
+    ["a tick in a link destination does not close a span on the next line", "[x](foo`)\nbar`", "x\nbar`"],
+    ["a thematic break ends the paragraph and adds no text", "a `x\n***\ny` b", "a `x\ny` b"],
+    ["a setext underline ends the paragraph and adds no text", "x\n---\ny", "x\ny"],
+    ["a list item's indentation is taken in columns, a partly used tab leaving spaces", "- `a\n\tb`", `a${SP}${SP}${SP}b`],
+    ["whitespace alone between two spans is dropped after whitespace", "` a  ` `b`", "a b"],
+    ["whitespace alone between two spans is kept after text", "x`   ` `b`", `x${SP}${SP}${SP}b`],
+    ["a first line indented as code is not joined to the next", "\t`*\n[\n`>", "`*\n[\n`>"],
+    ["an indented first line after a blank line is not joined to the next", "a\n\n\t`b\nc` d", "a\n`b\nc` d"],
+    ["an indented line after an empty quote line is not joined to the next", "x\n>\n\t`a\nb` c", "x\n`a\nb` c"],
+  ];
+
+  for (const [name, md, web] of blockEdges) {
+    it(`${name}: ${JSON.stringify(md)} reads as ${JSON.stringify(web)}`, () => {
+      expect(anchorText(splitBlocks(md))).toBe(web);
+    });
+  }
+
   it("the default quote for a paragraph keeps its first-sentence reading", () => {
     const [block] = splitBlocks("x `a\nb` y");
     expect(defaultQuote(block)).toBe("x a");
