@@ -305,26 +305,47 @@ describe("case 3: clipboard refusal", () => {
 });
 
 describe("case 4: eligibility", () => {
-  const states = (source: HomeRow["source"]) => [
-    row({ shareUrl: `https://review.spacedock.md/r/${source}_revoked`, source, state: "revoked", revokedAt: PAST }),
-    row({ shareUrl: `https://review.spacedock.md/r/${source}_expired`, source, state: "expired", expiresAt: PAST }),
-    row({ shareUrl: `https://review.spacedock.md/r/${source}_active`, source }),
-    row({ shareUrl: `https://review.spacedock.md/r/${source}_forever`, source, expiresAt: null }),
+  // Published rows carry the device listing's lifecycle, so they take every state.
+  const published = [
+    row({ shareUrl: "https://review.spacedock.md/r/published_revoked", state: "revoked", revokedAt: PAST }),
+    row({ shareUrl: "https://review.spacedock.md/r/published_expired", state: "expired", expiresAt: PAST }),
+    row({ shareUrl: "https://review.spacedock.md/r/published_active" }),
+    row({ shareUrl: "https://review.spacedock.md/r/published_forever", expiresAt: null }),
   ];
+  // Opened-only rows as Home's server builds them: no lifecycle data, always active.
+  const opened = (id: string, title: string | null): HomeRow =>
+    row({
+      shareUrl: `https://review.spacedock.md/r/${id}`,
+      title,
+      documentName: null,
+      source: "opened",
+      createdAt: null,
+      expiresAt: null,
+      revokedAt: null,
+      openedAt: "2026-12-07T00:00:00Z",
+      state: "active",
+    });
+  const openedRows = [opened("opened_titled", "Someone else's"), opened("opened_untitled", null)];
 
-  it("in both sections, only active rows (with or without an expiry) have Copy; every row keeps Open", () => {
-    query.data = list([...states("published"), ...states("opened")]);
-    const found = homePressables(drawHome().tree);
-    const labels = found.map((p) => p.label);
-    expect(labels.filter((l) => l.startsWith("Copy link"))).toHaveLength(4);
-    expect(labels.filter((l) => l.startsWith("Open"))).toHaveLength(8);
-    for (const source of ["published", "opened"] as const) {
-      for (const r of states(source)) {
-        const { copy, found: rowFound, onOpen } = drawRow(r);
-        expect(Boolean(copy)).toBe(r.state === "active");
-        rowFound.find((p) => p.label.startsWith("Open"))?.onPress?.();
-        expect(onOpen).toHaveBeenCalledWith(r.shareUrl);
-      }
+  it("published rows have Copy only when active, with or without an expiry; every row keeps Open", () => {
+    query.data = list([...published, ...openedRows]);
+    const labels = homePressables(drawHome().tree).map((p) => p.label);
+    expect(labels.filter((l) => l.startsWith("Copy link"))).toHaveLength(2 + openedRows.length);
+    expect(labels.filter((l) => l.startsWith("Open"))).toHaveLength(published.length + openedRows.length);
+    for (const r of published) {
+      const { copy, found: rowFound, onOpen } = drawRow(r);
+      expect(Boolean(copy)).toBe(r.state === "active");
+      rowFound.find((p) => p.label.startsWith("Open"))?.onPress?.();
+      expect(onOpen).toHaveBeenCalledWith(r.shareUrl);
+    }
+  });
+
+  it("every opened-only row, as Home's server builds it, has Copy and Open", () => {
+    for (const r of openedRows) {
+      const { copy, found: rowFound, onOpen } = drawRow(r);
+      expect(copy).toBeDefined();
+      rowFound.find((p) => p.label.startsWith("Open"))?.onPress?.();
+      expect(onOpen).toHaveBeenCalledWith(r.shareUrl);
     }
   });
 
