@@ -1,5 +1,7 @@
 Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. Mermaid diagrams, tables and code render with Paseo's own Markdown, on desktop, web and phones. The tab follows Paseo's light or dark theme and carries Spacedock Review's yellow and mark.
 
+**0.1.0 is anonymous only.** You read and comment as a guest reviewer. The plugin does not sign in, does not pair this computer and does not decide: it has no **Pair this computer** button, no pairing card or agent tool, and no **Decide on the page** button. One switch in `shared/features.ts` turns pairing and deciding back on in a later release; until then that code ships switched off.
+
 ## Home and navigation
 
 - The Review tab opens on **Reviews**, its Home: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; pasting a review link opens it.
@@ -15,7 +17,7 @@ Spacedock Review brings Spacedock Review into Paseo: a Review tab beside the cha
 
 Every agent gets, when it opens:
 
-- the `spacedock_review_show` tool, the `spacedock_review_pair` tool (see Pairing), and
+- the `spacedock_review_show` tool (in 0.1.0, no pairing tool; see Pairing), and
 - a short instruction appended to its system prompt. It covers only the handover of a finished document; checks or skills you asked for run first. When the agent hands you a finished Markdown document to read, review, approve or reflect on (a briefing, plan, spec, report, write-up, release notes, a plan to approve before work is dispatched), or has a share link, it calls `spacedock_review_show` with the file's `path` or the link's `url`, even when you did not say "review", and again after each revision, without asking where to show it. A document for you to read or approve, such as a plan you will approve, goes to a .md file and the card, not inline. Showing a `path` uploads the document to Spacedock Review, where anyone with the link can read it until it expires, so before a document's first upload the agent asks you once, in one short line. It does not ask again for revisions of that document. It does not ask at all when you asked for review (to review, approve, as in "draft ... for me to approve", comment on, send or share it), or for a share link (which uploads nothing). It must not paste the link, give a bare file path, or render the document inline with File(), Snippet() or Draft(). After a successful call its reply names the document by title, without its path or link; if the call fails, it says what failed and may give the local path. On hosts that list tools by name only (deferred tools), it loads the tool by name first. It does not use the tool for code, logs, data files, images, config, short answers, edits or running commands. `path` takes a Markdown file; `url` takes any share link.
 
 The exact text is `REVIEW_CARD_INSTRUCTIONS` in `server/card-tool.ts`.
@@ -30,17 +32,13 @@ The exact text is `REVIEW_CARD_INSTRUCTIONS` in `server/card-tool.ts`.
 - **Read**: the document, its question, version and the owner's decision state.
 - **Comment**: press the speech bubble beside a passage, adjust the quote, write the comment and send it. On a table, pick the row first; when that row's text repeats in the document, the rows above it are added to the quote until it is unique, so the web page puts the comment on the right row. Comments are sent as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it). The name is self-declared and not verified.
 - **See comments**: your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
-- **Decide**: on the signed-in page, never in the plugin. When this computer's `rr` device published the review, the view shows one button, **Decide on the page**. It opens the owner's decision link (the share link plus `#decide`) in your browser, where Spacedock Review opens its Finish step with nothing chosen. You pick the decision and type the reason there, signed in as the owner. After you decide, the view shows the decision at its next refresh. Anyone else sees "Only the owner decides; pair this computer to decide here." instead of a button.
+- **Decide**: not in the plugin. The owner decides on Spacedock Review's own page, signed in, in a browser; the view shows the decision state, and a decision made there at its next refresh. In 0.1.0 the view has no **Decide on the page** button and no line about who decides.
 
   Why the plugin does not decide: the `rr` device key on this computer can be read and used by every process of your user, including the agents whose work is waiting for your decision. If the key could decide, an agent could approve its own work. So the device key only publishes and reads; it never decides. For the same reason the plugin never signs in: a session it held would sit beside the key, where agents could use it too. The decision is your press on Spacedock Review's page, in your own signed-in browser.
 
-## Pairing this computer
+## Pairing
 
-- **Start.** Press **Pair this computer** on Home, or let an agent call `spacedock_review_pair`. A pairing card appears in the chat, and Home shows the same live block. The agent gets a fixed sentence and never the code or the link.
-- **Finish in your own browser.** The card shows the pairing code. **Open Spacedock Review to pair** opens your usual browser at the pairing page; check that it shows the same code, then press Pair there. The card then reads "Paired as <your account>", and Home's line names the account.
-- **The link is never shown.** Whoever opens it while signed in could pair this computer to their account, so it is only opened by the button, and only when it is an https address on the server being paired. The code and the link stay in the plugin's daemon memory while the request waits, and go only to your Paseo app over the plugin's own channel: never to a tool result, a chat row, a log or a file. This keeps them out of transcripts; it is not a wall against another program running as your user, which can run `rr pair` itself.
-- **When something goes wrong.** A request that is still usable sends you back to the same link. **Get a new link** appears only once the last one has confirmed ended (expired, cancelled, refused). If it is not known whether pairing finished (rr stopped early, Paseo restarted), the card offers only **Check again**, which reads the pairing status and never starts a new pairing. Only one pairing per server runs at a time: a second start, from another agent or from Home, shows the same one. rr's first final word (paired, expired, cancelled) is the one the card keeps: rr is then stopped, and anything it prints later is ignored.
-- **Needs an rr that prints pairing events.** The plugin reads one JSON event per line from `rr pair`. Their names are placeholders until rr ships them, kept in one file (`server/rr-pair-events.ts`).
+0.1.0 does not pair this computer. To publish with `rr`, or to open links on a Review server other than `review.spacedock.md`, pair `rr` on the daemon host in a terminal with `rr pair`; the plugin picks that up as described under "Which links count". Home's line reads "This computer" and names no server or account. A pairing card left in an older chat from an earlier build draws nothing and starts or follows no pairing, and the daemon answers none of the plugin's pairing calls.
 
 ## Data and access
 

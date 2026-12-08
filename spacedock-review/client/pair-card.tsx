@@ -167,3 +167,8 @@ export function PairCard({ agentId, item, theme, layout }: PluginTimelineItemPro
     </View>
   );
 }
+
+/** A pairing card while pairing is off: it draws nothing and subscribes to nothing. */
+export function PairCardOff(_props: PluginTimelineItemProps<PairCardData>) {
+  return null;
+}

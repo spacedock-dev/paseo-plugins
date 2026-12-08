@@ -6,9 +6,11 @@
 
 ## 1. What it is and for whom
 
-Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. It is for people who run coding agents in Paseo and get their plans and reports back as Spacedock Review briefings: you read, comment and follow the decision in the same window as the agent that asked.
+Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the chat lists your reviews and opens one to read and comment on, without leaving Paseo. It is for people who run coding agents in Paseo and get their plans and reports back as Spacedock Review briefings: you read, comment and see the decision state in the same window as the agent that asked.
 
 It works on Paseo desktop, web and phones, and follows Paseo's light or dark theme with Spacedock Review's yellow and mark.
+
+Version 0.1.0 is anonymous only: you read and comment as a guest reviewer. The plugin does not sign in, pair this computer or decide. Pairing and the owner's Decide button are built but ship switched off, behind one switch in `shared/features.ts`.
 
 ## 2. What works today
 
@@ -32,9 +34,9 @@ It works on Paseo desktop, web and phones, and follows Paseo's light or dark the
   ![Card, light, wide](design/v0.2/card-light-wide.png)
 
 - **Links and commands.** A share link in any chat message opens in the panel instead of the browser. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
-- **Deciding** happens on the signed-in page. For a review this computer published, **Decide on the page** opens the owner's decision link (`#decide`) at Spacedock Review's Finish step, with nothing chosen; the tab shows the decision at its next refresh. Readers see who decides instead. The device key never decides (see OVERVIEW.md).
+- **Deciding** is not in the plugin. The owner decides on Spacedock Review's signed-in page in a browser; the tab shows the decision at its next refresh. 0.1.0 has no Decide button and no pairing: no **Pair this computer** on Home, no pairing card, no `spacedock_review_pair` tool. The device key never decides (see OVERVIEW.md).
 
-Limits today: Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block and one on a table takes a whole row, never a single cell or diagram label; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
+Limits today: no sign-in, no pairing from Paseo (pair `rr` in a terminal with `rr pair`) and no deciding; Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block and one on a table takes a whole row, never a single cell or diagram label; a package's supporting files and HTML documents open in the browser; publishing and the full comment list need `rr` on the daemon host.
 
 ## 3. Architecture
 
@@ -64,7 +66,7 @@ flowchart LR
     RES["GET /api/briefing/{b}/results<br/>+ result.json"]
     LIST["GET /api/briefings"]
   end
-  Browser["Signed-in browser<br/>(decide)"]
+  Browser["Signed-in browser<br/>(owner decides)"]
   UI <--> S
   S <--> ST
   S --> ROOM
@@ -72,7 +74,7 @@ flowchart LR
   S -- device credential --> LIST
   S -- runs rr publish --> RR
   S -. reads titles .-> RR
-  UI -. Decide on the page .-> Browser
+  UI -. Open in browser .-> Browser
   Browser --> ROOM
 ```
 
@@ -87,15 +89,16 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 ## 5. Open decisions
 
 - **Account list rows.** When Spacedock Review offers paired devices an account list, whether its rows carry the share path (so a row opens directly) or only the title and time.
-- **Pairing in the plugin.** Who sets `agent_name` and `controller` when the plugin pairs the computer itself. The plugin does not invent them.
+- **Pairing in the plugin** (switched off in 0.1.0). Who sets `agent_name` and `controller` when the plugin pairs the computer itself. The plugin does not invent them.
 
 ## 6. What's next
 
-1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, and CI (lint, 132 unit tests including a credential-leak test, a package check).
+1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, and CI (lint, 465 unit tests including a credential-leak test, a package check).
 2. **Reading parity with Review Web.** A full facts row (version, rev, sent time, status), a file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
-4. **Pairing in the plugin.** Pair this computer from the Review tab (link and code shown together), sharing `rr`'s credential file. Works on today's Review service, with the account email until the service drops that requirement.
-5. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
+4. **Sign in and comment as yourself.** Turns pairing in the plugin on: pair this computer from the Review tab or a card in the chat, sharing `rr`'s credential file. The code is built and ships switched off in 0.1.0.
+5. **Publish and decide as yourself.** Turns the owner's **Decide on the page** button on.
+6. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
 
 ## 7. Changelog
 
@@ -105,3 +108,4 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **2026-12-06** One shared Review tab with Back, Home and Refresh.
 - **2026-12-06** Brand base (v0.1): Spacedock Review's look on Paseo's theme, with its mark and colours.
 - **2026-12-06** Roomier layout (v0.2). CI runs typecheck, lint, unit tests and a package check; error messages no longer echo credentials a server sends back.
+- **2026-12-08** 0.1.0 is anonymous only: pairing and **Decide on the page** ship switched off behind one switch.

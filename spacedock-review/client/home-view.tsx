@@ -2,8 +2,9 @@
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { PAIRING_AND_DECIDING } from "../shared/features";
 import { type PairOverview, pairOverviewSubscription, pairStartRpc } from "../shared/pair";
 import { hasShareShape, type HomeRow, homeRpc, originsRpc, REVIEW_ORIGIN } from "../shared/review";
 import { checkTypedLink } from "./links";
@@ -73,14 +74,26 @@ function Row({ look, row, onOpen }: { look: Look; row: HomeRow; onOpen(shareUrl:
   );
 }
 
-export function HomeView({ look, compact, onOpen }: { look: Look; compact: boolean; onOpen(shareUrl: string): void }) {
-  const c = look.theme.colors;
-  const listHome = useRpc(homeRpc);
-  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
-  const askOrigins = useRpc(originsRpc);
-  const [keyword, setKeyword] = useState("");
-  const [linkError, setLinkError] = useState<string | null>(null);
-  // Pairing: the live session's block, and the account each origin paired as.
+type HomeProps = { look: Look; compact: boolean; onOpen(shareUrl: string): void };
+
+/** Home's pairing state, present only with pairing on: pair.overview, the last start error, and start. */
+interface HomePairing extends PairOverview {
+  error: string | null;
+  start(): void;
+}
+
+/** Home's line about this computer. Without pairing it names no origin and no account. */
+export function accountLine(paired: readonly string[] | undefined, pairing: Pick<HomePairing, "accounts"> | null): string {
+  if (!pairing || !paired) return "This computer";
+  return pairedLine(paired, pairing.accounts);
+}
+
+export function HomeView(props: HomeProps) {
+  return PAIRING_AND_DECIDING ? <PairingHome {...props} /> : <HomeLayout {...props} pairing={null} />;
+}
+
+/** Home with pairing on: follows pair.overview for the live session's block and each origin's account. */
+function PairingHome(props: HomeProps) {
   const queryClient = useQueryClient();
   const startPair = useRpc(pairStartRpc);
   const [pair, setPair] = useState<PairOverview>({ accounts: [], current: null });
@@ -90,6 +103,24 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
     if (next.accounts.length !== pair.accounts.length) void queryClient.invalidateQueries({ queryKey: HOME_QUERY_KEY });
     setPair(next);
   });
+  const pairing: HomePairing = {
+    ...pair,
+    error: pairError,
+    start: () => {
+      setPairError(null);
+      startPair({}).catch((e: unknown) => setPairError(e instanceof Error ? e.message : String(e)));
+    },
+  };
+  return <HomeLayout {...props} pairing={pairing} />;
+}
+
+function HomeLayout({ look, compact, onOpen, pairing }: HomeProps & { pairing: HomePairing | null }) {
+  const c = look.theme.colors;
+  const listHome = useRpc(homeRpc);
+  const home = useQuery({ queryKey: HOME_QUERY_KEY, queryFn: () => listHome({}), staleTime: 30_000 });
+  const askOrigins = useRpc(originsRpc);
+  const [keyword, setKeyword] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
   const typedLink = keyword.trim().replace(/#.*$/, "");
   const rows = useMemo(() => (home.data?.rows ?? []).filter((r) => matches(r, keyword)), [home.data, keyword]);
   const published = rows.filter((r) => r.source === "published");
@@ -101,6 +132,23 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
     width: "100%" as const,
     alignSelf: "center" as const,
   };
+
+  // The live session's block, or "Pair this computer" while the public service is not paired.
+  const pairingBlock = (pair: HomePairing, paired: readonly string[] | undefined): ReactNode =>
+    pair.current ? (
+      <View style={[column, { marginTop: SPACE.lg }]}>
+        <PairBlock
+          key={pair.current.sessionId}
+          look={look}
+          sessionId={pair.current.sessionId}
+          origin={pair.current.origin}
+        />
+      </View>
+    ) : paired && !paired.includes(REVIEW_ORIGIN) ? (
+      <View style={[column, { marginTop: SPACE.lg, flexDirection: "row" }]}>
+        <Button look={look} label="Pair this computer" icon="Link" onPress={pair.start} />
+      </View>
+    ) : null;
 
   const section = (title: string, list: HomeRow[]) =>
     list.length === 0 ? null : (
@@ -121,32 +169,13 @@ export function HomeView({ look, compact, onOpen }: { look: Look; compact: boole
       <View style={[column, { paddingTop: SPACE.xxl, gap: SPACE.xs }]}>
         <Text style={{ color: c.foreground, fontSize: 22, fontWeight: "700", letterSpacing: -0.2 }}>Reviews</Text>
         <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>
-          {home.data ? pairedLine(home.data.paired, pair.accounts) : "This computer"}
+          {accountLine(home.data?.paired, pairing)}
         </Text>
       </View>
-      {pair.current ? (
-        <View style={[column, { marginTop: SPACE.lg }]}>
-          <PairBlock
-            key={pair.current.sessionId}
-            look={look}
-            sessionId={pair.current.sessionId}
-            origin={pair.current.origin}
-          />
-        </View>
-      ) : home.data && !home.data.paired.includes(REVIEW_ORIGIN) ? (
-        <View style={[column, { marginTop: SPACE.lg, flexDirection: "row" }]}>
-          <Button
-            look={look}
-            label="Pair this computer"
-            icon="Link"
-            onPress={() => {
-              setPairError(null);
-              startPair({}).catch((e: unknown) => setPairError(e instanceof Error ? e.message : String(e)));
-            }}
-          />
-        </View>
+      {pairing ? pairingBlock(pairing, home.data?.paired) : null}
+      {pairing?.error ? (
+        <Text style={[column, { color: c.statusDanger, fontSize: 13, marginTop: SPACE.sm }]}>{pairing.error}</Text>
       ) : null}
-      {pairError ? <Text style={[column, { color: c.statusDanger, fontSize: 13, marginTop: SPACE.sm }]}>{pairError}</Text> : null}
       <View style={[column, { marginTop: SPACE.xl, flexDirection: "row", gap: SPACE.sm, alignItems: "center" }]}>
         <View
           style={{
