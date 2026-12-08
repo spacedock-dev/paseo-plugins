@@ -319,10 +319,11 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const quoteTooLong = problem === "too-long";
   const notPlaced = problem === "not-placed";
 
-  // Keeps the open passage's bottom, and its comments, above the composer. The ScrollView's height
-  // (already short of the composer) comes from its layout, the offset from its scroll events, and the
-  // passage's place is measured against the scroll content when needed: a layout event alone misses
-  // a passage that moved without changing size.
+  // Keeps the selected passage's bottom, with the comments shown under it, above the composer. Every
+  // passage shows its comments, selected or not; only the selected one is kept in view. The
+  // ScrollView's height (already short of the composer) comes from its layout, the offset from its
+  // scroll events, and the passage's place is measured against the scroll content when needed: a
+  // layout event alone misses a passage that moved without changing size.
   const scrollRef = useRef<NativeScrollView>(null);
   const contentRef = useRef<View>(null);
   const selectedRow = useRef<View>(null);
@@ -345,7 +346,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       scrollRef.current?.scrollTo({ y, animated: true });
     });
   }, []);
-  // Selection, the composer opening or closing, and a new comment arriving after Send.
+  // Selection, the composer opening or closing, and the selected passage's comment count changing (after
+  // Send, or a refresh that brings one).
   useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
@@ -570,7 +572,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                       ) : (
                         <Markdown>{block.source}</Markdown>
                       )}
-                      {isSelected && on.length > 0 ? (
+                      {on.length > 0 ? (
                         <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
                           {on.map((cm, i) => (
                             <CommentCard key={cm.id ?? i} look={look} comment={cm} />

@@ -1,0 +1,297 @@
+// Every passage shows its comments under it, selected or not. ReviewPanel is called as a plain
+// function with React's state and refs kept between calls in hook order, as React keeps them, so a
+// test can tap a bubble, type a draft, refresh the snapshot and render again. No renderer is involved:
+// the tests read the element tree the panel returns. Every name, link and comment here is demo data.
+import type { ReactElement, ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReviewComment, ReviewSnapshot } from "../shared/review";
+
+let slots: unknown[] = [];
+let cursor = 0;
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useCallback: <T>(fn: T) => fn,
+  useEffect: () => {},
+  useMemo: <T>(make: () => T) => make(),
+  useRef: <T>(current: T) => {
+    const i = cursor++;
+    if (!(i in slots)) slots[i] = { current };
+    return slots[i];
+  },
+  useState: <T>(initial: T) => {
+    const i = cursor++;
+    if (!(i in slots)) slots[i] = initial;
+    const set = (next: T | ((now: T) => T)) => {
+      slots[i] = typeof next === "function" ? (next as (now: T) => T)(slots[i] as T) : next;
+    };
+    return [slots[i], set];
+  },
+  useSyncExternalStore: <T>(_subscribe: unknown, getSnapshot: () => T) => getSnapshot(),
+}));
+vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  copyText: vi.fn(),
+  Icon: "Icon",
+  Loading: "Loading",
+  Markdown: "Markdown",
+  ScrollView: "ScrollView",
+  TextInput: "TextInput",
+  useToast: () => ({ show: vi.fn(), error: vi.fn() }),
+}));
+vi.mock("@getpaseo/plugin/client", () => ({
+  openExternalUrl: vi.fn(),
+  useRpc: () => vi.fn(),
+  useSubscription: vi.fn(),
+  useTabState: () => [{ history: [SHARE_URL], shared: false, seen: 0 }, vi.fn()],
+  useWorkspaceLayout: () => ({ get: () => ({ panes: [], tabs: [] }), open: vi.fn(), focus: vi.fn() }),
+}));
+let current: ReviewSnapshot;
+vi.mock("@tanstack/react-query", () => ({
+  useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false }),
+  useQuery: () => ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 0, refetch: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn(), isFetching: () => 0, getQueryState: () => undefined }),
+}));
+
+const SHARE_URL = "https://review.example.test/r/demo";
+const { ReviewPanel } = await import("../client/review-panel");
+const { rowQuote, splitBlocks } = await import("../client/blocks");
+
+const theme = { colors: new Proxy({}, { get: () => "#000000" }) };
+
+function snapshotOf(document: string, comments: Partial<ReviewComment>[]): ReviewSnapshot {
+  return {
+    shareUrl: SHARE_URL,
+    briefingId: "brf_demo",
+    version: 1,
+    question: "Demo question",
+    publishedAt: null,
+    artifactSha256: null,
+    documentName: "demo.md",
+    mediaType: "text/markdown",
+    document,
+    reviewerName: "Lin",
+    publisherAccess: false,
+    commentSource: "session",
+    publisherReadError: null,
+    decideUrl: null,
+    comments: comments.map((cm, i) => ({
+      id: `c${i}`,
+      author: "Lin",
+      authorKind: "person",
+      body: "",
+      quote: null,
+      receivedAt: null,
+      earlierVersion: false,
+      mine: true,
+      ...cm,
+    })),
+    decision: null,
+    fetchedAt: "2026-01-01T00:00:00Z",
+  };
+}
+
+type El = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
+const isEl = (node: unknown): node is El => typeof node === "object" && node !== null && "props" in node;
+const named = (el: El, name: string) => typeof el.type === "function" && el.type.name === name;
+
+/** Every element under `node`, depth first, without calling the components it names. */
+function all(node: ReactNode): El[] {
+  if (Array.isArray(node)) return node.flatMap(all);
+  if (!isEl(node)) return [];
+  return [node, ...all(node.props.children)];
+}
+
+/** One render, as React renders the panel after its state changed. */
+function render(compact = false): El {
+  cursor = 0;
+  return ReviewPanel({ theme, layout: { compact }, workspaceId: "w1", tab: { id: "t1" } } as never) as El;
+}
+
+interface Row {
+  key: string;
+  source: string;
+  cards: ReviewComment[];
+  count: number;
+  selected: boolean;
+  hasThread: boolean;
+  tap(): void;
+}
+
+/** The passages on screen, each with the cards under it and its gutter. */
+function rows(tree: El): Row[] {
+  return all(tree)
+    .filter((el) => Array.isArray(el.props.children) && el.props.children.some((c: unknown) => isEl(c) && named(c, "Gutter")))
+    .map((row) => {
+      const [text, gutter] = row.props.children as El[];
+      const [body, thread] = text.props.children as [El, El | null];
+      const cards = all(thread).filter((el) => named(el, "CommentCard"));
+      return {
+        key: String(row.key),
+        source: String(body.props.source ?? body.props.children),
+        cards: cards.map((card) => card.props.comment as ReviewComment),
+        count: gutter.props.count as number,
+        selected: gutter.props.selected as boolean,
+        hasThread: thread !== null,
+        tap: gutter.props.onPress as () => void,
+      };
+    });
+}
+
+const bodies = (row: Row) => row.cards.map((cm) => cm.body);
+const composer = (tree: El) => all(tree).find((el) => el.props.placeholder === "Your comment") ?? null;
+const rowOf = (tree: El, text: string) => {
+  const found = rows(tree).find((row) => row.source.includes(text));
+  if (!found) throw new Error(`no passage with ${text}`);
+  return found;
+};
+
+beforeEach(() => {
+  slots = [];
+});
+
+describe("each passage shows its comments under it, without selecting it", () => {
+  it("cards show on first open for 0, 1 and 3 comments, in snapshot order, with nothing selected", () => {
+    current = snapshotOf("Nothing to say here.\n\nScope is fixed.\n\nLaunch is Friday. Rollback is manual.\n", [
+      { quote: "Scope is fixed.", body: "one" },
+      { quote: "Launch is Friday.", body: "first" },
+      { quote: "Rollback is manual.", body: "second" },
+      { quote: "Launch is Friday. Rollback", body: "third" },
+    ]);
+    const tree = render();
+    const [empty, one, three] = rows(tree);
+    expect(rows(tree).some((row) => row.selected)).toBe(false);
+    expect(composer(tree)).toBeNull();
+    expect(empty).toMatchObject({ count: 0, hasThread: false });
+    expect(bodies(empty)).toEqual([]);
+    expect(one.count).toBe(1);
+    expect(bodies(one)).toEqual(["one"]);
+    expect(three.count).toBe(3);
+    expect(bodies(three)).toEqual(["first", "second", "third"]);
+  });
+
+  it("a table row's, a diagram's and a code fence's cards each sit under their block; the row picker still picks a row", () => {
+    const document = [
+      "| Region | Owner |",
+      "| --- | --- |",
+      "| West | Lin |",
+      "",
+      "```mermaid",
+      "graph TD; Plan-->Ship",
+      "```",
+      "",
+      "```js",
+      "return 7;",
+      "```",
+      "",
+    ].join("\n");
+    const blocks = splitBlocks(document);
+    const table = blocks.find((block) => block.kind === "table")!;
+    current = snapshotOf(document, [
+      { quote: rowQuote(blocks, table, 1).exact, body: "on the row" },
+      { quote: "Plan-->Ship", body: "on the diagram" },
+      { quote: "return 7;", body: "on the code" },
+    ]);
+    let tree = render();
+    expect(bodies(rowOf(tree, "West"))).toEqual(["on the row"]);
+    expect(bodies(rowOf(tree, "Plan-->Ship"))).toEqual(["on the diagram"]);
+    expect(bodies(rowOf(tree, "return 7;"))).toEqual(["on the code"]);
+
+    rowOf(tree, "West").tap();
+    tree = render();
+    const picker = all(tree).find((el) => named(el, "RowPicker"))!;
+    expect(picker.props.value).toBe(1);
+    expect((picker.props.rows as string[])[1]).toContain("West");
+    expect(all(tree).find((el) => el.type === "TextInput")!.props.value).toBe(rowQuote(blocks, table, 1).exact);
+    expect(bodies(rowOf(tree, "Plan-->Ship"))).toEqual(["on the diagram"]);
+  });
+
+  it("one comment under two identical fences shows under both, while the Comments tab counts it once", () => {
+    current = snapshotOf("```\nping()\n```\n\n```\nping()\n```\n", [{ quote: "ping()", body: "both" }]);
+    let tree = render();
+    const fences = rows(tree);
+    expect(fences).toHaveLength(2);
+    for (const fence of fences) {
+      expect(fence.count).toBe(1);
+      expect(bodies(fence)).toEqual(["both"]);
+    }
+    const tabs = all(tree).find((el) => named(el, "Segmented"))!;
+    expect((tabs.props.options as { label: string }[])[1].label).toBe("Comments 1");
+
+    (tabs.props.onChange as (v: string) => void)("comments");
+    tree = render();
+    expect(all(tree).filter((el) => named(el, "CommentCard"))).toHaveLength(1);
+  });
+
+  it("an unplaced comment and a quote-less note have no inline card or count, only the Comments tab", () => {
+    current = snapshotOf("Ship on Friday.\n", [
+      { quote: "Ship on Tuesday.", body: "unplaced" },
+      { quote: null, body: "note" },
+    ]);
+    let tree = render();
+    const [ship] = rows(tree);
+    expect(ship).toMatchObject({ count: 0, hasThread: false });
+    const tabs = all(tree).find((el) => named(el, "Segmented"))!;
+    (tabs.props.onChange as (v: string) => void)("comments");
+    tree = render();
+    expect(all(tree).filter((el) => named(el, "CommentCard")).map((el) => (el.props.comment as ReviewComment).body)).toEqual([
+      "unplaced",
+      "note",
+    ]);
+  });
+
+  it("own and peer cards under a passage keep their names and the you badge", () => {
+    current = snapshotOf("Scope is fixed.\n", [
+      { quote: "Scope is fixed.", author: "Lin", mine: true, body: "mine" },
+      { quote: "Scope is fixed.", author: "Jo", mine: false, body: "peer" },
+    ]);
+    const cards = all(render()).filter((el) => named(el, "CommentCard"));
+    const drawn = cards.map((card) => all((card.type as (p: unknown) => ReactNode)(card.props)));
+    const texts = drawn.map((els) => els.filter((el) => el.type === "Text").map((el) => el.props.children));
+    const pills = drawn.map((els) => els.filter((el) => named(el, "Pill")).map((el) => el.props.text));
+    expect(texts[0]).toContain("Lin");
+    expect(pills[0]).toEqual(["you"]);
+    expect(texts[1]).toContain("Jo");
+    expect(pills[1]).toEqual([]);
+  });
+
+  it("a comment that arrives on refresh shows its count and card together, without selecting the passage", () => {
+    current = snapshotOf("Scope is fixed.\n", []);
+    expect(rows(render())[0]).toMatchObject({ count: 0, hasThread: false });
+    current = snapshotOf("Scope is fixed.\n", [{ quote: "Scope is fixed.", author: "Jo", mine: false, body: "late" }]);
+    const [row] = rows(render());
+    expect(row).toMatchObject({ count: 1, selected: false });
+    expect(bodies(row)).toEqual(["late"]);
+  });
+
+  it("a draft is open on Alpha while Beta's card stays visible; only Alpha is selected", () => {
+    current = snapshotOf("Alpha is here.\n\nBeta is here.\n", [{ quote: "Beta is here.", author: "Jo", mine: false, body: "on beta" }]);
+    rowOf(render(), "Alpha").tap();
+    all(render())
+      .find((el) => el.props.placeholder === "Your comment")!
+      .props.onChangeText?.call(null, "draft on alpha");
+    const tree = render();
+    expect(rowOf(tree, "Alpha")).toMatchObject({ selected: true });
+    expect(rowOf(tree, "Beta")).toMatchObject({ selected: false });
+    expect(bodies(rowOf(tree, "Beta"))).toEqual(["on beta"]);
+    expect(composer(tree)!.props.value).toBe("draft on alpha");
+  });
+
+  it("two things at once: a long peer comment arrives above an open draft; the draft, selection and composer survive", () => {
+    const document = "Alpha is here.\n\nBeta is here.\n";
+    current = snapshotOf(document, []);
+    rowOf(render(true), "Beta").tap();
+    composer(render(true))!.props.onChangeText?.call(null, "draft on beta");
+    const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
+    current = snapshotOf(document, [{ quote: "Alpha is here.", author: "Jo", mine: false, body: long }]);
+    const tree = render(true);
+    expect(bodies(rowOf(tree, "Alpha"))).toEqual([long]);
+    expect(rowOf(tree, "Alpha").selected).toBe(false);
+    expect(rowOf(tree, "Beta").selected).toBe(true);
+    expect(composer(tree)!.props.value).toBe("draft on beta");
+    // The selected row is still the one measured and kept in view.
+    const beta = all(tree).find((el) => el.key === rowOf(tree, "Beta").key)!;
+    const alpha = all(tree).find((el) => el.key === rowOf(tree, "Alpha").key)!;
+    expect(beta.props.onLayout).toBeTypeOf("function");
+    expect(alpha.props.onLayout).toBeUndefined();
+  });
+});

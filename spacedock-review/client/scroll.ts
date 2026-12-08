@@ -1,14 +1,14 @@
 /**
  * Keeping the selected passage in view. The comment composer sits below the panel's ScrollView, so
  * opening it shrinks the viewport from the bottom; these pure helpers decide where to scroll and
- * which passage stays open, so the panel only measures and applies them.
+ * which passage stays selected, so the panel only measures and applies them.
  */
 
 /** Where a passage sits in the ScrollView's content, and what the ScrollView shows of it. */
 export interface ScrollFrame {
   /** Top of the passage, from the top of the scroll content. */
   blockY: number;
-  /** Height of the passage, its open comments included. */
+  /** Height of the passage, the comments under it included. */
   blockHeight: number;
   /** Height of the visible area: the ScrollView's own height, already short of the composer. */
   viewportHeight: number;
@@ -43,8 +43,9 @@ export function revealOffset({ blockY, blockHeight, viewportHeight, offset, marg
 }
 
 /**
- * Which passage is open, and whether the composer is open on it. An open passage shows its comments;
- * the composer is open only while writing.
+ * Which passage is selected, and whether the composer is open on it. Every passage shows its comments
+ * whether or not it is selected; the selected one is highlighted and kept in view, and the composer is
+ * open only while writing.
  */
 export type Focus = { key: string; composing: boolean } | null;
 
@@ -61,8 +62,8 @@ export function isComposing(focus: Focus, key: string): boolean {
 
 /**
  * After a comment on `sentKey` is sent: when that passage is still the one being written on, close
- * the composer but keep the passage open, so its comments, the new one included, stay in view. When
- * the reader has moved on to another passage meanwhile, leave that one as it is.
+ * the composer but keep the passage selected, so it stays in view with its comments, the new one
+ * included. When the reader has moved on to another passage meanwhile, leave that one as it is.
  */
 export function afterSend(focus: Focus, sentKey: string): Focus {
   return isComposing(focus, sentKey) ? { key: sentKey, composing: false } : focus;
