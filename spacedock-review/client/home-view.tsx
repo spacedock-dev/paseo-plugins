@@ -40,7 +40,9 @@ export function Row({
 }) {
   const c = look.theme.colors;
   const shareId = row.shareUrl.split("/r/")[1] ?? row.shareUrl;
-  // The file name gives way first: on a narrow screen it is cut short, and the age and expiry stay whole.
+  // The facts line is the file name, then the age and expiry. When both do not fit on one line, the age
+  // and expiry wrap whole to a second line and the file name keeps the first; only a file name wider
+  // than the row on its own is cut short.
   const when = [
     row.source === "published" ? ago(row.createdAt) : row.openedAt ? `opened ${ago(row.openedAt)}` : null,
     row.state === "revoked" ? "revoked" : row.state === "expired" ? "expired" : until(row.expiresAt),
@@ -89,16 +91,17 @@ export function Row({
           <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "600", lineHeight: 20 }} numberOfLines={2}>
             {row.title ?? `Untitled review · ${shareId}`}
           </Text>
-          <View style={{ flexDirection: "row", minWidth: 0 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", minWidth: 0 }}>
             {row.documentName ? (
               <Text style={[factStyle, { flexShrink: 1 }]} numberOfLines={1}>
-                {row.documentName}
+                {/* The separator ends the name, so a wrapped second line starts with the age. No-break
+                    spaces: a plain space at the edge of a text is dropped on the web. */}
+                {when ? `${row.documentName}\u00a0·\u00a0` : row.documentName}
               </Text>
             ) : null}
             {when ? (
               <Text style={[factStyle, { flexShrink: 0 }]} numberOfLines={1}>
-                {/* A no-break space: a plain one at the start of a text is dropped on the web. */}
-                {row.documentName ? `\u00a0· ${when}` : when}
+                {when}
               </Text>
             ) : null}
           </View>
