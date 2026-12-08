@@ -2,7 +2,15 @@
 // (with a Home tab open, the request names the side tab that must take it); the header button opens
 // Home in a new tab of the workspace's main area.
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { isClaimed, isOwnTab, isSharedTab, markOwnTab, requestHome, requestReview } from "./pending";
+import {
+  isClaimed,
+  isOwnTab,
+  isSharedTab,
+  markOwnTab,
+  requestHome,
+  requestReview,
+  sharedTabCount,
+} from "./pending";
 
 export const PLUGIN_ID = "spacedock-review";
 export const REVIEW_PANEL_ID = "review";
@@ -65,13 +73,14 @@ export function openReviewBeside(
   }
   // Named, so no other tab takes it. A tab opened beside for a card is asked to read side by side
   // ("new") while its first-delivery intent is outstanding. The intent ends when the tab has claimed
-  // the request last named to it, or when it was replaced by a card pressed with Home closed and the
-  // tab is now a mounted shared tab, so it took that card's ordinary request; a replaced intent of a
-  // tab not mounted yet, or not shared, stays. Every other tab, mounted or not yet, is asked to keep
-  // the role it has ("shared" names the request, not the role), so a tab that became the shared tab
-  // while Home was closed stays shared, and a reader stays a reader.
+  // the request last named to it, or when that request was replaced by a card pressed with Home closed
+  // and the tab is now the workspace's only mounted shared tab. Registration does not show whether the
+  // tab took that card's request, only that it is shared; with another shared tab open, or not mounted
+  // or not shared, the intent stays. Every other tab, mounted or not yet, is asked to keep the role it
+  // has ("shared" names the request, not the role): a shared tab stays shared, a reader stays a reader.
   const intent = awaitingFirst.get(target);
-  if (intent && (isClaimed(intent.id) || (intent.replaced && isSharedTab(target)))) awaitingFirst.delete(target);
+  const soleShared = isSharedTab(target) && sharedTabCount(workspaceId) === 1;
+  if (intent && (isClaimed(intent.id) || (intent.replaced && soleShared))) awaitingFirst.delete(target);
   if (awaitingFirst.has(target)) {
     awaitingFirst.set(target, { id: requestReview(workspaceId, shareUrl, "new", target), replaced: false });
   } else requestReview(workspaceId, shareUrl, "shared", target);
@@ -83,7 +92,7 @@ export function openReviewBeside(
  * outstanding, with the id of the latest request named to it, and whether a card pressed there with
  * Home closed has since replaced that request. The intent can outlive the request it names. It is
  * dropped at the next card that names the tab once the tab has claimed that request, or once it was
- * replaced and the tab is a mounted shared tab; and at its workspace's next card once the tab is no
- * longer open there. A card in one workspace never drops another's tabs.
+ * replaced and the tab is the workspace's only mounted shared tab; and at its workspace's next card
+ * once the tab is no longer open there. A card in one workspace never drops another's tabs.
  */
 const awaitingFirstByWorkspace = new Map<string, Map<string, { id: number; replaced: boolean }>>();

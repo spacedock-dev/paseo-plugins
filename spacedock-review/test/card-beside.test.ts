@@ -47,6 +47,8 @@ interface Tab {
   state: State;
   mountedAt: number;
   unregister?: () => void;
+  /** Set once the tab has taken an ordinary (unnamed) request. */
+  tookOrdinary?: boolean;
 }
 
 /**
@@ -109,6 +111,8 @@ function workspace(id: string) {
       claim: pending.claimRequest,
     });
     if (!nextState) return;
+    const taken = pending.latestRequest(id, tab.id);
+    if (taken?.tabId === undefined && taken?.mode === "shared") tab.tookOrdinary = true;
     const wasShared = tab.state.shared;
     tab.state = nextState;
     if (nextState.own) pending.markOwnTab(tab.id);
@@ -1266,17 +1270,41 @@ describe("tab roles, sequence by sequence", () => {
     expect(role(ws, secondHome)).toBe("own");
   });
 
-  it("a shared tab in the center takes the card pressed with Home closed, and the beside tab mounting before Home reopens takes it too: it stays shared", () => {
+  it("the center tab and the beside tab both take the card pressed with Home closed; at the next card with Home open the beside tab reads side by side again, so only the center tab follows the next card with Home closed", () => {
     const ws = workspace("seq-center-takes-early");
     const beside = centerTakesB(ws);
     ws.mount(beside); // a fresh tab takes the ordinary request as shared, as any fresh tab does
     expect(role(ws, beside)).toBe("shared");
     expect(ws.history(beside)).toEqual([R("b")]);
     const secondHome = reopenHomeAndPressC(ws);
-    expect(role(ws, beside)).toBe("shared");
+    expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: beside, mode: "new" });
+    expect(role(ws, beside)).toBe("reader");
     expect(ws.history(beside)).toEqual([R("b"), R("c")]);
+    expect(pending.sharedTabCount(ws.id)).toBe(1);
+    expect(role(ws, secondHome)).toBe("own");
+    ws.close(secondHome);
+    tick(100);
+    ws.card(R("d"));
+    expect(ws.history("center-shared")).toEqual([R("b"), R("d")]);
+    expect(ws.history(beside)).toEqual([R("b"), R("c")]);
+    expect(role(ws, beside)).toBe("reader");
+  });
+
+  it("the center tab takes the card pressed with Home closed; the beside tab mounts after Home reopens, before the next card, and is a reader at that card", () => {
+    const ws = workspace("seq-center-takes-reopen");
+    const beside = centerTakesB(ws);
+    tick(100);
+    const secondHome = ws.home();
+    tick(10);
+    ws.mount(beside); // registers as shared, but never took the card pressed with Home closed
+    expect(ws.history(beside)).toEqual([]);
+    tick(100);
+    ws.card(R("c"));
+    expect(pending.latestRequest(ws.id)).toMatchObject({ tabId: beside, mode: "new" });
+    expect(role(ws, beside)).toBe("reader");
+    expect(ws.history(beside)).toEqual([R("c")]);
     expect(role(ws, "center-shared")).toBe("shared");
-    expect(ws.history("center-shared")).toEqual([R("b")]);
+    expect(pending.sharedTabCount(ws.id)).toBe(1);
     expect(role(ws, secondHome)).toBe("own");
   });
 
@@ -1404,5 +1432,106 @@ describe("tab roles, sequence by sequence", () => {
     expect(ws.history("fresh")).toEqual([R("b")]);
     expect(role(ws, "old")).toBe("reader");
     expect(ws.history("old")).toEqual([R("r")]);
+  });
+});
+
+// Every interleaving, up to a fixed length, of what a user does in a workspace that starts with Home
+// closed and, in one start, a mounted shared tab in the center. One step presses a card in another
+// workspace that has Home open. Three rules must hold after every card pressed with Home open, the one
+// step that decides a beside tab's role:
+//  - at most one tab follows the next card pressed with Home closed (at most one mounted shared tab);
+//  - a tab opened beside for a card with Home open that has mounted and never took an ordinary request
+//    is a reader;
+//  - the card does not take away the workspace's only shared tab when that tab took an ordinary request.
+type Step = "card, Home open" | "card, Home closed" | "open Home" | "close Home" | "mount beside" | "card elsewhere";
+const STEPS: Step[] = ["card, Home open", "card, Home closed", "open Home", "close Home", "mount beside", "card elsewhere"];
+
+/** Plays `steps`; returns the first broken rule with its step, "skip" when a step has nothing to do, or null. */
+function play(name: string, center: boolean, steps: Step[], everyStep: boolean): string | null {
+  const ws = workspace(name);
+  const other = workspace(`${name}-other`);
+  other.home();
+  if (center) {
+    ws.addTab("center-shared", "center");
+    ws.mount("center-shared");
+  }
+  let homeId: string | null = null;
+  const beside: string[] = []; // opened beside for a card with Home open
+  let card = 0;
+  let broken: string | null = null;
+  const sharedTabs = () => [...ws.mounted.values()].filter((tab) => tab.state.shared && !tab.state.own);
+  for (const [index, step] of steps.entries()) {
+    tick(10);
+    const sharedBefore = sharedTabs();
+    if (step === "card, Home open" || step === "card, Home closed") {
+      const before = new Set(ws.tabs.map((t) => t.id));
+      ws.card(R(`card-${++card}`));
+      if (step === "card, Home open") beside.push(...ws.tabs.filter((t) => !before.has(t.id)).map((t) => t.id));
+    } else if (step === "card elsewhere") other.card(R(`elsewhere-${++card}`));
+    else if (step === "open Home") homeId = ws.home();
+    else if (step === "close Home") {
+      ws.close(homeId!);
+      homeId = null;
+    } else {
+      const next = beside.find((tabId) => !ws.mounted.has(tabId));
+      if (!next) return "skip"; // the cards went to a tab already open beside
+      ws.mount(next);
+    }
+    if (broken || (!everyStep && step !== "card, Home open")) continue;
+    const at = `after step ${index + 1}`;
+    const shared = sharedTabs();
+    if (shared.length > 1) broken = `two shared tabs ${at}`;
+    else if (beside.some((tabId) => ws.mounted.get(tabId)?.state.shared && !ws.mounted.get(tabId)?.tookOrdinary))
+      broken = `a beside tab that took no ordinary request is shared ${at}`;
+    else if (step === "card, Home open" && sharedBefore.length === 1 && sharedBefore[0].tookOrdinary && shared.length === 0)
+      broken = `the only shared tab, which took an ordinary request, lost ${at}`;
+  }
+  return broken;
+}
+
+/** Every sequence of 1 to `length` steps that a user can take: Home opens only when closed, and so on. */
+function sequences(length: number): Step[][] {
+  const out: Step[][] = [];
+  const grow = (steps: Step[], homeOpen: boolean, waiting: number) => {
+    if (steps.length > 0) out.push(steps);
+    if (steps.length === length) return;
+    for (const step of STEPS) {
+      if (step === "card, Home open" && !homeOpen) continue;
+      if ((step === "card, Home closed" || step === "open Home") && homeOpen) continue;
+      if (step === "close Home" && !homeOpen) continue;
+      if (step === "mount beside" && waiting === 0) continue;
+      grow(
+        [...steps, step],
+        step === "open Home" ? true : step === "close Home" ? false : homeOpen,
+        waiting + (step === "mount beside" ? -1 : step === "card, Home open" ? 1 : 0),
+      );
+    }
+  };
+  grow([], false, 0);
+  return out;
+}
+
+/**
+ * The one sequence these rules still break. The beside tab mounts after Home reopens, so it never takes
+ * the card pressed with Home closed, but it is the only shared tab at the next card; this client cannot
+ * tell it from a tab that took that card, so it keeps the tab's role.
+ */
+const KNOWN_GAP =
+  "no center: open Home > card, Home open > close Home > card, Home closed > open Home > mount beside > card, Home open";
+
+describe("every interleaving of up to 7 steps keeps the beside-tab rules", () => {
+  it("checks each one after every card pressed with Home open", () => {
+    let played = 0;
+    const broken: string[] = [];
+    for (const center of [true, false]) {
+      sequences(7).forEach((steps, n) => {
+        const failure = play(`every-${center}-${n}`, center, steps, false);
+        if (failure === "skip") return;
+        played++;
+        if (failure) broken.push(`${center ? "center" : "no center"}: ${steps.join(" > ")}`);
+      });
+    }
+    expect(played).toBe(9044);
+    expect(broken).toEqual([KNOWN_GAP]);
   });
 });
