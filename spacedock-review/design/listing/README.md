@@ -20,6 +20,8 @@ Headlines and subtitles are in the `SLIDES` object at the top of `slides.html`. 
 
 Change the hash and capture again for the next slide; the page re-renders on `hashchange`.
 
+The rendered slides are kept in `design/listing/out/` (`1-cover.png` to `5-phone.png`, 2000 × 1250). The manifest's `media` points at those files on `main`, so replacing a file there updates the listing without a release. A capture at a higher device scale can be resized to 2000 × 1250.
+
 If a shot file is missing, its place shows a striped box labelled with the expected file name, so the layout can be checked before the screenshots exist.
 
 ## Shot files
@@ -32,8 +34,8 @@ Put them in `design/listing/shots/`. Capture at device scale 2 so they stay shar
 | `panel.png` | The panel opened from the card | Wide panel (1040 CSS px), scale 2: about 2080 × 1200 px or taller |
 | `comment.png` | A passage selected with a comment under it | Wide panel (1040 CSS px), scale 2: about 2080 × 1200 px or taller |
 | `home.png` | Home, the list of reviews | Wide panel (1040 CSS px), scale 2: about 2080 × 1200 px or taller |
-| `card.png` | The chat card alone | The card's own size at scale 2 (shown 560 px wide) |
-| `phone.png` | Panel or Home on a narrow screen | 390 × 844 CSS px viewport, scale 2: 780 × 1688 px |
+| `card.png` | The chat card alone | The card's own size at scale 2 (shown 780 px wide) |
+| `phone.png` | Panel or Home on a narrow screen | 390 × 844 CSS px viewport, scale 2: 780 × 1688 px. Crop off the app's own top bar; the frame leaves room for the notch above it |
 
 `design/capture/` can produce the panel and card shots with the demo review.
 
