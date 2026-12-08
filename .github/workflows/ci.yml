@@ -85,11 +85,36 @@ jobs:
           node-version: 22
       - run: node .github/scripts/install-fixtures.mjs
 
+  # A pull request that changes a plugin's code must update its BRIEFING.md, or say
+  # "Briefing: no change" in its description. The description is read fresh, so after
+  # editing it, re-running this job is enough.
+  briefing:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          export PR_BODY="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          node .github/scripts/briefing-check.mjs "$BASE_SHA"
+
   # One stable check for branch protection and auto-merge to require, whatever plugins run.
   # Passes when the jobs that had to run passed, or when none had to run.
   ci:
     if: always()
-    needs: [changes, plugins, install-fixtures]
+    needs: [changes, plugins, install-fixtures, briefing]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -97,3 +122,4 @@ jobs:
           test "${{ needs.changes.result }}" = success
           test "${{ needs.plugins.result }}" = success || test "${{ needs.plugins.result }}" = skipped
           test "${{ needs.install-fixtures.result }}" = success || test "${{ needs.install-fixtures.result }}" = skipped
+          test "${{ needs.briefing.result }}" = success || test "${{ needs.briefing.result }}" = skipped
