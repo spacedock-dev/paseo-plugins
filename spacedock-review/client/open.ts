@@ -44,8 +44,7 @@ export function openReviewBeside(
   if (!awaitingFirst) awaitingFirstByWorkspace.set(workspaceId, (awaitingFirst = new Map()));
   for (const tabId of awaitingFirst.keys()) if (!openIds.has(tabId)) awaitingFirst.delete(tabId);
   if (!reviewTabs.some((tab) => isOwnTab(tab.id))) {
-    // This ordinary request ends every beside tab's first-delivery intent here: whichever role such a
-    // tab takes from here on, it keeps.
+    // This ordinary request ends every outstanding first-delivery intent of this workspace's beside tabs.
     awaitingFirst.clear();
     requestReview(workspaceId, shareUrl);
     layout.open({ panelId }, { placement: { type: "beside" } });
