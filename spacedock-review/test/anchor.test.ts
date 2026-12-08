@@ -372,7 +372,7 @@ describe("review round 2", () => {
     const blocks = splitBlocks(md);
     expect(tableRows(blocks[0])).toEqual(["H", "a", "", "b"]);
     // Web's text has no line for the empty row.
-    expect(anchorText(blocks)).toBe("H\na\n\nb");
+    expect(anchorText(blocks)).toBe("H\na\nb");
     const quote = rowQuote(blocks, blocks[0], 2);
     expect(quote).toEqual({ exact: "a\n", placed: true });
     expect(webMatches("H\na\nb", quote.exact)).toHaveLength(1);
@@ -398,7 +398,7 @@ describe("review round 2", () => {
   });
 
   it("N1: an empty row with nothing unique above it is not placed", () => {
-    const blocks = splitBlocks("| H |\n|---|\n| a |\n|  |\n\n| H |\n|---|\n| a |\n|  |");
+    const blocks = splitBlocks("| H |\n|---|\n| a |\n|  |\n\n| H |\n|---|\n| a |\n|  |\n");
     expect(rowQuote(blocks, blocks[0], 2)).toEqual({ exact: "", placed: false });
   });
 });
