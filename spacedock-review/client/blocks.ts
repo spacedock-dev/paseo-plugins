@@ -478,6 +478,11 @@ const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
 export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
   if (!quote) return false;
   if (isFence(block)) return quote === fenceBody(block);
+  // A later line that starts like a list item, quote or heading may be paragraph text whose mark the
+  // block text drops; keep the quote rather than risk hiding one that names only part of the block.
+  if (block.kind === "text" && block.source.split("\n").slice(1).some((line) => /^\s*(?:(?:[-*+]|\d+[.)])\s|>|#)/.test(line))) {
+    return false;
+  }
   const shown = block.kind === "heading" ? plainText(block.source) : blockText(block);
   const exact = collapse(quote).trim();
   return exact !== "" && exact === collapse(shown).trim();
