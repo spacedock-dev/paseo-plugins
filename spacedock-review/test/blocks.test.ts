@@ -123,6 +123,30 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(block, "alpha 1")).toBe(false);
   });
 
+  it("compares a code or diagram body exactly, keeping its spaces and line breaks", () => {
+    const [code] = splitBlocks('```py\nprint("a b")\n```');
+    expect(quoteIsWholeBlock(code, 'print("a b")')).toBe(true);
+    expect(quoteIsWholeBlock(code, 'print("a  b")')).toBe(false);
+    const [diagram] = splitBlocks("```mermaid\ngraph TD\n  A-->B\n```");
+    expect(quoteIsWholeBlock(diagram, "graph TD\n  A-->B")).toBe(true);
+    expect(quoteIsWholeBlock(diagram, "graph TD\n A-->B")).toBe(false);
+    expect(quoteIsWholeBlock(diagram, "graph TD A-->B")).toBe(false);
+  });
+
+  it("compares a heading with the text the panel draws for it", () => {
+    const [heading] = splitBlocks("# R&D &amp; QA");
+    expect(heading.kind).toBe("heading");
+    expect(quoteIsWholeBlock(heading, defaultQuote(heading))).toBe(true);
+  });
+
+  it("leaves out a Setext heading's underline", () => {
+    for (const md of ["Overview\n========", "Overview\n--------"]) {
+      const [block] = splitBlocks(md);
+      expect(quoteIsWholeBlock(block, defaultQuote(block))).toBe(true);
+      expect(quoteIsWholeBlock(block, "Overview")).toBe(true);
+    }
+  });
+
   it("is false with no quote", () => {
     const [block] = splitBlocks("Some text.");
     expect(quoteIsWholeBlock(block, null)).toBe(false);

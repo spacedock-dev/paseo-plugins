@@ -471,12 +471,23 @@ const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
 
 /**
  * Whether a comment's quote is the whole visible text of the block it sits under, so the document
- * view need not print it again in the comment's card. Whitespace runs count as one space.
+ * view need not print it again in the comment's card. A code or diagram block compares its body
+ * exactly, spaces and line breaks included; other blocks count a whitespace run as one space. A
+ * heading compares the text the panel draws for it, and a Setext heading leaves out its underline.
  */
 export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
   if (!quote) return false;
+  if (isFence(block)) {
+    const trimNewlines = (text: string) => text.replace(/^\n+|\n+$/g, "");
+    const exact = trimNewlines(quote);
+    return exact !== "" && exact === trimNewlines(fenceBody(block));
+  }
+  const shown =
+    block.kind === "heading"
+      ? plainText(block.source)
+      : blockText(block).replace(/\n {0,3}(?:=+|-+)[ \t]*$/, "");
   const exact = collapse(quote).trim();
-  return exact !== "" && exact === collapse(blockText(block)).trim();
+  return exact !== "" && exact === collapse(shown).trim();
 }
 
 /** Review Web's text for one document, built once per list of blocks. */
