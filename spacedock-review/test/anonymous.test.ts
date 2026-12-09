@@ -2,7 +2,7 @@
 // a person or an agent, and reading, commenting and publishing work as before. Each case runs with the
 // switch as shipped (off) and, where it shows the test can see the thing hidden, with it on.
 // Demo hosts, demo share ids and fake credentials only.
-import { chmod, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -433,17 +433,20 @@ describe("case 4: stored pairing cards draw nothing and follow no session", () =
 describe("case 5: OVERVIEW and BRIEFING describe what ships", () => {
   const doc = (name: string) => readFile(join(__dirname, "..", name), "utf8");
 
-  it("say pairing ships in the plugin, and promise no deciding while that switch is off", async () => {
+  it("say pairing ships and rr is not needed, and promise no deciding while that switch is off", async () => {
     expect(PAIRING).toBe(true);
     expect(DECIDING).toBe(false);
     const overview = await doc("OVERVIEW.md");
     const briefing = await doc("BRIEFING.md");
-    expect(overview).toMatch(/\*\*Pairing is in the plugin; deciding is not\.\*\*/);
-    // The tool list names the pairing tool; nothing tells the person to press a Decide button.
+    expect(overview).toMatch(/\*\*No `rr` needed\.\*\*/);
+    expect(briefing).toMatch(/no `rr` command is needed/);
+    // The tool list names the pairing tool; nothing says publishing runs or needs the rr command.
     const toolLine = overview.split("\n").find((line) => line.startsWith("- the `spacedock_review_show` tool"));
     expect(toolLine).toMatch(/`spacedock_review_pair` tool \(see Pairing\)/);
     for (const text of [overview, briefing]) {
-      expect(text).not.toMatch(/pair `rr` in a terminal/);
+      expect(text).not.toMatch(/runs `rr publish`/);
+      expect(text).not.toMatch(/Publishing needs the `rr` command/);
+      // Nothing tells the person to press a Decide button.
       expect(text).not.toMatch(/the view shows one button, \*\*Decide on the page\*\*/);
       expect(text).not.toMatch(/UI -\. Decide on the page/);
     }
@@ -556,21 +559,27 @@ describe("case 6: reading, commenting and publishing work as before, with the sw
     d.dispose();
   });
 
-  it("publishes a Markdown file with rr publish, as before", async () => {
-    const bin = join(state.dir, "rr");
+  it("publishes a Markdown file over the API, with no rr on this computer", async () => {
+    // A local mock answers as review.spacedock.md; the fetch stub refuses every other address.
+    const mock = new MockReview(PUBLIC);
+    await mock.start();
+    const deviceId = `dev_${"a".repeat(26)}`;
+    await mkdir(join(state.dir, "subspace", "relay"), { recursive: true, mode: 0o700 });
     await writeFile(
-      bin,
-      `#!/usr/bin/env node\nprocess.stdout.write("share-url: ${PUBLIC}/r/share_PUB\\nbriefing: briefing:pub\\n");\n`,
+      join(state.dir, "subspace", "relay", "https%3A%2F%2Freview.spacedock.md.json"),
+      JSON.stringify({ deviceId, secret: `sec_${"b".repeat(51)}a` }),
+      { mode: 0o600 },
     );
-    await chmod(bin, 0o755);
-    vi.stubEnv("PASEO_REVIEW_RR", bin);
+    mock.bound.set(deviceId, "demo@example.com");
+    vi.stubEnv("PATH", "/nonexistent");
     const doc = join(state.dir, "plan.md");
     await writeFile(doc, "# Plan");
     const d = await daemon();
-    await expect(d.call("review.publish", { path: doc, question: "Ship it?" })).resolves.toEqual({
-      shareUrl: `${PUBLIC}/r/share_PUB`,
-      briefingId: "briefing:pub",
-    });
+    const result = (await d.call("review.publish", { path: doc, question: "Ship it?" })) as { shareUrl: string };
+    expect(result.shareUrl).toMatch(/^https:\/\/review\.spacedock\.md\/r\/[a-z2-7]{16}$/);
+    expect(mock.calls("POST /api/briefing")).toHaveLength(1);
     d.dispose();
+    vi.unstubAllGlobals();
+    await mock.stop();
   });
 });

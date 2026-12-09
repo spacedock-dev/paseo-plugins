@@ -24,11 +24,11 @@ Spacedock Review brings Spacedock Review into Paseo. A Review tab beside the cha
 
 It works on Paseo desktop, web and phones, and follows Paseo's light or dark theme with Spacedock Review's yellow and mark.
 
-You read and comment as a guest reviewer. The plugin pairs this computer with your Spacedock Review account itself, over the service's API. It does not sign in or decide; the owner's Decide button is built but ships switched off (`DECIDING` in `shared/features.ts`).
+You read and comment as a guest reviewer. The plugin pairs this computer with your Spacedock Review account and publishes your Markdown files to it by itself, over the service's API: no `rr` command is needed. It does not sign in or decide; the owner's Decide button is built but ships switched off (`DECIDING` in `shared/features.ts`).
 
 ## 2. What works today
 
-- **Home.** The Review tab opens on Reviews: the reviews this computer's `rr` device published, newest first, then the reviews you opened in Paseo. Search filters by title and file name; a pasted share link opens it.
+- **Home.** The Review tab opens on Reviews: the reviews this computer published (from the plugin, or with `rr` when it is installed), newest first, then the reviews you opened in Paseo. Search filters by title and file name; a pasted share link opens it.
 
   ![Home, light, narrow](design/v0.2/home-light-narrow.png)
 
@@ -41,17 +41,18 @@ You read and comment as a guest reviewer. The plugin pairs this computer with yo
 
   ![Comment, light, narrow](design/v0.2/comment-light-narrow.png)
 
-- **Seeing comments.** Your own comments always. Every reviewer's comments and the owner's decision when this computer's `rr` device published the document.
+- **Seeing comments.** Your own comments always. Every reviewer's comments and the owner's decision when this computer's device published the document.
 - **Pairing.** **Pair this computer** on Home, or an agent's `spacedock_review_pair` card, shows a comparison code and opens the pairing page in your browser; you press Pair there. The plugin uses `rr`'s credential file, or creates one in the same place by the service's rules, so `rr` and the plugin are one device.
+- **Publishing.** `/review <file.md>` or a card with a `path` publishes the file, only once this computer is paired, so it shows on your Home. The same file again is the next version of the same link; a revoked or expired link gets a new one; a newer version on the service stops the send, and nothing is overwritten.
 - **Agent card.** An agent calls `spacedock_review_show` with a share link or a Markdown path (published first). A Review card appears under the reply with **Open in panel**, **Open in browser** and **Copy link**.
 
   ![Card, light, narrow](design/v0.2/card-light-narrow.png)
   ![Card, light, wide](design/v0.2/card-light-wide.png)
 
-- **Links and commands.** A review link in a chat message opens in the panel instead of the browser, in an agent's message once it is complete and in yours. Two kinds of message are left as they are, so their links open the browser: a message of yours with an image attached, and a message that carries another plugin's ```ui or ```app block. `/review <share link>` opens any of them in the panel. `/review <share link>` opens one; `/review <file.md> [question]` publishes with `rr` and opens it.
+- **Links and commands.** A review link in a chat message opens in the panel instead of the browser, in an agent's message once it is complete and in yours. Two kinds of message are left as they are, so their links open the browser: a message of yours with an image attached, and a message that carries another plugin's ```ui or ```app block. `/review <share link>` opens any of them in the panel. `/review <share link>` opens one; `/review <file.md> [question]` publishes it and opens it.
 - **Deciding** is not in the plugin. The owner decides on Spacedock Review's signed-in page in a browser; the tab shows the decision at its next refresh. There is no Decide button. The device key never decides (see OVERVIEW.md).
 
-Limits today: no sign-in and no deciding; Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block; one on a table takes one row, and when that row's text repeats in the document, the rows above it are added until the quote is unique; if the rows run out first or the quote would pass 4000 characters, an empty quote, or one over 4000 characters, cannot be sent, and any other quote the web page cannot place gets a warning; never a single cell or diagram label; the tab shows the package's designated briefing document only, as Markdown, so a package's supporting files and HTML documents are read in the browser (the card's **Open in browser**); publishing needs the `rr` command on the daemon host, and the full comment list needs only `rr`'s stored device credential for that service.
+Limits today: no sign-in and no deciding; Home lists only this computer's reviews; a comment on a diagram or code block takes the whole block; one on a table takes one row, and when that row's text repeats in the document, the rows above it are added until the quote is unique; if the rows run out first or the quote would pass 4000 characters, an empty quote, or one over 4000 characters, cannot be sent, and any other quote the web page cannot place gets a warning; never a single cell or diagram label; the tab shows the package's designated briefing document only, as Markdown, so a package's supporting files and HTML documents are read in the browser (the card's **Open in browser**); publishing needs this computer paired with that service and sends one Markdown file of at most 1 MiB; the full comment list needs the device credential that published the review.
 
 ## 3. Architecture
 
@@ -60,10 +61,10 @@ Limits today: no sign-in and no deciding; Home lists only this computer's review
 **Server half.** Node, running inside Paseo's daemon. The device credential (shared with `rr`) never reaches the Paseo app or the chat, and is never logged. The daemon sends it, as a Bearer header, only to the Review service it belongs to.
 
 - **Reading and commenting** use the Room protocol as a guest, the same way a browser does: `POST /r/{s}` with `enter`, then submissions, each with `Origin`, the Room cookie and the CSRF header. Room sessions are kept in `~/.local/state/paseo-spacedock-review/sessions.json` (mode 600), so reopening a review resumes the same reviewer.
-- **The publisher's view** (every comment, the owner's decision) reads with the `rr` device credential: `GET /api/briefing/{b}/results`, then each `result.json`. Only a Resolution whose envelope says `owner: true` counts as the owner's decision.
-- **Home** combines `GET /api/briefings` (this device's reviews) with `rr`'s local publish records for titles and `opened.json` for reviews opened in Paseo. Listing opens no Room.
-- **Pairing** follows the service's `/pair.md`: binding check, OAuth metadata, `POST /api/pair/intent`, status polling, then the device-code token and the bind. The open request (key, code, link) is kept in `pairing/` (mode 600) while it can be resumed. Every reply is read as strict JSON (no repeated field names) and never logged. Home counts a service as paired only when its binding says so.
-- **Publishing** runs `rr publish`.
+- **The publisher's view** (every comment, the owner's decision) reads with the device credential: `GET /api/briefing/{b}/results`, then each `result.json`. Only a Resolution whose envelope says `owner: true` counts as the owner's decision.
+- **Home** combines `GET /api/briefings` (this device's reviews) with the plugin's own `publishes.json`, `rr`'s local publish records when there are any, and `opened.json` for reviews opened in Paseo. Listing opens no Room.
+- **Pairing** follows the service's `/pair.md`: binding check, OAuth metadata, `POST /api/pair/intent`, status polling, then the device-code token and the bind. The open request (key, code, link) is kept in `pairing/` (mode 600) while it can be resumed.
+- **Publishing** follows `/publish.md` and `/revise.md`: a v1 package (Briefing, manifest, the file) to `POST /api/briefing`, or `POST /api/room/{room}/briefing` with the last version as base. Each request's exact bytes and Idempotency-Key are saved in `publishing/` before it is sent, and only those are resent after a lost answer. Every reply is read as strict JSON (no repeated field names) and never logged.
 
 **What it does not use:** no signed-in session, no `/_home/published`, no decision route, no Ably change feed.
 
@@ -73,15 +74,16 @@ flowchart LR
     UI["Review tab<br/>(React Native, host Markdown + Mermaid)"]
     subgraph Daemon["Paseo daemon"]
       S["Plugin server (Node)"]
-      ST[("sessions.json<br/>opened.json<br/>mode 600")]
+      ST[("sessions.json, opened.json<br/>publishes.json, pairing/, publishing/<br/>mode 600")]
     end
   end
-  RR["rr<br/>device credential<br/>+ publish records"]
+  RR["Device credential<br/>(rr's file, shared)<br/>+ rr's publish records"]
   subgraph Relay["review.spacedock.md"]
     ROOM["POST /r/{s}<br/>enter, read, submit<br/>(guest: Origin + cookie + CSRF)"]
     RES["GET /api/briefing/{b}/results<br/>+ result.json"]
     LIST["GET /api/briefings"]
     PAIR["Pairing API<br/>binding, intent, token, bind"]
+    PUB["POST /api/briefing<br/>POST /api/room/{r}/briefing"]
   end
   Browser["Signed-in browser<br/>(owner decides)"]
   UI <--> S
@@ -90,8 +92,8 @@ flowchart LR
   S -- device credential --> RES
   S -- device credential --> LIST
   S -- device credential --> PAIR
-  S -- runs rr publish --> RR
-  S -. reads titles .-> RR
+  S -- device credential --> PUB
+  S -. reads / creates .-> RR
   UI -. Open in browser .-> Browser
   Browser --> ROOM
 ```
@@ -110,14 +112,15 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 
 - **Account list rows.** When Spacedock Review offers paired devices an account list, whether its rows carry the share path (so a row opens directly) or only the title and time.
 - **Names on the pairing page.** The plugin sends `agent_name` "Paseo" and `controller` "user", the guide's defaults (the host's name; "user" when the person's name is not known). Whether to let the person enter their own name instead.
+- **A revision behind the service.** When the service has a newer version than this computer last sent (409 `STALE_BASE`), the plugin stops and says so. There is no way yet to send the file anyway, as a new link or on top of the latest.
 
 ## 6. What's next
 
 1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, the facts row (version, rev, sent time) beside the status pill, and CI (lint, 465 unit tests including a credential-leak test, a package check).
 2. **Reading parity with Review Web.** A file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
-4. **Sign in and comment as yourself.** Separate work that is not built yet. Comments still go in as a guest reviewer through the Room session, and pairing does not change that. Pairing is on; the owner's **Decide on the page** button is built and ships switched off (`DECIDING` in `shared/features.ts`). Neither signs a comment in your name.
-5. **Publish and decide as yourself.** Publishing and deciding under your own account. Today **Decide on the page** only opens the owner's signed-in page in the browser; the plugin itself never decides.
+4. **Sign in and comment as yourself.** Separate work that is not built yet. Comments still go in as a guest reviewer through the Room session, and pairing does not change that. Pairing is on and publishes as your account; the owner's **Decide on the page** button is built and ships switched off (`DECIDING` in `shared/features.ts`). Neither signs a comment in your name.
+5. **Decide as yourself.** Publishing already goes to your account once this computer is paired. Today **Decide on the page** only opens the owner's signed-in page in the browser; the plugin itself never decides.
 6. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
 
 ## 7. Changelog
@@ -130,3 +133,4 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **2026-12-06** Roomier layout (v0.2). CI runs typecheck, lint, unit tests and a package check; error messages no longer echo credentials a server sends back.
 - **2026-12-08** 0.1.0 is anonymous only: pairing and **Decide on the page** ship switched off behind one switch.
 - **2026-12-09** Pairing in the plugin, over Spacedock Review's API, with no `rr pair`: Home's **Pair this computer** and the `spacedock_review_pair` card turn on; deciding stays off. Home counts a service as paired only when its binding says so.
+- **2026-12-09** No `rr` needed: the plugin publishes and revises Markdown files itself, over the API and only once this computer is paired. The same file again is the next version of its link; a revoked or expired link gets a new one. Home lists the plugin's own publishes.
