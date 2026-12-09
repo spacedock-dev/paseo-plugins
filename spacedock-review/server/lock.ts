@@ -7,9 +7,13 @@
 // that owner process is gone, whatever the lock's age, and taken over or released by renaming it to a unique
 // tombstone and checking the tombstone is the one judged; a lock path is never removed directly.
 //
-// Residual risk: where /proc is not available (macOS), a dead owner's pid reused by an unrelated process makes
-// its lock look alive, so it waits until that process ends; a lock folder on storage shared with another
-// computer cannot be judged from here at all.
+// Known limits, both to be replaced by an OS-level lock later:
+// (1) a three-way race on a stale lock can let two owners in (a taker's rename-back can fail when a third has
+//     taken the path meanwhile);
+// (2) on storage shared with another host, the pid and start-time check cannot see that host's process, so its
+//     live lock can be taken.
+// Also, where /proc is not available (macOS), a dead owner's pid reused by an unrelated process makes its lock
+// look alive, so it waits until that process ends.
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -128,8 +132,8 @@ export async function acquireLock(dir: string, name: string): Promise<() => Prom
     // Written in full first, then renamed into place: the lock never exists without its owner record.
     const staging = join(dir, `.new-${randomBytes(8).toString("hex")}`);
     await mkdir(staging, { mode: 0o700 });
-    await writeFile(join(staging, "owner"), mine, { mode: 0o600 });
     try {
+      await writeFile(join(staging, "owner"), mine, { mode: 0o600 });
       await rename(staging, lock);
       return async () => {
         await removeIfOwner(dir, lock, mine);

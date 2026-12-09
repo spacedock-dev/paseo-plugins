@@ -3,8 +3,21 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireLock, LockBusy, processStart } from "../server/lock";
+
+// Lets one test make the lock's owner write fail; every other call goes to the real module.
+const failOwnerWrite = vi.hoisted(() => ({ on: false }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    writeFile: (...args: Parameters<typeof real.writeFile>) =>
+      failOwnerWrite.on && String(args[0]).endsWith("owner")
+        ? Promise.reject(Object.assign(new Error("no space left"), { code: "ENOSPC" }))
+        : real.writeFile(...args),
+  };
+});
 
 let dir: string;
 const lock = () => join(dir, "demo.lock");
@@ -24,7 +37,10 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "sdr-lock-"));
   await (await import("node:fs/promises")).chmod(dir, 0o700);
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+afterEach(() => {
+  failOwnerWrite.on = false;
+  return rm(dir, { recursive: true, force: true });
+});
 
 describe("fix round 2: lock ownership", () => {
   it("never takes over a live owner's lock, however old", async () => {
@@ -64,5 +80,11 @@ describe("fix round 2: lock ownership", () => {
     await expect(acquireLock(dir, "demo")).rejects.toBeInstanceOf(LockBusy);
     await release();
     await (await acquireLock(dir, "demo"))();
+  });
+
+  it("a failed owner write leaves no staging folder behind", async () => {
+    failOwnerWrite.on = true;
+    await expect(acquireLock(dir, "demo")).rejects.toThrow(/no space left/);
+    expect(await readdir(dir)).toEqual([]);
   });
 });
