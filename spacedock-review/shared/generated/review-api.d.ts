@@ -892,6 +892,19 @@ export interface components {
                     uri: string;
                     rev: string;
                 };
+                images?: {
+                    artifactId: string;
+                    uri: string;
+                    /** @enum {string} */
+                    mediaType: "image/png" | "image/jpeg";
+                    rev: string;
+                    /** @description Stored width in pixels before EXIF orientation is applied. */
+                    width: number;
+                    /** @description Stored height in pixels before EXIF orientation is applied. */
+                    height: number;
+                    /** Format: base64 */
+                    bytes: string;
+                }[];
                 artifactBytesBase64: string;
             } | {
                 /** @description Noncredential, Room-scoped retention discriminators. Never authorization; absent when signing is unavailable. Host-only: not shell identity fields. */
@@ -1052,6 +1065,19 @@ export interface components {
                 uri: string;
                 rev: string;
             };
+            images?: {
+                artifactId: string;
+                uri: string;
+                /** @enum {string} */
+                mediaType: "image/png" | "image/jpeg";
+                rev: string;
+                /** @description Stored width in pixels before EXIF orientation is applied. */
+                width: number;
+                /** @description Stored height in pixels before EXIF orientation is applied. */
+                height: number;
+                /** Format: base64 */
+                bytes: string;
+            }[];
             artifactBytesBase64: string;
         } | {
             /** @description Noncredential, Room-scoped retention discriminators. Never authorization; absent when signing is unavailable. Host-only: not shell identity fields. */
@@ -3032,7 +3058,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        code: "publish_media_type_unsupported" | "markdown_media_type_unsupported" | "markdown_source_unverified" | "plain_text_media_type_unsupported" | "plain_text_source_unverified" | "html_media_type_unsupported" | "html_source_unverified" | "html_grammar_invalid" | "html_bounds_exceeded";
+                        code: "image_header_invalid" | "image_package_invalid" | "publish_media_type_unsupported" | "markdown_media_type_unsupported" | "markdown_source_unverified" | "plain_text_media_type_unsupported" | "plain_text_source_unverified" | "html_media_type_unsupported" | "html_source_unverified" | "html_grammar_invalid" | "html_bounds_exceeded";
                         error: string;
                         artifactId: string;
                         uri: string;
@@ -3210,7 +3236,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        code: "publish_media_type_unsupported" | "markdown_media_type_unsupported" | "markdown_source_unverified" | "plain_text_media_type_unsupported" | "plain_text_source_unverified" | "html_media_type_unsupported" | "html_source_unverified" | "html_grammar_invalid" | "html_bounds_exceeded";
+                        code: "image_header_invalid" | "image_package_invalid" | "publish_media_type_unsupported" | "markdown_media_type_unsupported" | "markdown_source_unverified" | "plain_text_media_type_unsupported" | "plain_text_source_unverified" | "html_media_type_unsupported" | "html_source_unverified" | "html_grammar_invalid" | "html_bounds_exceeded";
                         error: string;
                         artifactId: string;
                         uri: string;

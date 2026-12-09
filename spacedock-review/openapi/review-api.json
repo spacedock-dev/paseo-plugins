@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Relay",
-    "version": "2.19.0",
+    "version": "2.20.0",
     "description": "Relay's HTTP contract. This document is the contract; /llms.txt describes it. Browser-started intent operations and their mode receipts require the matching OAuth discovery capability: browser-armed-agent-pairing-v1 when for is supplied, or browser-unnamed-agent-pairing-v1 when it is omitted; describing them here does not enable that capability. Without it, device intent operations return unsupported_flow, browser intent entrances are unavailable, and ordinary pairing is preserved. An operation or field may be added at any time. A change that breaks an existing operation is first announced with `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers and a transition period, or moves to a new path version. `info.version` is `MAJOR.MINOR.PATCH`: an added operation, field or Room action raises MINOR, a break raises MAJOR, and a change to descriptive text alone raises PATCH."
   },
   "paths": {
@@ -3557,6 +3557,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
+                            "image_header_invalid",
+                            "image_package_invalid",
                             "publish_media_type_unsupported",
                             "markdown_media_type_unsupported",
                             "markdown_source_unverified",
@@ -3942,6 +3944,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
+                            "image_header_invalid",
+                            "image_package_invalid",
                             "publish_media_type_unsupported",
                             "markdown_media_type_unsupported",
                             "markdown_source_unverified",
@@ -9917,6 +9921,59 @@
                     ],
                     "additionalProperties": false
                   },
+                  "images": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "artifactId": {
+                          "type": "string"
+                        },
+                        "uri": {
+                          "type": "string"
+                        },
+                        "mediaType": {
+                          "type": "string",
+                          "enum": [
+                            "image/png",
+                            "image/jpeg"
+                          ]
+                        },
+                        "rev": {
+                          "type": "string"
+                        },
+                        "width": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Stored width in pixels before EXIF orientation is applied."
+                        },
+                        "height": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Stored height in pixels before EXIF orientation is applied."
+                        },
+                        "bytes": {
+                          "type": "string",
+                          "format": "base64",
+                          "contentEncoding": "base64",
+                          "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                        }
+                      },
+                      "required": [
+                        "artifactId",
+                        "uri",
+                        "mediaType",
+                        "rev",
+                        "width",
+                        "height",
+                        "bytes"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
                   "artifactBytesBase64": {
                     "type": "string"
                   }
@@ -10607,6 +10664,59 @@
                   "rev"
                 ],
                 "additionalProperties": false
+              },
+              "images": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "uri": {
+                      "type": "string"
+                    },
+                    "mediaType": {
+                      "type": "string",
+                      "enum": [
+                        "image/png",
+                        "image/jpeg"
+                      ]
+                    },
+                    "rev": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "Stored width in pixels before EXIF orientation is applied."
+                    },
+                    "height": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "Stored height in pixels before EXIF orientation is applied."
+                    },
+                    "bytes": {
+                      "type": "string",
+                      "format": "base64",
+                      "contentEncoding": "base64",
+                      "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                    }
+                  },
+                  "required": [
+                    "artifactId",
+                    "uri",
+                    "mediaType",
+                    "rev",
+                    "width",
+                    "height",
+                    "bytes"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "artifactBytesBase64": {
                 "type": "string"
