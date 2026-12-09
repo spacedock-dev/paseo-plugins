@@ -4,11 +4,13 @@
 // share link, next version); a revoked or expired link is published anew. Each request is saved (exact bytes
 // and Idempotency-Key) before it is sent, and a retry sends only those same bytes.
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { constants } from "node:fs";
+import { lstat, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { REVIEW_ORIGIN } from "../shared/review";
 import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
-import { redact, ReviewError, rrCredentialDir, stateDir } from "./relay";
+import { acquireLockWait, LockBusy, privateDir } from "./lock";
+import { redact, ReviewError, stateDir, stateHome } from "./relay";
 import { ApiError, apiCall, type ApiReply, errorCode, errorSentence, readBinding } from "./review-api";
 import { isObject } from "./strict-json";
 
@@ -17,7 +19,15 @@ export const MAX_PACKAGE_BYTES = 1024 * 1024;
 const ARTIFACT_ID = "artifact:plan";
 
 /** Waits between tries of an unanswered send; tests shorten it. */
-export const PUBLISH_TIMING = { retryMs: 2_000, tries: 3, timeoutMs: 30_000 };
+export const PUBLISH_TIMING = {
+  retryMs: 2_000,
+  tries: 3,
+  timeoutMs: 30_000,
+  /** The longest Retry-After waited out within one call; a longer one stops with the request kept. */
+  maxInlineWaitMs: 10_000,
+  /** How long a call waits for another Paseo publishing the same file. */
+  lockWaitMs: 120_000,
+};
 
 export interface PublishResult {
   shareUrl: string;
@@ -54,6 +64,8 @@ interface Transaction {
   manifest: unknown;
   key: string;
   contentType: string;
+  /** The device that first sent it: it is never resent under another credential. */
+  deviceId: string;
   roomId?: string;
   base?: { briefingId: string; version: number; shareUrl: string };
 }
@@ -61,11 +73,22 @@ interface Transaction {
 const recordsFile = () => join(stateDir(), "publishes.json");
 const txnDir = () => join(stateDir(), "publishing");
 
+/** Writes `file` atomically (a new temp file, then rename) inside a checked private folder of the plugin. */
 async function writePrivate(file: string, data: string | Buffer): Promise<void> {
-  await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, data, { mode: 0o600 });
+  await privateDir(stateDir(), dirname(file));
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
   await rename(tmp, file);
+}
+
+/** Runs `work` holding the records store's lock, across processes, so no concurrent save loses a record. */
+async function withStore<T>(work: () => Promise<T>): Promise<T> {
+  const release = await acquireLockWait(await privateDir(stateDir()), "publishes", 10_000);
+  try {
+    return await work();
+  } finally {
+    await release();
+  }
 }
 
 /** The plugin's own publish records, newest first. Unreadable records are skipped. */
@@ -83,14 +106,18 @@ export async function readPublishRecords(): Promise<PublishRecord[]> {
 }
 
 async function saveRecord(record: PublishRecord): Promise<void> {
-  const others = (await readPublishRecords()).filter((r) => !(r.origin === record.origin && r.path === record.path));
-  await writePrivate(recordsFile(), JSON.stringify([record, ...others].slice(0, 500)));
+  await withStore(async () => {
+    const others = (await readPublishRecords()).filter((r) => !(r.origin === record.origin && r.path === record.path));
+    await writePrivate(recordsFile(), JSON.stringify([record, ...others].slice(0, 500)));
+  });
 }
 
 async function dropRecord(origin: string, path: string): Promise<void> {
-  const all = await readPublishRecords();
-  const kept = all.filter((r) => !(r.origin === origin && r.path === path));
-  if (kept.length !== all.length) await writePrivate(recordsFile(), JSON.stringify(kept));
+  await withStore(async () => {
+    const all = await readPublishRecords();
+    const kept = all.filter((r) => !(r.origin === origin && r.path === path));
+    if (kept.length !== all.length) await writePrivate(recordsFile(), JSON.stringify(kept));
+  });
 }
 
 async function pendingFor(origin: string, path: string): Promise<Transaction | null> {
@@ -162,8 +189,17 @@ const notPaired = (origin: string) =>
   "Pair it first: Pair this computer on the Review tab's Home, or ask the agent to show the pairing card. " +
   "Publishing without pairing would not show the review on your Home.";
 
-/** Checks the path and reads the file. Refuses symlinks, dot-named files and the private state folders. */
-async function readSource(path: string): Promise<{ real: string; bytes: Buffer }> {
+/** Folders whose files are private: never published, wherever they are. `.worktrees` and the like are fine. */
+const PRIVATE_PARTS = new Set([".git", ".review", ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".password-store"]);
+const PRIVATE_NAME = /credential|secret|token|password/i;
+
+/**
+ * Checks the path and reads the file. Refuses symbolic links, dot-named files, private folders, and anything
+ * in the state root (XDG_STATE_HOME or ~/.local/state, where credentials and the plugin's records are). The
+ * file is opened without following a link (O_NOFOLLOW), checked on that descriptor (a regular file that is
+ * not the device credential under another name) and read from it.
+ */
+async function readSource(path: string, origin: string): Promise<{ real: string; bytes: Buffer }> {
   if (!isAbsolute(path)) throw new ReviewError("Give the file as an absolute path.");
   if (!/\.(md|markdown)$/i.test(path)) throw new ReviewError("Only Markdown files can be published.");
   let info;
@@ -174,20 +210,34 @@ async function readSource(path: string): Promise<{ real: string; bytes: Buffer }
   }
   if (info.isSymbolicLink()) throw new ReviewError("A symbolic link is not published; give the file itself.");
   if (!info.isFile()) throw new ReviewError(`Not a file: ${path}`);
+  const refuse = () => new ReviewError("That file is in a private or hidden place and is not published.");
   const real = await realpath(path);
   const parts = real.split(sep);
-  if (basename(real).startsWith(".") || parts.includes(".review") || parts.includes(".git")) {
-    throw new ReviewError("That file is in a private or hidden place and is not published.");
+  if (basename(real).startsWith(".") || parts.some((part) => PRIVATE_PARTS.has(part))) throw refuse();
+  const config = parts.indexOf(".config");
+  if (config >= 0 && parts.slice(config + 1).some((part) => PRIVATE_NAME.test(part))) throw refuse();
+  const root = await realpath(stateHome()).catch(() => stateHome());
+  if (real === root || real.startsWith(root + sep)) throw refuse();
+
+  let handle;
+  try {
+    handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    throw new ReviewError(`Cannot open ${path}.`);
   }
-  for (const privateDir of [stateDir(), rrCredentialDir()]) {
-    const resolved = await realpath(privateDir).catch(() => privateDir);
-    if (real === resolved || real.startsWith(resolved + sep)) {
-      throw new ReviewError("That file is in a private or hidden place and is not published.");
-    }
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new ReviewError(`Not a file: ${path}`);
+    // The device credential reached by another name (a hard link) is never published.
+    const credential = await stat(credentialPath(origin)).catch(() => null);
+    if (credential && credential.dev === opened.dev && credential.ino === opened.ino) throw refuse();
+    if (opened.size > MAX_PACKAGE_BYTES - 4096) throw new ReviewError("The file is too large to publish (the limit is 1 MiB).");
+    const bytes = await handle.readFile();
+    if (bytes.length > MAX_PACKAGE_BYTES - 4096) throw new ReviewError("The file is too large to publish (the limit is 1 MiB).");
+    return { real, bytes };
+  } finally {
+    await handle.close();
   }
-  const bytes = await readFile(real);
-  if (bytes.length > MAX_PACKAGE_BYTES - 4096) throw new ReviewError("The file is too large to publish (the limit is 1 MiB).");
-  return { real, bytes };
 }
 
 /** Builds and saves a new request for `bytes`; nothing is sent here. */
@@ -197,6 +247,7 @@ async function prepare(
   path: string,
   bytes: Buffer,
   question: string,
+  deviceId: string,
   base?: PublishRecord,
 ): Promise<Transaction> {
   const documentName = documentNameOf(path);
@@ -237,6 +288,7 @@ async function prepare(
     manifest,
     key: `pub_${randomBytes(32).toString("hex")}`,
     contentType: `multipart/form-data; boundary=${boundary}`,
+    deviceId,
     ...(base
       ? { roomId: base.roomId, base: { briefingId: base.briefingId, version: base.version, shareUrl: base.shareUrl } }
       : {}),
@@ -268,7 +320,11 @@ async function send(txn: Transaction, credential: DeviceCredential): Promise<Api
     }
     const retry = !reply || reply.status >= 500 || reply.status === 429;
     if (!retry || attempt >= PUBLISH_TIMING.tries) return reply;
-    const wait = Math.min((reply?.retryAfter ?? 0) * 1000 || PUBLISH_TIMING.retryMs, 10_000);
+    // A Retry-After is waited out in full, never cut short; one too long for this call stops it, and the
+    // saved request is resent by a later call.
+    const asked = reply?.retryAfter;
+    if (asked != null && asked * 1000 > PUBLISH_TIMING.maxInlineWaitMs) return reply;
+    const wait = asked != null ? asked * 1000 : PUBLISH_TIMING.retryMs;
     await new Promise((resolve) => setTimeout(resolve, wait));
   }
 }
@@ -343,8 +399,13 @@ function linkGone(reply: ApiReply): boolean {
 async function complete(txn: Transaction, credential: DeviceCredential): Promise<PublishRecord | "gone"> {
   const reply = await send(txn, credential);
   if (!reply || reply.status >= 500 || reply.status === 429) {
-    const wait = reply?.status === 429 && reply.retryAfter ? ` Spacedock Review asked to wait ${reply.retryAfter} s.` : "";
-    throw new ReviewError(`${UNSURE}${wait}`);
+    if (reply?.retryAfter) {
+      throw new ReviewError(
+        `Spacedock Review asked to wait ${reply.retryAfter} s. Try again after that: the same upload is resent, ` +
+          "so no second copy is made.",
+      );
+    }
+    throw new ReviewError(UNSURE);
   }
   if (reply.status === 200 || reply.status === 201) {
     const record = await accept(txn, credential, reply);
@@ -376,8 +437,41 @@ async function complete(txn: Transaction, credential: DeviceCredential): Promise
   );
 }
 
+/** Calls for one origin and file, queued in this process; the per-file lock covers other processes. */
+const queues = new Map<string, Promise<unknown>>();
+
 export async function publishMarkdown(path: string, question?: string, origin: string = REVIEW_ORIGIN): Promise<PublishResult> {
-  const { real, bytes } = await readSource(path);
+  const real = isAbsolute(path) ? await realpath(path).catch(() => path) : path;
+  const key = `${origin}\u0000${real}`;
+  const run = (queues.get(key) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => withFileLock(key, () => publishLocked(path, question, origin)));
+  queues.set(key, run);
+  const clear = () => {
+    if (queues.get(key) === run) queues.delete(key);
+  };
+  run.then(clear, clear);
+  return run;
+}
+
+/** Holds the cross-process lock for one origin and file while `work` runs. */
+async function withFileLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+  let release: () => Promise<void>;
+  try {
+    release = await acquireLockWait(await privateDir(stateDir(), txnDir()), `file-${sha256(key).slice(0, 32)}`, PUBLISH_TIMING.lockWaitMs);
+  } catch (error) {
+    if (error instanceof LockBusy) throw new ReviewError("Another Paseo on this computer is publishing this file now. Try again in a moment.");
+    throw new ReviewError("The plugin's state folder is not private, so nothing was published.");
+  }
+  try {
+    return await work();
+  } finally {
+    await release();
+  }
+}
+
+async function publishLocked(path: string, question: string | undefined, origin: string): Promise<PublishResult> {
+  const { real, bytes } = await readSource(path, origin);
   let credential: DeviceCredential | null;
   try {
     credential = await loadCredential(origin);
@@ -401,45 +495,32 @@ export async function publishMarkdown(path: string, question?: string, origin: s
   const text = bytes.toString("utf8");
   const wanted = questionOf(question, text, documentNameOf(real));
 
-  // An earlier send of this file that was never settled comes first.
+  // An earlier send of this file that was never settled comes first, and only as it was saved: the same bytes
+  // and key, by the same device. It is never dropped on a guess (a 404 readback may only mean "not yet"); only
+  // the service's answer settles it.
   const pending = await pendingFor(origin, real);
   if (pending) {
-    if (pending.artifactSha256 === sha256(bytes) && pending.question === wanted) {
-      const done = await complete(pending, credential);
-      if (done !== "gone") return result(done);
-    } else {
-      const a = await acceptance(origin, credential, pending.briefingId);
-      if (a) {
-        // It was accepted after all: remember it, then send the new content as its next version.
-        const shareUrl = typeof a.shareUrl === "string" ? a.shareUrl : null;
-        if (shareUrl && typeof a.roomId === "string" && typeof a.version === "number") {
-          await saveRecord({
-            origin,
-            path: real,
-            shareUrl,
-            roomId: a.roomId,
-            briefingId: pending.briefingId,
-            version: a.version,
-            question: pending.question,
-            documentName: pending.documentName,
-            publishedAt: new Date().toISOString(),
-            expiresAt: typeof a.expiresAt === "string" ? a.expiresAt : null,
-          });
-        }
-      }
-      await dropTxn(pending);
+    if (pending.deviceId !== credential.deviceId) {
+      throw new ReviewError(
+        "An earlier upload of this file was started with another device credential and is not settled, so it " +
+          "is not resent under this one and nothing new was sent.",
+      );
     }
+    const done = await complete(pending, credential);
+    if (done === "gone") await dropRecord(origin, real);
+    else if (pending.artifactSha256 === sha256(bytes) && pending.question === wanted) return result(done);
+    // The file changed since: the settled send is the base for the new content.
   }
 
   const live = (await readPublishRecords()).find(
     (r) => r.origin === origin && r.path === real && !(r.expiresAt && Date.parse(r.expiresAt) <= Date.now()),
   );
   if (live) {
-    const done = await complete(await prepare("revise", origin, real, bytes, wanted, live), credential);
+    const done = await complete(await prepare("revise", origin, real, bytes, wanted, credential.deviceId, live), credential);
     if (done !== "gone") return result(done, true);
     await dropRecord(origin, real);
   }
-  const done = await complete(await prepare("publish", origin, real, bytes, wanted), credential);
+  const done = await complete(await prepare("publish", origin, real, bytes, wanted, credential.deviceId), credential);
   // Only a revise can find its link gone.
   if (done === "gone") throw new ReviewError(UNSURE);
   return result(done);

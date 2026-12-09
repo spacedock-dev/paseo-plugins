@@ -1,6 +1,9 @@
 // Publishing and revising over the service's API, against a local mock Review server (test/mock-review.ts).
 // XDG_STATE_HOME is a temp folder; nothing reaches a real service. Every credential here is made up.
-import { chmod, lstat, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialPath } from "../server/credential";
@@ -16,6 +19,8 @@ const timing = { ...PUBLISH_TIMING };
 let state: Awaited<ReturnType<typeof tempState>>;
 let mock: MockReview;
 let doc: string;
+/** The person's files: outside the state root, as in real use (the state root is never published). */
+let work: string;
 let output: string[];
 
 async function placeCredential(bound = true) {
@@ -31,8 +36,8 @@ beforeEach(async () => {
   mock = new MockReview();
   await mock.start();
   PUBLISH_TIMING.retryMs = 1;
-  doc = join(state.dir, "work", "release-plan.md");
-  await mkdir(join(state.dir, "work"), { recursive: true });
+  work = await mkdtemp(join(tmpdir(), "sdr-work-"));
+  doc = join(work, "release-plan.md");
   await writeFile(doc, "# Ship the release?\n\nPlan text.\n");
   output = [];
   const record = (...args: unknown[]) => output.push(args.map(String).join(" "));
@@ -46,6 +51,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   await mock.stop();
   await state.cleanup();
+  await rm(work, { recursive: true, force: true });
 });
 
 const publishes = () => mock.calls("POST /api/briefing");
@@ -65,10 +71,10 @@ describe("what may be published", () => {
   it("refuses a missing file, a symlink, a dot-named file and the private state folders", async () => {
     await placeCredential();
     await expect(publishMarkdown(join(state.dir, "missing.md"), undefined, ORIGIN)).rejects.toThrow(/^No such file: /);
-    const link = join(state.dir, "work", "link.md");
+    const link = join(work, "link.md");
     await symlink(doc, link);
     await expect(publishMarkdown(link, undefined, ORIGIN)).rejects.toThrow(/symbolic link/);
-    const hidden = join(state.dir, "work", ".notes.md");
+    const hidden = join(work, ".notes.md");
     await writeFile(hidden, "x");
     await expect(publishMarkdown(hidden, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
     const inState = join(state.dir, "subspace", "relay", "x.md");
@@ -79,7 +85,7 @@ describe("what may be published", () => {
 
   it("publishes from a checkout inside a dot folder (such as .worktrees)", async () => {
     await placeCredential();
-    const nested = join(state.dir, "work", ".worktrees", "branch", "plan.md");
+    const nested = join(work, ".worktrees", "branch", "plan.md");
     await mkdir(join(nested, ".."), { recursive: true });
     await writeFile(nested, "# Plan\n");
     await expect(publishMarkdown(nested, undefined, ORIGIN)).resolves.toMatchObject({ version: 1 });
@@ -140,7 +146,7 @@ describe("publish, then revise the same file's live link", () => {
 
   it("another file gets its own link", async () => {
     await placeCredential();
-    const other = join(state.dir, "work", "other.md");
+    const other = join(work, "other.md");
     await writeFile(other, "# Other\n");
     const a = await publishMarkdown(doc, undefined, ORIGIN);
     const b = await publishMarkdown(other, undefined, ORIGIN);
@@ -209,6 +215,109 @@ describe("an uncertain send is retried only with the same bytes and key", () => 
     const result = await publishMarkdown(doc, undefined, ORIGIN);
     expect(mock.rooms.size).toBe(1);
     expect(result).toMatchObject({ version: 2, revised: true });
+  });
+});
+
+describe("fix round 1", () => {
+  const busy = { status: 503, body: { error: "writes are paused; try again shortly" } };
+
+  it("two concurrent first sends of one file make one Room (versions 1 and 2), not two", async () => {
+    await placeCredential();
+    const results = await Promise.all([publishMarkdown(doc, undefined, ORIGIN), publishMarkdown(doc, undefined, ORIGIN)]);
+    expect(mock.rooms.size).toBe(1);
+    expect(results.map((r) => r.version).sort()).toEqual([1, 2]);
+    expect(new Set(results.map((r) => r.shareUrl)).size).toBe(1);
+  });
+
+  it("concurrent sends of different files keep every record", async () => {
+    await placeCredential();
+    const files = await Promise.all(
+      Array.from({ length: 6 }, async (_, i) => {
+        const file = join(work, `doc-${i}.md`);
+        await writeFile(file, `# Doc ${i}\n`);
+        return file;
+      }),
+    );
+    await Promise.all(files.map((file) => publishMarkdown(file, undefined, ORIGIN)));
+    expect((await readPublishRecords()).map((r) => r.path).sort()).toEqual(files.sort());
+  });
+
+  it("waits for another process publishing the same file, and says so when it does not finish", async () => {
+    await placeCredential();
+    PUBLISH_TIMING.lockWaitMs = 100;
+    const key = `${ORIGIN}\u0000${await realpath(doc)}`;
+    const dir = join(state.dir, "paseo-spacedock-review", "publishing");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    const lock = join(dir, `file-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
+    await mkdir(lock, { mode: 0o700 });
+    await writeFile(join(lock, "owner"), `${process.pid} other-daemon`);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Another Paseo on this computer is publishing this file/);
+    expect(publishes()).toEqual([]);
+  });
+
+  it("a send left unsure is resent as saved, never replaced by a fresh publish, even after the file changed", async () => {
+    await placeCredential();
+    // The first three sends get no answer and do nothing: a readback would find nothing (404).
+    mock.on("POST /api/briefing", (_r, n) => (n <= 3 ? busy : undefined));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure/);
+    await writeFile(doc, "# Ship the release?\n\nChanged while unsure.\n");
+    const result = await publishMarkdown(doc, undefined, ORIGIN);
+    const sent = publishes();
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map((r) => r.body.toString("base64"))).size).toBe(1);
+    expect(new Set(sent.map((r) => String(r.headers["idempotency-key"])))).toHaveProperty("size", 1);
+    expect(mock.rooms.size).toBe(1);
+    expect(result).toMatchObject({ version: 2, revised: true });
+  });
+
+  it("a send left unsure is never resent under another device credential", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", () => busy);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure/);
+    const other = { deviceId: `dev_${"c".repeat(25)}a`, secret: `sec_${"d".repeat(51)}a` };
+    await writeFile(credentialPath(ORIGIN), JSON.stringify(other), { mode: 0o600 });
+    mock.bound.set(other.deviceId, "demo@example.com");
+    const before = publishes().length;
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/another device credential/);
+    expect(publishes()).toHaveLength(before);
+    expect(await txnFiles()).toHaveLength(2);
+  });
+
+  it("refuses anything in the state root, the credential under another name, and private folders", async () => {
+    await placeCredential();
+    const inRoot = join(state.dir, "notes", "plan.md");
+    await mkdir(join(state.dir, "notes"), { recursive: true });
+    await writeFile(inRoot, "# x\n");
+    await expect(publishMarkdown(inRoot, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    const alias = join(work, "alias.md");
+    await link(credentialPath(ORIGIN), alias);
+    await expect(publishMarkdown(alias, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    for (const dir of [".ssh", ".aws", ".gnupg"]) {
+      await mkdir(join(work, dir), { recursive: true });
+      await writeFile(join(work, dir, "notes.md"), "# x\n");
+      await expect(publishMarkdown(join(work, dir, "notes.md"), undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    }
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("a Retry-After too long for this call stops it with the upload kept; the next call resends it", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "3600" } } : undefined));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3600 s/);
+    expect(publishes()).toHaveLength(1);
+    expect(await txnFiles()).toHaveLength(2);
+    await publishMarkdown(doc, undefined, ORIGIN);
+    const [first, second] = publishes();
+    expect(second.body.equals(first.body)).toBe(true);
+  });
+
+  it("a short Retry-After is waited out in full before the resend", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "1" } } : undefined));
+    await publishMarkdown(doc, undefined, ORIGIN);
+    const [first, second] = publishes();
+    expect(second.at - first.at).toBeGreaterThanOrEqual(990);
   });
 });
 

@@ -35,7 +35,7 @@ function sessionOf(link: string, value: unknown): RoomSession | null {
 
 // Paths are computed per call so XDG_STATE_HOME is read when they are used, not at import.
 // A blank XDG_STATE_HOME counts as unset, as rr and the service's guide read it.
-function stateHome(): string {
+export function stateHome(): string {
   const xdg = process.env.XDG_STATE_HOME;
   return xdg && xdg.trim() ? xdg : join(homedir(), ".local", "state");
 }

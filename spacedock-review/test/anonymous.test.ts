@@ -2,7 +2,8 @@
 // a person or an agent, and reading, commenting and publishing work as before. Each case runs with the
 // switch as shipped (off) and, where it shows the test can see the thing hidden, with it on.
 // Demo hosts, demo share ids and fake credentials only.
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -572,7 +573,9 @@ describe("case 6: reading, commenting and publishing work as before, with the sw
     );
     mock.bound.set(deviceId, "demo@example.com");
     vi.stubEnv("PATH", "/nonexistent");
-    const doc = join(state.dir, "plan.md");
+    // The person's file lives outside the state root, which is never published.
+    const docDir = await mkdtemp(join(tmpdir(), "sdr-work-"));
+    const doc = join(docDir, "plan.md");
     await writeFile(doc, "# Plan");
     const d = await daemon();
     const result = (await d.call("review.publish", { path: doc, question: "Ship it?" })) as { shareUrl: string };
@@ -581,5 +584,6 @@ describe("case 6: reading, commenting and publishing work as before, with the sw
     d.dispose();
     vi.unstubAllGlobals();
     await mock.stop();
+    await rm(docDir, { recursive: true, force: true });
   });
 });
