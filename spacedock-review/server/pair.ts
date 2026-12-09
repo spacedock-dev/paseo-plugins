@@ -30,8 +30,9 @@ import {
 } from "./credential";
 import { acquireLock, LockBusy, privateDir } from "./lock";
 import { stateDir } from "./relay";
-import { ApiError, apiCall, type ApiReply, errorCode, form, readBinding } from "./review-api";
+import { ApiError, apiCall, errorCode, form, isFlag, isText, readBinding, type Reply } from "./review-api";
 import { isObject } from "./strict-json";
+import { PATHS } from "../shared/review-paths";
 
 export class PairError extends Error {}
 
@@ -187,12 +188,12 @@ interface Metadata {
 
 /** The service's pairing metadata, every endpoint checked to be on the same origin before any is used. */
 async function fetchMetadata(origin: string): Promise<Metadata> {
-  const reply = await apiCall(`${origin}/.well-known/oauth-authorization-server`, {});
+  const reply = await apiCall(origin, "GET", PATHS.pairingMetadata, {});
   const m = reply.body;
   if (reply.status !== 200 || !isObject(m)) throw new PairError(NOTICE.noPairing);
-  const endpoint = (value: unknown): value is string =>
+  const endpoint = (value: string | undefined): value is string =>
     typeof value === "string" && value.startsWith(`${origin}/`) && !/[?#@]/.test(value);
-  const list = (value: unknown, item: string) => Array.isArray(value) && value.includes(item);
+  const list = (value: readonly string[] | undefined, item: string) => Array.isArray(value) && value.includes(item);
   const caps = m.subspace_pairing_capabilities_supported;
   const ok =
     m.issuer === origin &&
@@ -216,23 +217,23 @@ async function fetchMetadata(origin: string): Promise<Metadata> {
   };
 }
 
-const intOf = (value: unknown, min: number, max: number): number | null =>
+const intOf = (value: number | undefined, min: number, max: number): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
 
 /** The create reply, checked as /pair.md lists. Null when anything is off. */
-function intentOf(origin: string, body: unknown): PairRecord["intent"] | null {
+function intentOf(origin: string, body: Reply<"POST", typeof PATHS.pairIntent>["body"]): PairRecord["intent"] | null {
   if (!isObject(body)) return null;
   const expiresIn = intOf(body.expires_in, 1, 600);
   const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
   const uri = body.intent_uri;
   const ok =
     body.pairing_mode === CAPABILITY &&
-    typeof body.intent_handle === "string" &&
+    isText(body.intent_handle) &&
     /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(body.intent_handle) &&
-    typeof uri === "string" &&
+    isText(uri) &&
     uri.startsWith(`${origin}/pair/intent/`) &&
     /^[A-Za-z0-9_-]{32}$/.test(uri.slice(`${origin}/pair/intent/`.length)) &&
-    typeof body.user_code === "string" &&
+    isText(body.user_code) &&
     /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(body.user_code) &&
     expiresIn !== null &&
     interval !== null &&
@@ -257,7 +258,7 @@ type StatusAnswer =
   | { kind: "unknown" };
 
 /** One status reply as a state, checking the whole status/terminal/phase/reason combination. */
-function statusOf(body: unknown): StatusAnswer {
+function statusOf(body: Reply<"POST", typeof PATHS.pairIntentStatus>["body"]): StatusAnswer {
   if (!isObject(body)) return { kind: "unknown" };
   const { status, terminal, deadline_phase: phase, reason } = body;
   const expiresIn = intOf(body.expires_in, 0, 600);
@@ -606,10 +607,9 @@ export class PairSessions {
         await this.wait(session, (notBefore - Date.now()) / 1000 / PAIR_TIMING.scale);
         continue;
       }
-      let reply: ApiReply | null = null;
+      let reply: Reply<"POST", typeof PATHS.pairIntent> | null = null;
       try {
-        reply = await apiCall(`${origin}/api/pair/intent`, {
-          method: "POST",
+        reply = await apiCall(origin, "POST", PATHS.pairIntent, {
           credential,
           headers: { "Idempotency-Key": record.key },
           body: form({ ...record.tuple }),
@@ -668,8 +668,7 @@ export class PairSessions {
   }
 
   private async status(origin: string, credential: DeviceCredential, handle: string): Promise<StatusAnswer & { slowDown?: boolean; retryAfter?: number | null }> {
-    const reply = await apiCall(`${origin}/api/pair/intent/status`, {
-      method: "POST",
+    const reply = await apiCall(origin, "POST", PATHS.pairIntentStatus, {
       credential,
       body: form({ intent_handle: handle }),
     });
@@ -751,8 +750,7 @@ export class PairSessions {
     const handle = record.intent!.handle;
     // The person pressed Pair: the code and link are no longer needed on the card.
     this.update(session, { state: "pending", code: undefined, link: undefined, notice: undefined });
-    const child = await apiCall(metadata.device, {
-      method: "POST",
+    const child = await apiCall({ discovered: metadata.device }, "POST", PATHS.pairDeviceAuthorization, {
       credential,
       body: form({ intent_handle: handle, ...record.tuple }),
     });
@@ -765,7 +763,7 @@ export class PairSessions {
       c.intent_handle !== handle ||
       c.user_code !== record.intent!.code ||
       c.verification_uri !== `${origin}/pair` ||
-      typeof c.device_code !== "string" ||
+      !isText(c.device_code) ||
       !c.device_code ||
       intOf(c.expires_in, 1, 600) === null ||
       intOf(c.interval, 5, Number.MAX_SAFE_INTEGER) === null ||
@@ -777,13 +775,12 @@ export class PairSessions {
     const deviceCode = c.device_code;
     let wait = Math.max(intOf(c.interval, 5, Number.MAX_SAFE_INTEGER)!, interval);
     const deadline = performance.now() + intOf(c.expires_in, 1, 600)! * 1000 * PAIR_TIMING.scale;
-    let token: ApiReply | null = null;
+    let token: Reply<"POST", typeof PATHS.pairToken> | null = null;
     for (;;) {
       if (performance.now() + wait * 1000 * PAIR_TIMING.scale >= deadline) break;
       await this.wait(session, wait);
       try {
-        token = await apiCall(metadata.token, {
-          method: "POST",
+        token = await apiCall({ discovered: metadata.token }, "POST", PATHS.pairToken, {
           credential,
           body: form({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode }),
         });
@@ -820,25 +817,25 @@ export class PairSessions {
       t.intent_handle !== handle ||
       t.token_type !== "Bearer" ||
       t.scope !== "pair" ||
-      typeof t.access_token !== "string" ||
+      !isText(t.access_token) ||
       !t.access_token ||
       intOf(t.expires_in, 1, Number.MAX_SAFE_INTEGER) === null ||
       !isObject(t.account) ||
-      typeof t.account.email !== "string" ||
+      !isText(t.account.email) ||
       !t.account.email ||
-      typeof t.account.name !== "string"
+      !isText(t.account.name)
     ) {
       this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
       return;
     }
     const account = t.account.email;
-    let bind: ApiReply | null = null;
+    let bind: Reply<"POST", typeof PATHS.deviceBinding> | null = null;
     try {
-      bind = await apiCall(metadata.binding, { method: "POST", credential, body: form({ access_token: t.access_token }) });
+      bind = await apiCall({ discovered: metadata.binding }, "POST", PATHS.deviceBinding, { credential, body: form({ access_token: t.access_token }) });
     } catch {
       bind = null;
     }
-    if (bind?.status === 200 && isObject(bind.body) && bind.body.bound === true && typeof bind.body.already === "boolean") {
+    if (bind?.status === 200 && isObject(bind.body) && bind.body.bound === true && isFlag(bind.body.already)) {
       await dropRecord(origin);
       this.update(session, { state: "paired", account });
       return;
@@ -853,8 +850,8 @@ export class PairSessions {
   }
 
   private async cancelAt(metadata: Metadata | null, credential: DeviceCredential, handle: string, origin?: string): Promise<boolean> {
-    const url = metadata?.revocation ?? `${origin}/api/pair/cancel`;
-    const reply = await apiCall(url, { method: "POST", credential, body: form({ intent_handle: handle, reason: "stopped" }) });
+    const at = metadata ? { discovered: metadata.revocation } : origin!;
+    const reply = await apiCall(at, "POST", PATHS.pairCancel, { credential, body: form({ intent_handle: handle, reason: "stopped" }) });
     return reply.status === 200 && isObject(reply.body) && reply.body.ok === true;
   }
 

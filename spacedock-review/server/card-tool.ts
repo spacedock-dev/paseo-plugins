@@ -3,6 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { hasShareShape, notReviewOriginMessage, REVIEW_CARD_KIND, type ReviewCardData } from "../shared/review";
+import { SHARE_PREFIX } from "../shared/review-paths";
 import { publishMarkdown } from "./publish";
 import { countsNow, openReview } from "./relay";
 
@@ -94,7 +95,7 @@ export const showReviewTool = defineAgentTool({
     } catch {
       // The card still opens the review; the details are a nicety.
     }
-    const shareId = shareUrl.split("/r/")[1] ?? "review";
+    const shareId = shareUrl.split(SHARE_PREFIX)[1] ?? "review";
     // Appended now, the row would sit among this turn's tool calls and Paseo folds it into the
     // collapsed "Used N tools" group. Hold it until the turn ends, so it lands under the reply.
     const rows = pendingCards.get(agent.id) ?? [];

@@ -11,6 +11,7 @@ import { hasShareShape, isShareUrl } from "../shared/review";
 import { CredentialError, loadCredential } from "./credential";
 import { readPublishRecords } from "./publish";
 import { readBinding } from "./review-api";
+import { PATHS, type ReplyBody, reviewUrl } from "../shared/review-paths";
 import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
@@ -133,7 +134,7 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 10_000);
   // request() refuses an HTTP redirect with a plain error, which Home shows as its list error.
-  const response = await request(`${origin}/api/briefings`, {
+  const response = await request(reviewUrl(origin, "GET", PATHS.briefings), {
     headers: {
       accept: "application/json",
       authorization: `Bearer ${credential.secret}`,
@@ -144,15 +145,12 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
   if (!response.ok) {
     throw new Error(`${origin} answered ${response.status}: ${await errorText(response, [credential.secret])}`);
   }
-  const body = (await response.json()) as { briefings?: Array<Partial<DeviceBriefing>> };
-  return (body.briefings ?? [])
-    .filter((b): b is DeviceBriefing => typeof b.shareUrl === "string" && isShareUrl(b.shareUrl, paired))
-    .map((b) => ({
-      shareUrl: b.shareUrl,
-      createdAt: b.createdAt ?? null,
-      expiresAt: b.expiresAt ?? null,
-      revokedAt: b.revokedAt ?? null,
-    }));
+  const body = (await response.json()) as NonNullable<ReplyBody<"GET", typeof PATHS.briefings>>;
+  return (body.briefings ?? []).flatMap((b) =>
+    typeof b.shareUrl === "string" && isShareUrl(b.shareUrl, paired)
+      ? [{ shareUrl: b.shareUrl, createdAt: b.createdAt ?? null, expiresAt: b.expiresAt ?? null, revokedAt: b.revokedAt ?? null }]
+      : [],
+  );
 }
 
 function stateOf(expiresAt: string | null, revokedAt: string | null): HomeRow["state"] {

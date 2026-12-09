@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isBlankQuote, MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
+import { PATHS, type ReplyBody, reviewUrl } from "../shared/review-paths";
 
 /**
  * One review's Room session, stored under the share link the person opened. When the service redirected
@@ -163,44 +164,11 @@ function sessionSecrets(session: Partial<RoomSession> | undefined): string[] {
 
 // ---------------------------------------------------------------- Room (reviewer) side
 
-interface EnterAnswer {
-  csrfToken: string;
-  briefingId: string;
-  anonymousAlias?: string;
-  owner?: boolean;
-  decided?: { decision: string } | null;
-  read?: RoomRead;
-  redirect?: string;
-}
-
-interface RoomRead {
-  briefingId: string;
-  version: number;
-  publishedAt?: string;
-  question?: string | null;
-  reviewer?: { displayName?: string } | null;
-  anonymousAlias?: string;
-  briefing: {
-    artifactId: string;
-    uri: string;
-    artifactMediaType: string;
-    artifactSha256?: string;
-    rev: string;
-  };
-  artifactBytesBase64?: string;
-  submissions?: Array<{
-    receivedAt?: string;
-    annotations?: Array<{
-      id?: string;
-      by?: string;
-      body?: string;
-      quote?: string;
-      earlierVersion?: boolean;
-      anchor?: { exact?: string };
-    }>;
-  }>;
-  feedbackSharing?: { peersAvailable?: boolean };
-}
+/**
+ * What a share address answers a Room request with: the fields the service's document names for any Room
+ * action (entering, reading, naming the reviewer, listing or sending feedback).
+ */
+type RoomReply = NonNullable<ReplyBody<"POST", typeof PATHS.room>>;
 
 /**
  * Every request to a Review service goes through here, Home's briefings list included. An HTTP redirect (3xx) is refused with an error,
@@ -221,7 +189,7 @@ export async function request(url: string, init: RequestInit): Promise<Response>
  * Enters the Room of the review `shareUrl` names. Returns the link (the review's identity, as given) and
  * the origin its Room is at, which differs after a redirect.
  */
-async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; link: string; origin: string }> {
+async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: string; origin: string }> {
   const link = await checkedLink(shareUrl);
   const store = await loadSessions();
   const held = store.get(link);
@@ -252,7 +220,7 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; link: str
     if (!response.ok) {
       throw new ReviewError(`Could not open the review: ${await errorText(response, sessionSecrets(sent))}`);
     }
-    const answer = (await response.json()) as EnterAnswer;
+    const answer = (await response.json()) as RoomReply;
     if (answer.redirect) {
       url = `${new URL(answer.redirect).origin}${new URL(link).pathname}`;
       continue;
@@ -263,14 +231,14 @@ async function enter(shareUrl: string): Promise<{ answer: EnterAnswer; link: str
     const cookie = setCookie ? setCookie.split(";")[0] : sent?.cookie;
     if (!cookie) throw new ReviewError("Review did not start a session.");
     // Stored under the link the person opened; a redirect target is only where its requests go.
-    store.set(link, { cookie, csrf: answer.csrfToken, ...(url === link ? {} : { target: url }) });
+    store.set(link, { cookie, csrf: answer.csrfToken!, ...(url === link ? {} : { target: url }) });
     await saveSessions();
     return { answer, link, origin };
   }
   throw new ReviewError("Review redirected more than once.");
 }
 
-async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
+async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
   const link = await checkedLink(shareUrl);
   const store = await loadSessions();
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -292,7 +260,7 @@ async function roomAction<T>(shareUrl: string, body: unknown): Promise<T> {
       },
       body: JSON.stringify(body),
     });
-    if (response.ok) return (await response.json()) as T;
+    if (response.ok) return (await response.json()) as RoomReply;
     const text = await errorText(response, sessionSecrets(held));
     // Re-enter only for a refused CSRF token, as the Room page does; a revoked session is not
     // silently replaced.
@@ -337,14 +305,10 @@ export async function deviceCredential(origin: string): Promise<DeviceCredential
   return null;
 }
 
-interface ResultSummary {
-  resultId: string;
-  owner?: boolean;
-  kind?: string;
-  name?: string;
-  receivedAt: string;
-}
-
+/**
+ * A stored result.json. The service's document gives this reply as bytes, with no shape, so the fields the
+ * plugin reads are listed here and checked by isStoredResult.
+ */
 interface StoredResult {
   annotations?: Array<{
     id?: string;
@@ -387,17 +351,16 @@ async function publisherRead(
   };
   // Relay takes the Briefing id with its colon as is; a percent-encoded colon is refused.
   if (!/^briefing:[A-Za-z0-9_-]+$/.test(briefingId)) return null;
-  const base = `${origin}/api/briefing/${briefingId}`;
-  const list = await request(`${base}/results`, { headers });
+  const list = await request(reviewUrl(origin, "GET", PATHS.briefingResults, { b: briefingId }), { headers });
   if (list.status === 401 || list.status === 403 || list.status === 404) return null;
   if (!list.ok) throw new ReviewError(`Could not list comments: ${await errorText(list, [credential.secret])}`);
-  const { results } = (await list.json()) as { results: ResultSummary[] };
+  const { results } = (await list.json()) as NonNullable<ReplyBody<"GET", typeof PATHS.briefingResults>>;
   const comments: ReviewComment[] = [];
   let decision: ReviewSnapshot["decision"] = null;
   const settled = await Promise.allSettled(
-    results.map(async (summary) => {
+    results!.map(async (summary) => {
       const response = await request(
-        `${base}/result/${encodeURIComponent(summary.resultId)}/result.json`,
+        reviewUrl(origin, "GET", PATHS.briefingResultJson, { b: briefingId, r: encodeURIComponent(summary.resultId!) }),
         { headers },
       );
       if (!response.ok) return null;
@@ -423,7 +386,7 @@ async function publisherRead(
         authorKind: summary.owner ? "owner" : kind,
         body: annotation.body ?? "",
         quote: annotation.selectors?.find((s) => s.type === "TextQuoteSelector")?.exact ?? null,
-        receivedAt: summary.receivedAt,
+        receivedAt: summary.receivedAt!,
         earlierVersion: false,
         mine: false,
       });
@@ -434,7 +397,7 @@ async function publisherRead(
         decision: result.resolution.decision,
         reason: result.resolution.reason ?? null,
         by: result.resolution.by ? authorOf(result.resolution.by).author : null,
-        at: result.resolution.at ?? summary.receivedAt,
+        at: result.resolution.at ?? summary.receivedAt!,
       };
     }
   }
@@ -451,6 +414,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const { answer, link, origin } = await enter(shareUrl);
   const read = answer.read;
   if (!read) throw new ReviewError("Review answered without the document.");
+  const briefing = read.briefing!;
   const document = Buffer.from(read.artifactBytesBase64 ?? "", "base64").toString("utf8");
   const reviewerName =
     read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "Guest";
@@ -458,7 +422,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   // A failed publisher read falls back to this session's comments. Only a refused HTTP redirect is told to
   // the reader; any other failure stays silent, as before.
   let publisherReadError: string | null = null;
-  const publisher = await publisherRead(origin, answer.briefingId).catch((error: unknown) => {
+  const publisher = await publisherRead(origin, answer.briefingId!).catch((error: unknown) => {
     if (error instanceof RedirectRefused) publisherReadError = error.message;
     return null;
   });
@@ -474,7 +438,9 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
         body: annotation.body ?? "",
         quote: annotation.quote ?? annotation.anchor?.exact ?? null,
         receivedAt: submission.receivedAt ?? null,
-        earlierVersion: annotation.earlierVersion === true,
+        // The service's document gives this field as a version number, so the test against `true` below never
+        // holds for a reply in that form. Read exactly as before; changing it is a change in what the panel shows.
+        earlierVersion: (annotation.earlierVersion as unknown) === true,
         mine: true,
       });
     }
@@ -494,16 +460,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     comments = own;
     if (read.feedbackSharing?.peersAvailable) {
       try {
-        const peers = await roomAction<{
-          feedback?: Array<{
-            id?: string;
-            receivedAt?: string;
-            by?: string;
-            body?: string;
-            quote?: string;
-            mine?: boolean;
-          }>;
-        }>(link, { action: "reviewer-feedback", after: null });
+        const peers = await roomAction(link, { action: "reviewer-feedback", after: null });
         for (const peer of peers.feedback ?? []) {
           if (peer.mine) continue;
           const { author, kind } = authorOf(peer.by);
@@ -526,13 +483,13 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
 
   return {
     shareUrl: link,
-    briefingId: answer.briefingId,
-    version: read.version,
+    briefingId: answer.briefingId!,
+    version: read.version!,
     question: read.question ?? null,
     publishedAt: read.publishedAt ?? null,
-    artifactSha256: digestOf(read.briefing.artifactSha256),
-    documentName: read.briefing.uri,
-    mediaType: read.briefing.artifactMediaType,
+    artifactSha256: digestOf(briefing.artifactSha256),
+    documentName: briefing.uri!,
+    mediaType: briefing.artifactMediaType!,
     document,
     reviewerName,
     publisherAccess: publisher !== null,
@@ -543,7 +500,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     comments,
     decision:
       publisher?.decision ??
-      (answer.decided ? { decision: answer.decided.decision, reason: null, by: null, at: null } : null),
+      (answer.decided ? { decision: answer.decided.decision!, reason: null, by: null, at: null } : null),
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -566,17 +523,18 @@ export async function postComment(input: {
   const { answer, link } = await enter(input.shareUrl);
   const read = answer.read;
   if (!read) throw new ReviewError("Review answered without the document.");
+  const briefing = read.briefing!;
   if (answer.briefingId !== input.briefingId) {
     throw new ReviewError("A newer version of this document arrived. Refresh and comment again.");
   }
   let label = read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "";
   const wanted = input.name.trim();
   if (wanted && wanted !== label) {
-    const set = await roomAction<{ reviewer?: { displayName?: string }; displayName?: string }>(link, {
+    const set = await roomAction(link, {
       action: "reviewer",
       name: wanted,
     });
-    label = set.reviewer?.displayName ?? set.displayName ?? wanted;
+    label = set.reviewer?.displayName ?? wanted;
   }
   if (!label) throw new ReviewError("Review gave this session no name.");
 
@@ -587,7 +545,7 @@ export async function postComment(input: {
     briefing: answer.briefingId,
     by,
     at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    target: read.briefing.artifactId,
+    target: briefing.artifactId,
     kind: "comment",
     body,
     selectors: [{ type: "TextQuoteSelector", exact: quote }],
@@ -597,17 +555,17 @@ export async function postComment(input: {
     mode: "feedback",
     briefing: answer.briefingId,
     artifact: {
-      id: read.briefing.artifactId,
-      uri: read.briefing.uri,
-      mediaType: read.briefing.artifactMediaType,
-      rev: read.briefing.rev,
+      id: briefing.artifactId,
+      uri: briefing.uri,
+      mediaType: briefing.artifactMediaType,
+      rev: briefing.rev,
     },
     annotations: [annotation],
     actor: by,
   };
-  const accepted = await roomAction<{ resultId: string }>(link, {
+  const accepted = await roomAction(link, {
     review: `${JSON.stringify(annotation)}\n`,
     result: JSON.stringify(result),
   });
-  return { resultId: accepted.resultId, as: label };
+  return { resultId: accepted.resultId!, as: label };
 }

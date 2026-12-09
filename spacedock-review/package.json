@@ -26,7 +26,9 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "check": "node scripts/check-plugin.mjs",
-    "ci": "npm run typecheck && npm run lint && npm run test && npm run check"
+    "gen:api": "openapi-typescript openapi/review-api.json -o server/generated/review-api.d.ts",
+    "check:api": "node scripts/check-api.mjs",
+    "ci": "npm run typecheck && npm run lint && npm run test && npm run check && npm run check:api"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -37,6 +39,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "openapi-typescript": "7.13.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",

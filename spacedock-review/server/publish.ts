@@ -11,8 +11,9 @@ import { REVIEW_ORIGIN } from "../shared/review";
 import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
 import { acquireLockWait, LockBusy, privateDir } from "./lock";
 import { redact, ReviewError, stateDir, stateHome } from "./relay";
-import { ApiError, apiCall, type ApiReply, errorCode, errorSentence, readBinding } from "./review-api";
+import { ApiError, apiCall, type ApiReply, errorCode, errorSentence, isText, readBinding, type Reply } from "./review-api";
 import { isObject } from "./strict-json";
+import { PATHS, SHARE_PREFIX } from "../shared/review-paths";
 
 /** The package limit: Briefing plus artifact bytes. */
 export const MAX_PACKAGE_BYTES = 1024 * 1024;
@@ -323,24 +324,30 @@ async function prepare(
   return txn;
 }
 
+/** The reply to a publish or a revise: the fields of both. */
+type SendReply = Reply<"POST", typeof PATHS.briefing | typeof PATHS.roomBriefing>;
+type Acceptance = NonNullable<Reply<"GET", typeof PATHS.briefingAcceptance>["body"]>;
+
 /** Sends the saved request, retrying an unanswered or busy send with the same bytes and key only. */
-async function send(txn: Transaction, credential: DeviceCredential): Promise<ApiReply | null> {
+async function send(txn: Transaction, credential: DeviceCredential): Promise<SendReply | null> {
   const body = await readFile(join(txnDir(), `${txn.id}.bin`));
-  const url = txn.kind === "publish" ? `${txn.origin}/api/briefing` : `${txn.origin}/api/room/${txn.roomId}/briefing`;
   for (let attempt = 1; ; attempt += 1) {
     // The service's wait holds across calls and restarts: nothing is sent before it ends.
     const left = (txn.notBefore ?? 0) - Date.now();
     if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
     if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
-    let reply: ApiReply | null = null;
+    let reply: SendReply | null = null;
+    const init = {
+      credential,
+      headers: { "Content-Type": txn.contentType, "Idempotency-Key": txn.key },
+      body,
+      timeoutMs: PUBLISH_TIMING.timeoutMs,
+    };
     try {
-      reply = await apiCall(url, {
-        method: "POST",
-        credential,
-        headers: { "Content-Type": txn.contentType, "Idempotency-Key": txn.key },
-        body,
-        timeoutMs: PUBLISH_TIMING.timeoutMs,
-      });
+      reply =
+        txn.kind === "publish"
+          ? await apiCall(txn.origin, "POST", PATHS.briefing, init)
+          : await apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` });
     } catch (error) {
       // A refused redirect is an answer: the request was not delivered there.
       if (error instanceof ApiError && /redirect/i.test(error.message)) throw new ReviewError(error.message);
@@ -371,18 +378,18 @@ const UNSURE =
   "Not sure the upload reached Spacedock Review. Send it again: the same upload is resent, so no second copy is made.";
 
 /** Reads the service's record of an accepted Briefing; null when it says it has none. */
-async function acceptance(origin: string, credential: DeviceCredential, briefingId: string): Promise<Record<string, unknown> | null> {
-  const reply = await apiCall(`${origin}/api/briefing/${briefingId}/acceptance`, { credential });
+async function acceptance(origin: string, credential: DeviceCredential, briefingId: string): Promise<Acceptance | null> {
+  const reply = await apiCall(origin, "GET", PATHS.briefingAcceptance, { credential }, { b: briefingId });
   if (reply.status === 404) return null;
   if (reply.status !== 200 || !isObject(reply.body)) throw new ReviewError(UNSURE);
   return reply.body;
 }
 
-const shareOk = (origin: string, value: unknown): value is string =>
-  typeof value === "string" && value.startsWith(`${origin}/r/`) && /^[a-z2-7]{16}$/.test(value.slice(`${origin}/r/`.length));
+const shareOk = (origin: string, value: string | undefined): value is string =>
+  typeof value === "string" && value.startsWith(`${origin}${SHARE_PREFIX}`) && /^[a-z2-7]{16}$/.test(value.slice(`${origin}${SHARE_PREFIX}`.length));
 
 /** Turns an accepted send into the file's record. Throws when the answer does not fit the request. */
-async function accept(txn: Transaction, credential: DeviceCredential, reply: ApiReply): Promise<PublishRecord> {
+async function accept(txn: Transaction, credential: DeviceCredential, reply: SendReply): Promise<PublishRecord> {
   const r = reply.body;
   if (!isObject(r) || r.briefingId !== txn.briefingId || !shareOk(txn.origin, r.shareUrl)) throw new ReviewError(UNSURE);
   let roomId: string;
@@ -401,7 +408,7 @@ async function accept(txn: Transaction, credential: DeviceCredential, reply: Api
       !a ||
       a.briefingId !== txn.briefingId ||
       a.shareUrl !== r.shareUrl ||
-      typeof a.roomId !== "string" ||
+      !isText(a.roomId) ||
       !/^room_[a-z2-7]+$/.test(a.roomId) ||
       a.version !== 1 ||
       a.baseBriefingId !== null ||
@@ -422,7 +429,7 @@ async function accept(txn: Transaction, credential: DeviceCredential, reply: Api
     question: txn.question,
     documentName: txn.documentName,
     publishedAt: new Date().toISOString(),
-    expiresAt: typeof r.expiresAt === "string" ? r.expiresAt : null,
+    expiresAt: isText(r.expiresAt) ? r.expiresAt : null,
   };
 }
 
