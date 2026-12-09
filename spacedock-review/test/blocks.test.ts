@@ -149,7 +149,7 @@ describe("quoteIsWholeBlock", () => {
   });
 
   it("keeps the quote on a Setext heading", () => {
-    for (const md of ["Overview\n========", "First line\nSecond line\n===", "First line\nSecond line\n---"]) {
+    for (const md of ["Overview\n========", "Overview\n--------", "First line\nSecond line\n===", "First line\nSecond line\n---"]) {
       const [block] = splitBlocks(md);
       expect(quoteIsWholeBlock(block, defaultQuote(block)), md).toBe(false);
     }
@@ -162,16 +162,23 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(block, "Overview")).toBe(false);
   });
 
-  it("keeps the quote when a later line starts like a list item, quote or heading", () => {
-    const [block] = splitBlocks("Overview\n2. 2.");
-    expect(quoteIsWholeBlock(block, "Overview 2.")).toBe(false);
+  it("keeps the quote when a line-start mark may be visible text", () => {
+    const [digits] = splitBlocks("1234567890. Overview");
+    expect(quoteIsWholeBlock(digits, "Overview")).toBe(false);
+    const [later] = splitBlocks("Overview\n2. 2.");
+    expect(quoteIsWholeBlock(later, "Overview 2.")).toBe(false);
   });
 
-  it("still hides a list item or a soft-wrapped paragraph quoted whole", () => {
+  it("keeps the quote on a list item quoted whole", () => {
     const [item] = splitBlocks("- one sentence.");
-    expect(quoteIsWholeBlock(item, "one sentence.")).toBe(true);
+    expect(quoteIsWholeBlock(item, "one sentence.")).toBe(false);
+  });
+
+  it("hides a soft-wrapped or bold paragraph quoted whole", () => {
     const [wrapped] = splitBlocks("A paragraph that wraps\nonto a second line.");
     expect(quoteIsWholeBlock(wrapped, "A paragraph that wraps onto a second line.")).toBe(true);
+    const [bold] = splitBlocks("**Bold** words in a sentence.");
+    expect(quoteIsWholeBlock(bold, "Bold words in a sentence.")).toBe(true);
   });
 
   it("is false with no quote", () => {
