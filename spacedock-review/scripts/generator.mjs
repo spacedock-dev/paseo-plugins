@@ -6,6 +6,10 @@
 // against the working folder as if it were a URL, so a `#` in a folder name cuts the path short, a space or
 // `%` is read as an escape, and a Windows drive letter is read as a URL scheme. A file URL has none of that.
 //
+// Rule: the generator runs in a folder whose name it can read. It builds a URL from its working folder before
+// it looks at its arguments, and fails on a `%` there; so it is started at the file system's root, and the
+// folder this was called from never reaches it.
+//
 // Rule: a path that is compared or printed is written with `/`, whatever the platform gave.
 import { execFile, execFileSync } from "node:child_process";
 import nodePath from "node:path";
@@ -25,8 +29,13 @@ export const GENERATED = "shared/generated/review-api.d.ts";
 export function fileUrl(path, { windows = process.platform === "win32" } = {}) {
   const absolute = (windows ? nodePath.win32 : nodePath.posix).isAbsolute(path);
   if (!absolute) throw new TypeError(`The generator takes absolute paths; got ${slashed(path)}`);
-  return pathToFileURL(path, { windows }).href;
+  // The generator refuses an argument with a `*` in it as a glob, so a `*` in a name is escaped. It is the only
+  // glob character the generator looks for; `?` is escaped by pathToFileURL, and `[ ] { }` pass as they are.
+  return pathToFileURL(path, { windows }).href.replaceAll("*", "%2A");
 }
+
+/** The folder the generator is started in: the root of the drive this package is on. */
+const RUN_IN = nodePath.parse(here).root;
 
 /** The generator's arguments for reading `spec` and writing `out`: file URLs only. */
 export function generatorArgs(spec, out, options) {
@@ -45,13 +54,13 @@ export function relativeTo(root, file, path = nodePath) {
 
 /** Runs the generator on `spec`, writing `out`. Both are absolute paths. Throws when it fails. */
 export function generateSync(spec, out) {
-  execFileSync(process.execPath, [CLI, ...generatorArgs(spec, out)], { stdio: "pipe" });
+  execFileSync(process.execPath, [CLI, ...generatorArgs(spec, out)], { stdio: "pipe", cwd: RUN_IN });
 }
 
 /** As generateSync, without blocking. */
 export function generate(spec, out) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [CLI, ...generatorArgs(spec, out)], (error) => (error ? reject(error) : resolve()));
+    execFile(process.execPath, [CLI, ...generatorArgs(spec, out)], { cwd: RUN_IN }, (error) => (error ? reject(error) : resolve()));
   });
 }
 

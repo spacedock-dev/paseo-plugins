@@ -258,27 +258,27 @@ type StatusAnswer =
 /** One status reply as a state, checking the whole status/terminal/phase/reason combination. */
 function statusOf(body: ReplyBody<"POST", typeof PATHS.pairIntentStatus, 200> | null): StatusAnswer {
   if (!isShape(body)) return { kind: "unknown" };
-  const { status, terminal, deadline_phase: phase } = body;
-  // Only an ended request has a reason.
-  const reason = names(body, "reason") ? body.reason : undefined;
   const expiresIn = intOf(body.expires_in, 0, 600);
   const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
-  if (terminal === false && reason === undefined && expiresIn !== null && interval !== null) {
-    if (phase === "approval" && oneOf(status, ["awaiting_start", "armed", "awaiting_approval"])) {
+  // `terminal` and `status` are read from `body` each time, so each check leaves only the shapes it fits.
+  // A request that has not ended has no reason: that it is absent is checked, and it is never read here.
+  if (!names(body, "reason") && body.terminal === false && expiresIn !== null && interval !== null) {
+    if (body.deadline_phase === "approval" && oneOf(body.status, ["awaiting_start", "armed", "awaiting_approval"])) {
       return { kind: "waiting", expiresIn, interval };
     }
-    if (phase === "binding" && status === "approved") return { kind: "approved", expiresIn, interval };
+    if (body.deadline_phase === "binding" && body.status === "approved") return { kind: "approved", expiresIn, interval };
   }
-  if (terminal !== true) return { kind: "unknown" };
-  if (status === "bound" && reason === "bound") return { kind: "bound" };
-  if (status === "cancelled" && oneOf(reason, ["browser_cancelled", "client_stopped", "client_declined"])) {
+  if (body.terminal !== true) return { kind: "unknown" };
+  // An ended request: `reason` is read from the shape its status picks, and from no other.
+  if (body.status === "bound" && body.reason === "bound") return { kind: "bound" };
+  if (body.status === "cancelled" && oneOf(body.reason, ["browser_cancelled", "client_stopped", "client_declined"])) {
     return { kind: "ended", state: "cancelled" };
   }
-  if (status === "expired" && oneOf(reason, ["approval_deadline", "binding_deadline"])) {
+  if (body.status === "expired" && oneOf(body.reason, ["approval_deadline", "binding_deadline"])) {
     return { kind: "ended", state: "expired" };
   }
-  if (status === "changed") return { kind: "ended", state: "ended", notice: NOTICE.changed };
-  if (status === "failed") return { kind: "ended", state: "ended", notice: NOTICE.failed };
+  if (body.status === "changed") return { kind: "ended", state: "ended", notice: NOTICE.changed };
+  if (body.status === "failed") return { kind: "ended", state: "ended", notice: NOTICE.failed };
   return { kind: "unknown" };
 }
 

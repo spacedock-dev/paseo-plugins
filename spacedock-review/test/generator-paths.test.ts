@@ -42,6 +42,22 @@ describe("rule 1: a file reaches the generator as a file URL", () => {
     expect(new URL(url).search).toBe("");
   });
 
+  it.each([
+    ["Windows", "C:\\a*b\\review-api.json", WINDOWS, "file:///C:/a%2Ab/review-api.json"],
+    ["POSIX", "/tmp/a*b/**/review-api.json", POSIX, "file:///tmp/a%2Ab/%2A%2A/review-api.json"],
+  ])("%s: a * in a name is escaped, so the generator does not take the path for a glob", (_name, path, options, url) => {
+    expect(fileUrl(path, options)).toBe(url);
+    expect(fileUrl(path, options)).not.toContain("*");
+    expect(fileURLToPath(url, options)).toBe(path);
+  });
+
+  it("leaves no glob character the generator looks for: ? is escaped, and [ ] { } name the same file", () => {
+    const path = "/tmp/a?b [c] {d}/review-api.json";
+    const url = fileUrl(path, POSIX);
+    expect(url).not.toMatch(/[*?]/);
+    expect(fileURLToPath(url, POSIX)).toBe(path);
+  });
+
   it("gives the generator the document and the output as file URLs, and nothing else", () => {
     const spec = "C:\\x#y z\\openapi\\review-api.json";
     const out = "\\\\server\\share\\x#y z\\review-api.d.ts";

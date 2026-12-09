@@ -3,7 +3,7 @@
 // a path or method it calls, fails the typecheck at the call that uses it. Each case edits a copy of the
 // document, generates types from it into a temp folder, and typechecks the plugin's server code against them.
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -236,7 +236,7 @@ describe("a changed document fails the typecheck where the plugin uses what chan
         expect(found).toBeGreaterThan(0);
       },
       file: "server/pair.ts",
-      line: /oneOf\(status, /,
+      line: /oneOf\(body\.status, /,
     },
     {
       name: "a metadata endpoint is retyped",
@@ -455,6 +455,33 @@ describe("a changed document fails the typecheck where the plugin uses what chan
       line: /names\(body, "reason"\)/,
     },
     {
+      name: "guard by status: only the cancelled pairing shape renames reason, while the other ended shapes keep it",
+      edit: (spec) => {
+        const shapes: Spec[] = json(spec, "/api/pair/intent/status", "post", "200").schema.anyOf;
+        const cancelled = shapes.filter((shape) => JSON.stringify(shape.properties.status).includes('"cancelled"'));
+        expect(cancelled).toHaveLength(1);
+        rename(cancelled[0].properties, "reason", "why");
+        cancelled[0].required = cancelled[0].required.map((key: string) => (key === "reason" ? "why" : key));
+        expect(shapes.filter((shape) => shape.properties.reason)).toHaveLength(5);
+      },
+      file: "server/pair.ts",
+      line: /body\.status === "cancelled" && oneOf\(body\.reason, /,
+      within: "function statusOf(",
+    },
+    {
+      name: "guard by status: only the bound pairing shape loses reason, while the other ended shapes keep it",
+      edit: (spec) => {
+        const shapes: Spec[] = json(spec, "/api/pair/intent/status", "post", "200").schema.anyOf;
+        const bound = shapes.filter((shape) => JSON.stringify(shape.properties.status).includes('"bound"'));
+        expect(bound).toHaveLength(1);
+        drop(bound[0], "reason");
+        expect(shapes.filter((shape) => shape.properties.reason)).toHaveLength(5);
+      },
+      file: "server/pair.ts",
+      line: /body\.status === "bound" && body\.reason === "bound"/,
+      within: "function statusOf(",
+    },
+    {
       name: "guard by field: the read that carries the document loses briefing in the entered reply",
       edit: (spec) => {
         const carrying = spec.components.schemas.RoomEntered.properties.read.anyOf.filter((shape: Spec) => shape.properties.briefing);
@@ -546,6 +573,36 @@ describe("check-api", () => {
     const { stdout } = await run(process.execPath, [join(root, "scripts/check-api.mjs"), odd]);
     expect(stdout).toBe("check-api: ok\n");
   }, 60_000);
+
+  // Rule 1, from inside such a folder: the whole package sits in a folder with an odd name, and `npm run gen:api`
+  // and `npm run check:api` are run there, as npm runs them: with that folder as the working folder. The
+  // generator must not read the working folder's name (a `%` there is not an escape), and must not take a
+  // `*` in a name for a glob. `*` and `?` cannot be in a Windows name.
+  it.each([
+    ["50%", false],
+    ["x#y z", false],
+    ["a*b", true],
+    ["a*b ?[]{}", true],
+  ])("gen:api and check:api pass with the package in a folder named %s", async (name, posixOnly) => {
+    if (posixOnly && process.platform === "win32") return;
+    const home = join(tmp, "named", name);
+    await mkdir(home, { recursive: true });
+    for (const entry of ["openapi", "client", "server", "shared", "scripts", "package.json", "index.client.tsx", "index.server.ts"]) {
+      await cp(join(root, entry), join(home, entry), { recursive: true });
+    }
+    await symlink(join(root, "node_modules"), join(home, "node_modules"), "junction");
+    // Stale types, so that gen:api has to write the file for check:api to pass.
+    await writeFile(join(home, "shared/generated/review-api.d.ts"), "export {};\n");
+    const scripts = (JSON.parse(await readFile(join(home, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+    const npmRun = (script: string) => {
+      const [command, ...args] = scripts[script].split(" ");
+      expect(command).toBe("node");
+      return run(process.execPath, args, { cwd: home });
+    };
+    await npmRun("gen:api");
+    expect(await readFile(join(home, "shared/generated/review-api.d.ts"), "utf8")).toBe(await readFile(GENERATED, "utf8"));
+    expect((await npmRun("check:api")).stdout).toBe("check-api: ok\n");
+  }, 120_000);
 
   // A `\\` in a POSIX file name is part of the name: the file is read where it is, not in a folder the name
   // would spell if the `\\` were a separator. Windows has no such name.
