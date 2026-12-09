@@ -137,6 +137,16 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(diagram, "graph TD A-->B")).toBe(false);
   });
 
+  it("hides a fence's quote only when the fence is certain", () => {
+    const [valid] = splitBlocks("```sh\nnpm test\n```");
+    expect(quoteIsWholeBlock(valid, fenceBody(valid))).toBe(true);
+    const [odd] = splitBlocks("```lang`x\nOverview");
+    expect(quoteIsWholeBlock(odd, "Overview")).toBe(false);
+    const [unclosed] = splitBlocks("```sh\nnpm test");
+    expect(unclosed.kind).toBe("code");
+    expect(quoteIsWholeBlock(unclosed, fenceBody(unclosed))).toBe(false);
+  });
+
   it("does not trim a code body's blank lines before comparing", () => {
     const [code] = splitBlocks("```sh\n\nrun()\n\n```");
     expect(code.kind).toBe("code");
