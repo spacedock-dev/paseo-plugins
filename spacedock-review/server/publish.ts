@@ -68,6 +68,8 @@ interface Transaction {
   deviceId: string;
   roomId?: string;
   base?: { briefingId: string; version: number; shareUrl: string };
+  /** From a Retry-After, saved before waiting: the request is not sent again before this time (ms since 1970). */
+  notBefore?: number;
 }
 
 const recordsFile = () => join(stateDir(), "publishes.json");
@@ -91,30 +93,50 @@ async function withStore<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The plugin's own publish records, newest first. Unreadable records are skipped. */
-export async function readPublishRecords(): Promise<PublishRecord[]> {
+const isPublishRecord = (r: unknown): r is PublishRecord =>
+  isObject(r) && typeof r.shareUrl === "string" && typeof r.path === "string" && typeof r.roomId === "string";
+
+/**
+ * The publish records for a change: none only when the file does not exist yet. Any other failure to read or
+ * parse them throws, so a damaged store is reported and never overwritten.
+ */
+async function readRecordsForChange(): Promise<PublishRecord[]> {
+  let text: string;
   try {
-    const raw = JSON.parse(await readFile(recordsFile(), "utf8")) as unknown;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (r): r is PublishRecord =>
-        isObject(r) && typeof r.shareUrl === "string" && typeof r.path === "string" && typeof r.roomId === "string",
-    );
-  } catch {
-    return [];
+    text = await readFile(recordsFile(), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new ReviewError(`This computer's publish records (${recordsFile()}) cannot be read, so nothing was changed.`);
   }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  if (!Array.isArray(raw) || !raw.every(isPublishRecord)) {
+    throw new ReviewError(
+      `This computer's publish records (${recordsFile()}) are damaged, so nothing was changed. Move the file aside to start a new list.`,
+    );
+  }
+  return raw;
+}
+
+/** The plugin's own publish records, newest first, for showing. Unreadable records show as none. */
+export async function readPublishRecords(): Promise<PublishRecord[]> {
+  return readRecordsForChange().catch(() => []);
 }
 
 async function saveRecord(record: PublishRecord): Promise<void> {
   await withStore(async () => {
-    const others = (await readPublishRecords()).filter((r) => !(r.origin === record.origin && r.path === record.path));
+    const others = (await readRecordsForChange()).filter((r) => !(r.origin === record.origin && r.path === record.path));
     await writePrivate(recordsFile(), JSON.stringify([record, ...others].slice(0, 500)));
   });
 }
 
 async function dropRecord(origin: string, path: string): Promise<void> {
   await withStore(async () => {
-    const all = await readPublishRecords();
+    const all = await readRecordsForChange();
     const kept = all.filter((r) => !(r.origin === origin && r.path === path));
     if (kept.length !== all.length) await writePrivate(recordsFile(), JSON.stringify(kept));
   });
@@ -228,6 +250,8 @@ async function readSource(path: string, origin: string): Promise<{ real: string;
   try {
     const opened = await handle.stat();
     if (!opened.isFile()) throw new ReviewError(`Not a file: ${path}`);
+    // A file with other hard links may be another name for a private file anywhere (any origin's credential).
+    if (opened.nlink > 1) throw new ReviewError(`${path} has other hard links, so it is not published. Publish a copy.`);
     // The device credential reached by another name (a hard link) is never published.
     const credential = await stat(credentialPath(origin)).catch(() => null);
     if (credential && credential.dev === opened.dev && credential.ino === opened.ino) throw refuse();
@@ -304,6 +328,10 @@ async function send(txn: Transaction, credential: DeviceCredential): Promise<Api
   const body = await readFile(join(txnDir(), `${txn.id}.bin`));
   const url = txn.kind === "publish" ? `${txn.origin}/api/briefing` : `${txn.origin}/api/room/${txn.roomId}/briefing`;
   for (let attempt = 1; ; attempt += 1) {
+    // The service's wait holds across calls and restarts: nothing is sent before it ends.
+    const left = (txn.notBefore ?? 0) - Date.now();
+    if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
+    if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
     let reply: ApiReply | null = null;
     try {
       reply = await apiCall(url, {
@@ -319,14 +347,24 @@ async function send(txn: Transaction, credential: DeviceCredential): Promise<Api
       reply = null;
     }
     const retry = !reply || reply.status >= 500 || reply.status === 429;
+    // A Retry-After is saved with the request before anything else, then waited out in full, never cut short;
+    // one too long for this call stops it, and a later call resends the saved request once it is over.
+    const asked = retry ? reply?.retryAfter : null;
+    if (asked != null) {
+      const at = Date.now() + asked * 1000;
+      txn.notBefore = Number.isFinite(at) ? Math.min(at, 8.64e15) : 8.64e15;
+      await writePrivate(join(txnDir(), `${txn.id}.json`), JSON.stringify(txn));
+    }
     if (!retry || attempt >= PUBLISH_TIMING.tries) return reply;
-    // A Retry-After is waited out in full, never cut short; one too long for this call stops it, and the
-    // saved request is resent by a later call.
-    const asked = reply?.retryAfter;
-    if (asked != null && asked * 1000 > PUBLISH_TIMING.maxInlineWaitMs) return reply;
-    const wait = asked != null ? asked * 1000 : PUBLISH_TIMING.retryMs;
-    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (asked == null) await new Promise((resolve) => setTimeout(resolve, PUBLISH_TIMING.retryMs));
   }
+}
+
+function askedToWait(ms: number): string {
+  return (
+    `Spacedock Review asked to wait ${Math.ceil(ms / 1000)} s. Try again after that: the same upload is resent, ` +
+    "so no second copy is made."
+  );
 }
 
 const UNSURE =
@@ -399,12 +437,7 @@ function linkGone(reply: ApiReply): boolean {
 async function complete(txn: Transaction, credential: DeviceCredential): Promise<PublishRecord | "gone"> {
   const reply = await send(txn, credential);
   if (!reply || reply.status >= 500 || reply.status === 429) {
-    if (reply?.retryAfter) {
-      throw new ReviewError(
-        `Spacedock Review asked to wait ${reply.retryAfter} s. Try again after that: the same upload is resent, ` +
-          "so no second copy is made.",
-      );
-    }
+    if (reply?.retryAfter) throw new ReviewError(askedToWait(reply.retryAfter * 1000));
     throw new ReviewError(UNSURE);
   }
   if (reply.status === 200 || reply.status === 201) {
@@ -512,7 +545,7 @@ async function publishLocked(path: string, question: string | undefined, origin:
     // The file changed since: the settled send is the base for the new content.
   }
 
-  const live = (await readPublishRecords()).find(
+  const live = (await readRecordsForChange()).find(
     (r) => r.origin === origin && r.path === real && !(r.expiresAt && Date.parse(r.expiresAt) <= Date.now()),
   );
   if (live) {

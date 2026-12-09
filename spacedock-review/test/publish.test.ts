@@ -1,13 +1,14 @@
 // Publishing and revising over the service's API, against a local mock Review server (test/mock-review.ts).
 // XDG_STATE_HOME is a temp folder; nothing reaches a real service. Every credential here is made up.
-import { chmod, link, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialPath } from "../server/credential";
 import { listHome } from "../server/home";
+import { processStart } from "../server/lock";
 import { publishMarkdown, PUBLISH_TIMING, readPublishRecords } from "../server/publish";
 import { ReviewError } from "../server/relay";
 import { tempState } from "./helpers";
@@ -251,7 +252,7 @@ describe("fix round 1", () => {
     await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
     const lock = join(dir, `file-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
     await mkdir(lock, { mode: 0o700 });
-    await writeFile(join(lock, "owner"), `${process.pid} other-daemon`);
+    await writeFile(join(lock, "owner"), JSON.stringify({ token: "other-daemon", pid: process.pid, start: await processStart(process.pid) }));
     await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Another Paseo on this computer is publishing this file/);
     expect(publishes()).toEqual([]);
   });
@@ -292,7 +293,7 @@ describe("fix round 1", () => {
     await expect(publishMarkdown(inRoot, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
     const alias = join(work, "alias.md");
     await link(credentialPath(ORIGIN), alias);
-    await expect(publishMarkdown(alias, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    await expect(publishMarkdown(alias, undefined, ORIGIN)).rejects.toThrow(/hard links/);
     for (const dir of [".ssh", ".aws", ".gnupg"]) {
       await mkdir(join(work, dir), { recursive: true });
       await writeFile(join(work, dir, "notes.md"), "# x\n");
@@ -301,12 +302,13 @@ describe("fix round 1", () => {
     expect(mock.requests).toEqual([]);
   });
 
-  it("a Retry-After too long for this call stops it with the upload kept; the next call resends it", async () => {
+  it("a Retry-After too long for this call stops it with the upload kept; a call after the wait resends it", async () => {
     await placeCredential();
     mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "3600" } } : undefined));
     await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3600 s/);
     expect(publishes()).toHaveLength(1);
     expect(await txnFiles()).toHaveLength(2);
+    await passSavedWait();
     await publishMarkdown(doc, undefined, ORIGIN);
     const [first, second] = publishes();
     expect(second.body.equals(first.body)).toBe(true);
@@ -318,6 +320,50 @@ describe("fix round 1", () => {
     await publishMarkdown(doc, undefined, ORIGIN);
     const [first, second] = publishes();
     expect(second.at - first.at).toBeGreaterThanOrEqual(990);
+  });
+});
+
+/** Moves the saved upload's retry-not-before time into the past, as if the wait were over. */
+async function passSavedWait() {
+  const dir = join(state.dir, "paseo-spacedock-review", "publishing");
+  const name = (await readdir(dir)).find((n) => n.endsWith(".json"))!;
+  const txn = JSON.parse(await readFile(join(dir, name), "utf8")) as { notBefore?: number };
+  expect(txn.notBefore).toBeGreaterThan(Date.now());
+  await writeFile(join(dir, name), JSON.stringify({ ...txn, notBefore: Date.now() - 1 }));
+}
+
+describe("fix round 2", () => {
+  const busy = { status: 503, body: { error: "writes are paused; try again shortly" } };
+
+  it("refuses a file with another hard link, wherever it points", async () => {
+    await placeCredential();
+    await link(doc, join(work, "second-name.md"));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/has other hard links/);
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("the service's wait is saved with the upload: calls before it ends send nothing, across restarts", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "3600" } } : undefined));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3600 s/);
+    // Later calls (each reads the saved upload from disk, as after a restart) are refused without a request.
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3[56]\d\d s/);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait/);
+    expect(publishes()).toHaveLength(1);
+    await passSavedWait();
+    expect(await publishMarkdown(doc, undefined, ORIGIN)).toMatchObject({ version: 1 });
+    expect(publishes()).toHaveLength(2);
+  });
+
+  it("damaged publish records are reported and left as they are; nothing is sent", async () => {
+    await placeCredential();
+    const file = join(state.dir, "paseo-spacedock-review", "publishes.json");
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await chmod(dirname(file), 0o700);
+    await writeFile(file, "[{\"shareUrl\": ", { mode: 0o600 });
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/publish records .* damaged, so nothing was changed/);
+    expect(await readFile(file, "utf8")).toBe("[{\"shareUrl\": ");
+    expect(mock.requests.filter((r) => r.method !== "GET")).toEqual([]);
   });
 });
 
