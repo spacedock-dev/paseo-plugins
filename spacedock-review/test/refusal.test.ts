@@ -1,7 +1,8 @@
 // A refusal is read from the shape that names the field: `code` from a shape with `code`, `error` from a shape
 // with `error`. Each case is one shape the service's document gives a refusal, or a body that is none of them.
 import { describe, expect, it } from "vitest";
-import { errorCode, errorSentence, type RefusalShape } from "../server/review-api";
+import { errorCode, errorSentence, isShape, type RefusalShape, type Reply } from "../server/review-api";
+import { names, PATHS } from "../shared/review-paths";
 
 const reply = (body: RefusalShape | null) => ({ body });
 /** A body as it may really arrive, whatever the document says: the readers check every value. */
@@ -51,5 +52,80 @@ describe("errorSentence", () => {
     expect(errorSentence(reply({ error: "x".repeat(121) }))).toBeNull();
     expect(errorSentence(reply({ error: "x".repeat(120) }))).toBe("x".repeat(120));
     expect(errorSentence(reply(null))).toBeNull();
+  });
+});
+
+// The readers take the reply as the service's document types it, with its shapes apart. These cases are
+// checked by `tsc` (npm run typecheck): a line under `@ts-expect-error` must fail to compile, and fails the
+// typecheck when it does not.
+describe("the types of a refusal", () => {
+  type Revise = Reply<"POST", typeof PATHS.roomBriefing>;
+  type Stale = Extract<Revise, { status: 409 }>;
+  const stale: Stale = {
+    status: 409,
+    body: { code: "STALE_BASE", baseBriefingId: "briefing:a", latest: { roomId: "room_a", briefingId: "briefing:b", version: 2, shareUrl: "https://review.example/x" } },
+    retryAfter: null,
+  };
+  const plain: Stale = { status: 409, body: { error: "room is busy" }, retryAfter: null };
+
+  it("reads no field of the generated 409 union before a guard has picked the shape", () => {
+    const body = stale.body;
+    if (!isShape(body)) throw new Error("no body");
+    // @ts-expect-error `code` is named by one shape of the 409 reply only.
+    expect(body.code).toBe("STALE_BASE");
+    // @ts-expect-error `error` is named by the other shape only.
+    expect(body.error).toBeUndefined();
+    // @ts-expect-error `latest` is named by one shape only.
+    expect(body.latest).toBeDefined();
+  });
+
+  it("names(body, 'code') picks the generated stale-base shape: its literal code, and latest", () => {
+    const body = stale.body;
+    if (!isShape(body) || !names(body, "code")) throw new Error("no code");
+    const code: "STALE_BASE" = body.code;
+    const version: number | undefined = body.latest?.version;
+    expect([code, version]).toEqual(["STALE_BASE", 2]);
+    // @ts-expect-error the shape that names `code` does not name `error`.
+    expect(body.error).toBeUndefined();
+  });
+
+  it("names(body, 'error') picks the other shape", () => {
+    const body = plain.body;
+    if (!isShape(body) || !names(body, "error")) throw new Error("no error");
+    const sentence: string = body.error;
+    expect(sentence).toBe("room is busy");
+    // @ts-expect-error the shape that names `error` does not name `code`.
+    expect(body.code).toBeUndefined();
+  });
+
+  it("the readers take the generated reply, and read each shape by the field it names", () => {
+    expect(errorCode(stale)).toBe("STALE_BASE");
+    expect(errorSentence(stale)).toBeNull();
+    expect(errorCode(plain)).toBeNull();
+    expect(errorSentence(plain)).toBe("room is busy");
+  });
+
+  it("inside the readers, neither field can be read before a guard", () => {
+    const read = (shape: RefusalShape) => {
+      // @ts-expect-error a RefusalShape names `code` or `error`; which one is not known yet.
+      expect(shape.code).toBe("STALE_BASE");
+      // @ts-expect-error likewise.
+      expect(shape.error).toBeUndefined();
+      expect(names(shape, "code") ? shape.code : undefined).toBe("STALE_BASE");
+    };
+    read({ code: "STALE_BASE" });
+  });
+
+  it("a reply that is not a refusal, or has a field retyped, is refused by the readers", () => {
+    const taken: Extract<Revise, { status: 200 }> = { status: 200, body: null, retryAfter: null };
+    // @ts-expect-error the 200 shape names neither `code` nor `error`.
+    expect(errorCode(taken)).toBeNull();
+    // @ts-expect-error likewise for the whole reply, before `status` is checked.
+    expect(errorSentence(taken as Revise)).toBeNull();
+    const retyped = { body: { code: 409, error: "room is busy" } };
+    // @ts-expect-error `code` is a number in a shape that also names `error`.
+    expect(errorCode(retyped)).toBeNull();
+    // @ts-expect-error likewise.
+    expect(errorSentence(retyped)).toBe("room is busy");
   });
 });

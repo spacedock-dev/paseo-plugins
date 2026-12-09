@@ -308,11 +308,11 @@ const isThere = <T extends object>(value: T | null | undefined): value is T => B
  * Throws when the answer is not an object.
  */
 function storedName(set: RoomReply | UnlistedReviewerName): string | undefined {
-  // An answer that is not an object names nobody and is not trusted with a comment: it stops here, before
-  // anything more is sent. `names` alone would read a field of `false` as absent and carry on.
-  if (typeof set !== "object" || set === null) throw new TypeError("Review answered naming the reviewer with something that is not an object.");
+  // `in` is here for what it does to an answer that is not an object (`false`, null, a number, a string): it
+  // throws, so the comment stops before anything more is sent, with the error this has always given. It picks
+  // no shape: `names` does that, and reads only a field a shape declares.
+  const topLevel = "displayName" in set && names(set, "displayName") && typeof set.displayName === "string" ? set.displayName : undefined;
   const listed = names(set, "reviewer") ? set.reviewer?.displayName : undefined;
-  const topLevel = names(set, "displayName") && typeof set.displayName === "string" ? set.displayName : undefined;
   return listed ?? topLevel;
 }
 

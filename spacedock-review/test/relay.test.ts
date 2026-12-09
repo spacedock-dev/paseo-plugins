@@ -416,7 +416,10 @@ describe("postComment", () => {
       if (action === "reviewer") return json(body);
       return json({ resultId: "result:1" });
     });
-    await expect(postComment({ ...input, name: "Ada" })).rejects.toThrow(TypeError);
+    const failure = await postComment({ ...input, name: "Ada" }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(TypeError);
+    // The engine's own error for `"displayName" in <reply>`, which the comment panel shows.
+    expect((failure as TypeError).message).toBe(`Cannot use 'in' operator to search for 'displayName' in ${String(body)}`);
     expect(calls).toHaveLength(2);
     expect(calls.map((call) => (call.body as { action?: string }).action)).toEqual(["enter", "reviewer"]);
   });

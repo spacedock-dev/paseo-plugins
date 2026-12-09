@@ -390,7 +390,7 @@ describe("a changed document fails the typecheck where the plugin uses what chan
         expect(shapes[0].properties).toHaveProperty(["error"]);
       },
       file: "server/publish.ts",
-      line: /throw refusal\(txn, credential, reply\)/,
+      line: /throw refusal\(txn, credential, reply\.status, errorCode\(reply\), errorSentence\(reply\)\)/,
       within: "async function complete(",
     },
     {

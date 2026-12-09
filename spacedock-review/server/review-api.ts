@@ -140,25 +140,29 @@ export const oneOf = (value: string | undefined, allowed: readonly string[]): bo
   typeof value === "string" && allowed.includes(value);
 
 /**
- * One shape of a refusal, as the readers below take it: it names `code` or `error` as a string, and the
- * other, where it names it too, as a string as well.
+ * What the readers below ask of one shape of a refusal: it names `code`, or it names `error`. Each member
+ * declares one field only, so neither can be read from a `RefusalShape` before `names` has picked the shapes
+ * that have it.
  */
-export type RefusalShape =
-  | { code: string | undefined; error?: string | undefined }
-  | { error: string | undefined; code?: string | undefined };
+export type RefusalShape = { code: string | undefined } | { error: string | undefined };
+
+/** The shapes of `B` that name `code` or `error` with a type that is not a string. */
+type Retyped<B> = B extends unknown
+  ? (B extends { code: infer C } ? (C extends string | undefined ? never : B) : never) | (B extends { error: infer E } ? (E extends string | undefined ? never : B) : never)
+  : never;
 
 /**
- * A reply a refusal can be read from: one that is not a success, so check `status` first. Every shape the
- * document gives it must be a `RefusalShape`: a shape that names neither field, or has either retyped, fails
- * `tsc` at the call. The readers pick the shapes that name a field with `names` before they read it.
+ * A reply a refusal can be read from: one that is not a success, so check `status` first. `R` is the reply
+ * as the document types it, with its shapes apart; nothing here replaces them. Every shape must name `code`
+ * or `error`, and each as a string where it names it: a shape with neither, or with either retyped, fails
+ * `tsc` at the call.
  */
-export interface RefusalReply {
-  body: RefusalShape | null;
-}
+export type RefusalReply<R extends { body: RefusalShape | null }> = R & ([Retyped<NonNullable<R["body"]>>] extends [never] ? unknown : never);
 
 /** The reply's error code: `code`, else `error` when it is a short code-like token. Never free text. */
-export function errorCode(reply: RefusalReply): string | null {
-  const { body } = reply;
+export function errorCode<R extends { body: RefusalShape | null }>(reply: RefusalReply<R>): string | null {
+  // Every shape of the reply is a RefusalShape; `names` picks the ones that have the field before it is read.
+  const body: RefusalShape | null = reply.body;
   if (!isShape(body)) return null;
   if (names(body, "code") && isText(body.code) && /^[A-Za-z0-9_.-]{1,64}$/.test(body.code)) return body.code;
   if (names(body, "error") && isText(body.error) && /^[a-z0-9_]{1,64}$/.test(body.error)) return body.error;
@@ -166,8 +170,8 @@ export function errorCode(reply: RefusalReply): string | null {
 }
 
 /** The reply's `error` sentence, only when it is a short plain line from a fixed set the caller expects. */
-export function errorSentence(reply: RefusalReply): string | null {
-  const { body } = reply;
+export function errorSentence<R extends { body: RefusalShape | null }>(reply: RefusalReply<R>): string | null {
+  const body: RefusalShape | null = reply.body;
   if (!isShape(body) || !names(body, "error") || !isText(body.error)) return null;
   return body.error.length <= 120 ? body.error : null;
 }

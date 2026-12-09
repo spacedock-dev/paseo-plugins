@@ -11,7 +11,7 @@ import { REVIEW_ORIGIN } from "../shared/review";
 import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
 import { acquireLockWait, LockBusy, privateDir } from "./lock";
 import { redact, ReviewError, stateDir, stateHome } from "./relay";
-import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, isText, readBinding, type Refused, type RefusalReply, type Reply, type TakenBody } from "./review-api";
+import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, isText, readBinding, type Refused, type Reply, type TakenBody } from "./review-api";
 import { isObject } from "./strict-json";
 import { names, PATHS, type ReplyBody, SHARE_PREFIX } from "../shared/review-paths";
 
@@ -482,18 +482,20 @@ async function keep(txn: Transaction, record: PublishRecord): Promise<PublishRec
   return record;
 }
 
-/** The error for a definite refusal that no earlier rule explained. */
-function refusal(txn: Transaction, credential: DeviceCredential, reply: RefusalReply & { status: number }): ReviewError {
-  if (reply.status === 422 && errorCode(reply) === "device_secret_in_content") {
+/**
+ * The error for a definite refusal that no earlier rule explained, from its status and what errorCode and
+ * errorSentence read from the reply.
+ */
+function refusal(txn: Transaction, credential: DeviceCredential, status: number, code: string | null, why: string | null): ReviewError {
+  if (status === 422 && code === "device_secret_in_content") {
     return new ReviewError(
       "The document contains this computer's device credential, so it was not sent. Remove it from the file; " +
         "then end and redo this computer's pairing, since the credential may be exposed.",
     );
   }
-  if (reply.status === 401) return new ReviewError(notPaired(txn.origin));
-  const why = errorSentence(reply);
+  if (status === 401) return new ReviewError(notPaired(txn.origin));
   return new ReviewError(
-    `Spacedock Review refused the upload (${reply.status})${why ? `: ${redact(why, [credential.secret, credential.deviceId])}` : "."}`,
+    `Spacedock Review refused the upload (${status})${why ? `: ${redact(why, [credential.secret, credential.deviceId])}` : "."}`,
   );
 }
 
@@ -504,7 +506,7 @@ async function complete(txn: Transaction, credential: DeviceCredential): Promise
     if (reply.status === 200 || reply.status === 201) return keep(txn, await acceptPublish(txn, credential, reply));
     // A definite refusal: this request is not sent again.
     await dropTxn(txn);
-    throw refusal(txn, credential, reply);
+    throw refusal(txn, credential, reply.status, errorCode(reply), errorSentence(reply));
   }
   const reply = answered(
     await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` })),
@@ -520,7 +522,7 @@ async function complete(txn: Transaction, credential: DeviceCredential): Promise
     );
   }
   if (linkGone(reply)) return "gone";
-  throw refusal(txn, credential, reply);
+  throw refusal(txn, credential, reply.status, errorCode(reply), errorSentence(reply));
 }
 
 /** Calls for one origin and file, queued in this process; the per-file lock covers other processes. */
