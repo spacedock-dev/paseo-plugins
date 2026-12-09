@@ -1,90 +1,407 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+// Publishing and revising over the service's API, against a local mock Review server (test/mock-review.ts).
+// XDG_STATE_HOME is a temp folder; nothing reaches a real service. Every credential here is made up.
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { credentialPath } from "../server/credential";
+import { listHome } from "../server/home";
+import { processStart } from "../server/lock";
+import { publishMarkdown, PUBLISH_TIMING, readPublishRecords } from "../server/publish";
+import { ReviewError } from "../server/relay";
 import { tempState } from "./helpers";
+import { MOCK_ORIGIN as ORIGIN, MockReview } from "./mock-review";
 
-type Callback = (error: Error | null, result?: { stdout: string; stderr: string }) => void;
-const execFile = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", () => ({ execFile }));
-
-const { publishMarkdown } = await import("../server/publish");
-const { ReviewError } = await import("../server/relay");
+const VALID = { deviceId: `dev_${"a".repeat(26)}`, secret: `sec_${"b".repeat(51)}a` };
+const timing = { ...PUBLISH_TIMING };
 
 let state: Awaited<ReturnType<typeof tempState>>;
+let mock: MockReview;
 let doc: string;
-let rr: string;
+/** The person's files: outside the state root, as in real use (the state root is never published). */
+let work: string;
+let output: string[];
+
+async function placeCredential(bound = true) {
+  const dir = join(state.dir, "subspace", "relay");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
+  await writeFile(credentialPath(ORIGIN), JSON.stringify(VALID), { mode: 0o600 });
+  if (bound) mock.bound.set(VALID.deviceId, "demo@example.com");
+}
 
 beforeEach(async () => {
   state = await tempState();
-  doc = join(state.dir, "plan.md");
-  rr = join(state.dir, "rr");
-  await writeFile(doc, "# Plan");
-  await writeFile(rr, "");
-  vi.stubEnv("PASEO_REVIEW_RR", rr);
-  execFile.mockReset();
+  mock = new MockReview();
+  await mock.start();
+  PUBLISH_TIMING.retryMs = 1;
+  work = await mkdtemp(join(tmpdir(), "sdr-work-"));
+  doc = join(work, "release-plan.md");
+  await writeFile(doc, "# Ship the release?\n\nPlan text.\n");
+  output = [];
+  const record = (...args: unknown[]) => output.push(args.map(String).join(" "));
+  for (const level of ["log", "warn", "error", "info", "debug", "trace"] as const) {
+    vi.spyOn(console, level).mockImplementation(record);
+  }
 });
 afterEach(async () => {
+  Object.assign(PUBLISH_TIMING, timing);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  await mock.stop();
   await state.cleanup();
+  await rm(work, { recursive: true, force: true });
 });
 
-const prints = (stdout: string) =>
-  execFile.mockImplementation((_file: string, _args: string[], _opts: unknown, cb: Callback) =>
-    cb(null, { stdout, stderr: "" }),
-  );
+const publishes = () => mock.calls("POST /api/briefing");
+const revises = () => mock.calls("POST /api/room/:id/briefing");
+const txnFiles = async () => readdir(join(state.dir, "paseo-spacedock-review", "publishing")).catch(() => []);
 
-describe("publishMarkdown", () => {
-  it("runs rr publish and reads the share link and Briefing id", async () => {
-    prints("publishing…\nshare-url: https://review.example/r/abc\nbriefing: briefing:xyz\n");
-    expect(await publishMarkdown(doc, "  Ship it?  ")).toEqual({
-      shareUrl: "https://review.example/r/abc",
-      briefingId: "briefing:xyz",
-    });
-    const [file, args, opts] = execFile.mock.calls[0];
-    expect(file).toBe(rr);
-    expect(args).toEqual(["publish", doc, "--question", "Ship it?"]);
-    expect(opts).toMatchObject({ timeout: 120_000 });
+describe("what may be published", () => {
+  it.each([
+    ["plan.md", "Give the file as an absolute path."],
+    ["/tmp/plan.txt", "Only Markdown files can be published."],
+  ])("refuses %j before any request", async (path, message) => {
+    await placeCredential();
+    await expect(publishMarkdown(path, undefined, ORIGIN)).rejects.toThrow(message);
+    expect(mock.requests).toEqual([]);
   });
 
-  it("omits a blank question and tolerates a missing Briefing line", async () => {
-    prints("share-url:   https://review.example/r/abc\n");
-    expect(await publishMarkdown(doc, "   ")).toEqual({ shareUrl: "https://review.example/r/abc", briefingId: null });
-    expect(execFile.mock.calls[0][1]).toEqual(["publish", doc]);
+  it("refuses a missing file, a symlink, a dot-named file and the private state folders", async () => {
+    await placeCredential();
+    await expect(publishMarkdown(join(state.dir, "missing.md"), undefined, ORIGIN)).rejects.toThrow(/^No such file: /);
+    const link = join(work, "link.md");
+    await symlink(doc, link);
+    await expect(publishMarkdown(link, undefined, ORIGIN)).rejects.toThrow(/symbolic link/);
+    const hidden = join(work, ".notes.md");
+    await writeFile(hidden, "x");
+    await expect(publishMarkdown(hidden, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    const inState = join(state.dir, "subspace", "relay", "x.md");
+    await writeFile(inState, "x");
+    await expect(publishMarkdown(inState, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    expect(mock.requests).toEqual([]);
   });
 
-  it("reads the lines only at the start of a line", async () => {
-    prints("note: share-url: https://wrong.example/r/x\n");
-    await expect(publishMarkdown(doc)).rejects.toThrow("rr publish printed no share link.");
+  it("publishes from a checkout inside a dot folder (such as .worktrees)", async () => {
+    await placeCredential();
+    const nested = join(work, ".worktrees", "branch", "plan.md");
+    await mkdir(join(nested, ".."), { recursive: true });
+    await writeFile(nested, "# Plan\n");
+    await expect(publishMarkdown(nested, undefined, ORIGIN)).resolves.toMatchObject({ version: 1 });
+  });
+});
+
+describe("only a bound credential publishes; never anonymously", () => {
+  it("with no credential, says to pair and sends nothing", async () => {
+    const error = await publishMarkdown(doc, undefined, ORIGIN).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReviewError);
+    expect((error as Error).message).toMatch(/not paired with review\.example/);
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("with an unbound credential, checks the binding and sends no upload", async () => {
+    await placeCredential(false);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/not paired/);
+    expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/device/binding"]);
+  });
+});
+
+describe("publish, then revise the same file's live link", () => {
+  it("publishes a v1 package, confirms it by readback, and records it", async () => {
+    await placeCredential();
+    const result = await publishMarkdown(doc, undefined, ORIGIN);
+    expect(result).toMatchObject({ version: 1, revised: false });
+    expect(result.shareUrl).toMatch(/^https:\/\/review\.example\/r\/[a-z2-7]{16}$/);
+    expect(result.briefingId).toMatch(/^briefing:[0-9a-f]{32}$/);
+    const [post] = publishes();
+    expect(String(post.headers["idempotency-key"])).toMatch(/^pub_[0-9a-f]{64}$/);
+    expect(post.headers["x-subspace-device"]).toBe(VALID.deviceId);
+    const body = post.body.toString("utf8");
+    expect(body).toContain('name="manifest"');
+    expect(body).toContain('name="briefing"');
+    expect(body).toContain('name="artifact:plan"; filename="release-plan.md"');
+    // The question defaults to the document's first heading.
+    expect(body).toContain('"question":"Ship the release?"');
+    expect(mock.calls("GET /api/briefing/:id/acceptance")).toHaveLength(1);
+    const [record] = await readPublishRecords();
+    expect(record).toMatchObject({ origin: ORIGIN, path: doc, shareUrl: result.shareUrl, version: 1, documentName: "release-plan.md" });
+    expect((await lstat(join(state.dir, "paseo-spacedock-review", "publishes.json"))).mode & 0o777).toBe(0o600);
+    expect(await txnFiles()).toEqual([]);
+  });
+
+  it("the same path again is the next version of the same link", async () => {
+    await placeCredential();
+    const first = await publishMarkdown(doc, "Ship it?", ORIGIN);
+    await writeFile(doc, "# Ship the release?\n\nRevised plan.\n");
+    const second = await publishMarkdown(doc, "Ship it?", ORIGIN);
+    expect(second).toMatchObject({ shareUrl: first.shareUrl, version: 2, revised: true });
+    expect(publishes()).toHaveLength(1);
+    const [revise] = revises();
+    expect(revise.body.toString()).toContain(`name="baseBriefingId"\r\n\r\n${first.briefingId}\r\n`);
+    const third = await publishMarkdown(doc, "Ship it?", ORIGIN);
+    expect(third).toMatchObject({ shareUrl: first.shareUrl, version: 3 });
+    expect((await readPublishRecords())[0]).toMatchObject({ version: 3, briefingId: third.briefingId });
+  });
+
+  it("another file gets its own link", async () => {
+    await placeCredential();
+    const other = join(work, "other.md");
+    await writeFile(other, "# Other\n");
+    const a = await publishMarkdown(doc, undefined, ORIGIN);
+    const b = await publishMarkdown(other, undefined, ORIGIN);
+    expect(b.shareUrl).not.toBe(a.shareUrl);
+    expect(b.version).toBe(1);
   });
 
   it.each([
-    ["plan.md", "Give the file as an absolute path."],
-    ["./plan.md", "Give the file as an absolute path."],
-    ["/tmp/plan.txt", "Only Markdown files can be published."],
-    ["/tmp/plan.md.bak", "Only Markdown files can be published."],
-  ])("refuses %j before running rr", async (path, message) => {
-    prints("share-url: https://review.example/r/abc\n");
-    await expect(publishMarkdown(path)).rejects.toThrow(message);
-    expect(execFile).not.toHaveBeenCalled();
+    ["revoked", "revoked" as const],
+    ["expired", "expired" as const],
+  ])("a %s link is published anew", async (_name, gone) => {
+    await placeCredential();
+    const first = await publishMarkdown(doc, undefined, ORIGIN);
+    for (const room of mock.rooms.values()) room.gone = gone;
+    const again = await publishMarkdown(doc, undefined, ORIGIN);
+    expect(again.shareUrl).not.toBe(first.shareUrl);
+    expect(again).toMatchObject({ version: 1, revised: false });
+    expect((await readPublishRecords()).filter((r) => r.path === doc)).toHaveLength(1);
   });
 
-  it("accepts .markdown in any case", async () => {
-    const other = join(state.dir, "Notes.MARKDOWN");
-    await writeFile(other, "x");
-    prints("share-url: https://review.example/r/abc\n");
-    await expect(publishMarkdown(other)).resolves.toMatchObject({ shareUrl: "https://review.example/r/abc" });
+  it("409 STALE_BASE is reported and nothing is overwritten", async () => {
+    await placeCredential();
+    const first = await publishMarkdown(doc, undefined, ORIGIN);
+    // Someone else sent a newer version to the same Room.
+    const room = [...mock.rooms.values()][0];
+    room.versions.push({ briefingId: `briefing:${"f".repeat(32)}`, manifest: {} });
+    await writeFile(doc, "# Changed\n");
+    const error = await publishMarkdown(doc, undefined, ORIGIN).catch((e: unknown) => e);
+    expect((error as Error).message).toMatch(/has a newer version \(version 2\).*nothing was overwritten/);
+    expect(room.versions).toHaveLength(2);
+    expect((await readPublishRecords())[0]).toMatchObject({ briefingId: first.briefingId, version: 1 });
+    expect(publishes()).toHaveLength(1);
+    expect(await txnFiles()).toEqual([]);
+  });
+});
+
+describe("an uncertain send is retried only with the same bytes and key", () => {
+  it("retries a busy service with identical bytes and key", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n < 3 ? { status: 503, body: { error: "writes are paused; try again shortly" } } : undefined));
+    await publishMarkdown(doc, undefined, ORIGIN);
+    const sent = publishes();
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((r) => r.body.toString("base64"))).size).toBe(1);
+    expect(new Set(sent.map((r) => String(r.headers["idempotency-key"])))).toHaveProperty("size", 1);
   });
 
-  it("refuses a file that does not exist", async () => {
-    await expect(publishMarkdown(join(state.dir, "missing.md"))).rejects.toThrow(/^No such file: /);
-    expect(execFile).not.toHaveBeenCalled();
+  it("an answer lost after the service accepted: the next call resends the saved request, so one Room only", async () => {
+    await placeCredential();
+    mock.lose.set("POST /api/briefing", 3);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure the upload reached/);
+    expect(await txnFiles()).toHaveLength(2);
+    const result = await publishMarkdown(doc, undefined, ORIGIN);
+    expect(mock.rooms.size).toBe(1);
+    expect(result.version).toBe(1);
+    const sent = publishes();
+    expect(new Set(sent.map((r) => r.body.toString("base64"))).size).toBe(1);
+    expect(await txnFiles()).toEqual([]);
   });
 
-  it("reports the first lines of rr's stderr on failure", async () => {
-    execFile.mockImplementation((_f: string, _a: string[], _o: unknown, cb: Callback) =>
-      cb(Object.assign(new Error("exit 1"), { stderr: "error: not paired\nrun rr pair\nline3\nline4" })),
+  it("if the file changed after a lost answer, the accepted one is found and the change sent as its next version", async () => {
+    await placeCredential();
+    mock.lose.set("POST /api/briefing", 3);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure/);
+    await writeFile(doc, "# Ship the release?\n\nEdited meanwhile.\n");
+    const result = await publishMarkdown(doc, undefined, ORIGIN);
+    expect(mock.rooms.size).toBe(1);
+    expect(result).toMatchObject({ version: 2, revised: true });
+  });
+});
+
+describe("fix round 1", () => {
+  const busy = { status: 503, body: { error: "writes are paused; try again shortly" } };
+
+  it("two concurrent first sends of one file make one Room (versions 1 and 2), not two", async () => {
+    await placeCredential();
+    const results = await Promise.all([publishMarkdown(doc, undefined, ORIGIN), publishMarkdown(doc, undefined, ORIGIN)]);
+    expect(mock.rooms.size).toBe(1);
+    expect(results.map((r) => r.version).sort()).toEqual([1, 2]);
+    expect(new Set(results.map((r) => r.shareUrl)).size).toBe(1);
+  });
+
+  it("concurrent sends of different files keep every record", async () => {
+    await placeCredential();
+    const files = await Promise.all(
+      Array.from({ length: 6 }, async (_, i) => {
+        const file = join(work, `doc-${i}.md`);
+        await writeFile(file, `# Doc ${i}\n`);
+        return file;
+      }),
     );
-    const error = await publishMarkdown(doc).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ReviewError);
-    expect((error as Error).message).toBe("rr publish failed: error: not paired run rr pair line3");
+    await Promise.all(files.map((file) => publishMarkdown(file, undefined, ORIGIN)));
+    expect((await readPublishRecords()).map((r) => r.path).sort()).toEqual(files.sort());
+  });
+
+  it("waits for another process publishing the same file, and says so when it does not finish", async () => {
+    await placeCredential();
+    PUBLISH_TIMING.lockWaitMs = 100;
+    const key = `${ORIGIN}\u0000${await realpath(doc)}`;
+    const dir = join(state.dir, "paseo-spacedock-review", "publishing");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    const lock = join(dir, `file-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
+    await mkdir(lock, { mode: 0o700 });
+    await writeFile(join(lock, "owner"), JSON.stringify({ token: "other-daemon", pid: process.pid, start: await processStart(process.pid) }));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Another Paseo on this computer is publishing this file/);
+    expect(publishes()).toEqual([]);
+  });
+
+  it("a send left unsure is resent as saved, never replaced by a fresh publish, even after the file changed", async () => {
+    await placeCredential();
+    // The first three sends get no answer and do nothing: a readback would find nothing (404).
+    mock.on("POST /api/briefing", (_r, n) => (n <= 3 ? busy : undefined));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure/);
+    await writeFile(doc, "# Ship the release?\n\nChanged while unsure.\n");
+    const result = await publishMarkdown(doc, undefined, ORIGIN);
+    const sent = publishes();
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map((r) => r.body.toString("base64"))).size).toBe(1);
+    expect(new Set(sent.map((r) => String(r.headers["idempotency-key"])))).toHaveProperty("size", 1);
+    expect(mock.rooms.size).toBe(1);
+    expect(result).toMatchObject({ version: 2, revised: true });
+  });
+
+  it("a send left unsure is never resent under another device credential", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", () => busy);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure/);
+    const other = { deviceId: `dev_${"c".repeat(25)}a`, secret: `sec_${"d".repeat(51)}a` };
+    await writeFile(credentialPath(ORIGIN), JSON.stringify(other), { mode: 0o600 });
+    mock.bound.set(other.deviceId, "demo@example.com");
+    const before = publishes().length;
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/another device credential/);
+    expect(publishes()).toHaveLength(before);
+    expect(await txnFiles()).toHaveLength(2);
+  });
+
+  it("refuses anything in the state root, the credential under another name, and private folders", async () => {
+    await placeCredential();
+    const inRoot = join(state.dir, "notes", "plan.md");
+    await mkdir(join(state.dir, "notes"), { recursive: true });
+    await writeFile(inRoot, "# x\n");
+    await expect(publishMarkdown(inRoot, undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    const alias = join(work, "alias.md");
+    await link(credentialPath(ORIGIN), alias);
+    await expect(publishMarkdown(alias, undefined, ORIGIN)).rejects.toThrow(/hard links/);
+    for (const dir of [".ssh", ".aws", ".gnupg"]) {
+      await mkdir(join(work, dir), { recursive: true });
+      await writeFile(join(work, dir, "notes.md"), "# x\n");
+      await expect(publishMarkdown(join(work, dir, "notes.md"), undefined, ORIGIN)).rejects.toThrow(/private or hidden/);
+    }
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("a Retry-After too long for this call stops it with the upload kept; a call after the wait resends it", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "3600" } } : undefined));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3600 s/);
+    expect(publishes()).toHaveLength(1);
+    expect(await txnFiles()).toHaveLength(2);
+    await passSavedWait();
+    await publishMarkdown(doc, undefined, ORIGIN);
+    const [first, second] = publishes();
+    expect(second.body.equals(first.body)).toBe(true);
+  });
+
+  it("a short Retry-After is waited out in full before the resend", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "1" } } : undefined));
+    await publishMarkdown(doc, undefined, ORIGIN);
+    const [first, second] = publishes();
+    expect(second.at - first.at).toBeGreaterThanOrEqual(990);
+  });
+});
+
+/** Moves the saved upload's retry-not-before time into the past, as if the wait were over. */
+async function passSavedWait() {
+  const dir = join(state.dir, "paseo-spacedock-review", "publishing");
+  const name = (await readdir(dir)).find((n) => n.endsWith(".json"))!;
+  const txn = JSON.parse(await readFile(join(dir, name), "utf8")) as { notBefore?: number };
+  expect(txn.notBefore).toBeGreaterThan(Date.now());
+  await writeFile(join(dir, name), JSON.stringify({ ...txn, notBefore: Date.now() - 1 }));
+}
+
+describe("fix round 2", () => {
+  const busy = { status: 503, body: { error: "writes are paused; try again shortly" } };
+
+  it("refuses a file with another hard link, wherever it points", async () => {
+    await placeCredential();
+    await link(doc, join(work, "second-name.md"));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/has other hard links/);
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("the service's wait is saved with the upload: calls before it ends send nothing, across restarts", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", (_r, n) => (n === 1 ? { ...busy, headers: { "retry-after": "3600" } } : undefined));
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3600 s/);
+    // Later calls (each reads the saved upload from disk, as after a restart) are refused without a request.
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait 3[56]\d\d s/);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/asked to wait/);
+    expect(publishes()).toHaveLength(1);
+    await passSavedWait();
+    expect(await publishMarkdown(doc, undefined, ORIGIN)).toMatchObject({ version: 1 });
+    expect(publishes()).toHaveLength(2);
+  });
+
+  it("damaged publish records are reported and left as they are; nothing is sent", async () => {
+    await placeCredential();
+    const file = join(state.dir, "paseo-spacedock-review", "publishes.json");
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await chmod(dirname(file), 0o700);
+    await writeFile(file, "[{\"shareUrl\": ", { mode: 0o600 });
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/publish records .* damaged, so nothing was changed/);
+    expect(await readFile(file, "utf8")).toBe("[{\"shareUrl\": ");
+    expect(mock.requests.filter((r) => r.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("refusals and hygiene", () => {
+  it("a device credential in the content is refused without echoing it", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", () => ({ status: 422, body: { code: "device_secret_in_content", error: `found ${VALID.secret}` } }));
+    const error = await publishMarkdown(doc, undefined, ORIGIN).catch((e: unknown) => e);
+    expect((error as Error).message).toMatch(/contains this computer's device credential/);
+    expect((error as Error).message).not.toContain(VALID.secret);
+  });
+
+  it("a refusal's text is redacted, and nothing is printed", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", () => ({ status: 400, body: { error: `bad ${VALID.secret}` } }));
+    const error = await publishMarkdown(doc, undefined, ORIGIN).catch((e: unknown) => e);
+    expect((error as Error).message).toMatch(/refused the upload \(400\)/);
+    expect((error as Error).message).not.toContain(VALID.secret);
+    expect(output).toEqual([]);
+  });
+});
+
+describe("Home lists the plugin's own publishes", () => {
+  it("shows the published file with its title and path after a refresh", async () => {
+    await placeCredential();
+    const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
+    const home = await listHome();
+    const row = home.rows.find((r) => r.shareUrl === shareUrl);
+    expect(row).toMatchObject({ source: "published", title: "Ship the release?", documentName: "release-plan.md", localPath: doc });
+    expect(home.listError).toBeNull();
+  });
+
+  it("lists them from the plugin's records even when the service listing fails", async () => {
+    await placeCredential();
+    const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
+    mock.on("GET /api/briefings", () => ({ status: 503, body: { error: "unavailable" } }));
+    const home = await listHome();
+    expect(home.rows.map((r) => r.shareUrl)).toContain(shareUrl);
+    expect(home.listError).not.toBeNull();
   });
 });

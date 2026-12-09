@@ -1,53 +1,564 @@
-// Publishes a Markdown file with rr (subspace-relay-client). rr owns the device credential; this
-// module only reads the share link from rr's output.
-import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
-import { ReviewError } from "./relay";
+// Publishes a Markdown file to Spacedock Review over the service's own API (/publish.md, /revise.md), with
+// this computer's device credential, and only once that credential is bound to the person's account: an
+// anonymous publish would not show on their Home. The same file sent again revises its live link (same
+// share link, next version); a revoked or expired link is published anew. Each request is saved (exact bytes
+// and Idempotency-Key) before it is sent, and a retry sends only those same bytes.
+import { createHash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { REVIEW_ORIGIN } from "../shared/review";
+import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
+import { acquireLockWait, LockBusy, privateDir } from "./lock";
+import { redact, ReviewError, stateDir, stateHome } from "./relay";
+import { ApiError, apiCall, type ApiReply, errorCode, errorSentence, readBinding } from "./review-api";
+import { isObject } from "./strict-json";
 
-const run = promisify(execFile);
+/** The package limit: Briefing plus artifact bytes. */
+export const MAX_PACKAGE_BYTES = 1024 * 1024;
+const ARTIFACT_ID = "artifact:plan";
 
-/** The rr binary: PASEO_REVIEW_RR when set and present, else the usual install paths, else `rr` on PATH. */
-export async function findRr(): Promise<string> {
-  for (const candidate of [
-    process.env.PASEO_REVIEW_RR,
-    join(homedir(), ".local", "bin", "rr"),
-    join(homedir(), ".local", "bin", "subspace-relay-client"),
-  ]) {
-    if (!candidate) continue;
-    try {
-      await access(candidate);
-      return candidate;
-    } catch {
-      // Try the next one.
-    }
-  }
-  return "rr";
+/** Waits between tries of an unanswered send; tests shorten it. */
+export const PUBLISH_TIMING = {
+  retryMs: 2_000,
+  tries: 3,
+  timeoutMs: 30_000,
+  /** The longest Retry-After waited out within one call; a longer one stops with the request kept. */
+  maxInlineWaitMs: 10_000,
+  /** How long a call waits for another Paseo publishing the same file. */
+  lockWaitMs: 120_000,
+};
+
+export interface PublishResult {
+  shareUrl: string;
+  briefingId: string;
+  version: number;
+  /** True when this sent a new version of the file's live link. */
+  revised: boolean;
 }
 
-export async function publishMarkdown(
-  path: string,
-  question?: string,
-): Promise<{ shareUrl: string; briefingId: string | null }> {
+/** What the plugin remembers about a file it published: the live link it revises. */
+export interface PublishRecord {
+  origin: string;
+  path: string;
+  shareUrl: string;
+  roomId: string;
+  briefingId: string;
+  version: number;
+  question: string;
+  documentName: string;
+  publishedAt: string;
+  expiresAt: string | null;
+}
+
+/** A request saved before it is sent. `body` is in `<id>.bin` beside it. */
+interface Transaction {
+  id: string;
+  kind: "publish" | "revise";
+  origin: string;
+  path: string;
+  artifactSha256: string;
+  question: string;
+  documentName: string;
+  briefingId: string;
+  manifest: unknown;
+  key: string;
+  contentType: string;
+  /** The device that first sent it: it is never resent under another credential. */
+  deviceId: string;
+  roomId?: string;
+  base?: { briefingId: string; version: number; shareUrl: string };
+  /** From a Retry-After, saved before waiting: the request is not sent again before this time (ms since 1970). */
+  notBefore?: number;
+}
+
+const recordsFile = () => join(stateDir(), "publishes.json");
+const txnDir = () => join(stateDir(), "publishing");
+
+/** Writes `file` atomically (a new temp file, then rename) inside a checked private folder of the plugin. */
+async function writePrivate(file: string, data: string | Buffer): Promise<void> {
+  await privateDir(stateDir(), dirname(file));
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
+  await rename(tmp, file);
+}
+
+/** Runs `work` holding the records store's lock, across processes, so no concurrent save loses a record. */
+async function withStore<T>(work: () => Promise<T>): Promise<T> {
+  const release = await acquireLockWait(await privateDir(stateDir()), "publishes", 10_000);
+  try {
+    return await work();
+  } finally {
+    await release();
+  }
+}
+
+const isPublishRecord = (r: unknown): r is PublishRecord =>
+  isObject(r) && typeof r.shareUrl === "string" && typeof r.path === "string" && typeof r.roomId === "string";
+
+/**
+ * The publish records for a change: none only when the file does not exist yet. Any other failure to read or
+ * parse them throws, so a damaged store is reported and never overwritten.
+ */
+async function readRecordsForChange(): Promise<PublishRecord[]> {
+  let text: string;
+  try {
+    text = await readFile(recordsFile(), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new ReviewError(`This computer's publish records (${recordsFile()}) cannot be read, so nothing was changed.`);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  if (!Array.isArray(raw) || !raw.every(isPublishRecord)) {
+    throw new ReviewError(
+      `This computer's publish records (${recordsFile()}) are damaged, so nothing was changed. Move the file aside to start a new list.`,
+    );
+  }
+  return raw;
+}
+
+/** The plugin's own publish records, newest first, for showing. Unreadable records show as none. */
+export async function readPublishRecords(): Promise<PublishRecord[]> {
+  return readRecordsForChange().catch(() => []);
+}
+
+async function saveRecord(record: PublishRecord): Promise<void> {
+  await withStore(async () => {
+    const others = (await readRecordsForChange()).filter((r) => !(r.origin === record.origin && r.path === record.path));
+    await writePrivate(recordsFile(), JSON.stringify([record, ...others].slice(0, 500)));
+  });
+}
+
+async function dropRecord(origin: string, path: string): Promise<void> {
+  await withStore(async () => {
+    const all = await readRecordsForChange();
+    const kept = all.filter((r) => !(r.origin === origin && r.path === path));
+    if (kept.length !== all.length) await writePrivate(recordsFile(), JSON.stringify(kept));
+  });
+}
+
+async function pendingFor(origin: string, path: string): Promise<Transaction | null> {
+  let names: string[] = [];
+  try {
+    names = (await readdir(txnDir())).filter((n) => n.endsWith(".json"));
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    try {
+      const txn = JSON.parse(await readFile(join(txnDir(), name), "utf8")) as Transaction;
+      if (txn.origin === origin && txn.path === path) return txn;
+    } catch {
+      // Unreadable: leave it.
+    }
+  }
+  return null;
+}
+
+async function dropTxn(txn: Transaction): Promise<void> {
+  await unlink(join(txnDir(), `${txn.id}.json`)).catch(() => {});
+  await unlink(join(txnDir(), `${txn.id}.bin`)).catch(() => {});
+}
+
+const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+
+/** The file's name as a package path the service accepts, else `plan.md`. */
+function documentNameOf(path: string): string {
+  const name = basename(path);
+  return /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(name) && /\.(md|markdown)$/i.test(name) ? name : "plan.md";
+}
+
+/** The question reviewers see: the one given, else the document's first heading, else its name. */
+function questionOf(given: string | undefined, text: string, name: string): string {
+  const trimmed = given?.trim();
+  if (trimmed) return trimmed.slice(0, 500);
+  const heading = /^#\s+(.+?)\s*#*\s*$/m.exec(text)?.[1]?.trim();
+  return (heading || `Review ${name}`).slice(0, 500);
+}
+
+/** A multipart body built here, so a retry can send exactly the same bytes. */
+function multipart(boundary: string, parts: Array<{ name: string; filename?: string; type?: string; data: Buffer }>): Buffer {
+  const chunks: Buffer[] = [];
+  for (const part of parts) {
+    const disposition = `form-data; name="${part.name}"${part.filename ? `; filename="${part.filename}"` : ""}`;
+    chunks.push(
+      Buffer.from(`--${boundary}\r\nContent-Disposition: ${disposition}\r\n${part.type ? `Content-Type: ${part.type}\r\n` : ""}\r\n`),
+      part.data,
+      Buffer.from("\r\n"),
+    );
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return Buffer.concat(chunks);
+}
+
+/** JSON values equal regardless of member order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  if (isObject(a) && isObject(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((k) => k in b && sameJson(a[k], b[k]));
+  }
+  return a === b;
+}
+
+const notPaired = (origin: string) =>
+  `This computer is not paired with ${new URL(origin).host}, so it cannot publish. ` +
+  "Pair it first: Pair this computer on the Review tab's Home, or ask the agent to show the pairing card. " +
+  "Publishing without pairing would not show the review on your Home.";
+
+/** Folders whose files are private: never published, wherever they are. `.worktrees` and the like are fine. */
+const PRIVATE_PARTS = new Set([".git", ".review", ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".password-store"]);
+const PRIVATE_NAME = /credential|secret|token|password/i;
+
+/**
+ * Checks the path and reads the file. Refuses symbolic links, dot-named files, private folders, and anything
+ * in the state root (XDG_STATE_HOME or ~/.local/state, where credentials and the plugin's records are). The
+ * file is opened without following a link (O_NOFOLLOW), checked on that descriptor (a regular file that is
+ * not the device credential under another name) and read from it.
+ */
+async function readSource(path: string, origin: string): Promise<{ real: string; bytes: Buffer }> {
   if (!isAbsolute(path)) throw new ReviewError("Give the file as an absolute path.");
   if (!/\.(md|markdown)$/i.test(path)) throw new ReviewError("Only Markdown files can be published.");
-  await access(path).catch(() => {
-    throw new ReviewError(`No such file: ${path}`);
-  });
-  const args = ["publish", path];
-  if (question?.trim()) args.push("--question", question.trim());
-  let stdout: string;
+  let info;
   try {
-    ({ stdout } = await run(await findRr(), args, { timeout: 120_000 }));
-  } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr ?? "";
-    // rr prints no secrets, but keep only the first lines of a failure.
-    throw new ReviewError(`rr publish failed: ${stderr.split("\n").slice(0, 3).join(" ").trim()}`);
+    info = await lstat(path);
+  } catch {
+    throw new ReviewError(`No such file: ${path}`);
   }
-  const shareUrl = /^share-url:\s*(\S+)/m.exec(stdout)?.[1];
-  if (!shareUrl) throw new ReviewError("rr publish printed no share link.");
-  const briefingId = /^briefing:\s*(\S+)/m.exec(stdout)?.[1] ?? null;
-  return { shareUrl, briefingId };
+  if (info.isSymbolicLink()) throw new ReviewError("A symbolic link is not published; give the file itself.");
+  if (!info.isFile()) throw new ReviewError(`Not a file: ${path}`);
+  const refuse = () => new ReviewError("That file is in a private or hidden place and is not published.");
+  const real = await realpath(path);
+  const parts = real.split(sep);
+  if (basename(real).startsWith(".") || parts.some((part) => PRIVATE_PARTS.has(part))) throw refuse();
+  const config = parts.indexOf(".config");
+  if (config >= 0 && parts.slice(config + 1).some((part) => PRIVATE_NAME.test(part))) throw refuse();
+  const root = await realpath(stateHome()).catch(() => stateHome());
+  if (real === root || real.startsWith(root + sep)) throw refuse();
+
+  let handle;
+  try {
+    handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    throw new ReviewError(`Cannot open ${path}.`);
+  }
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new ReviewError(`Not a file: ${path}`);
+    // A file with other hard links may be another name for a private file anywhere (any origin's credential).
+    if (opened.nlink > 1) throw new ReviewError(`${path} has other hard links, so it is not published. Publish a copy.`);
+    // The device credential reached by another name (a hard link) is never published.
+    const credential = await stat(credentialPath(origin)).catch(() => null);
+    if (credential && credential.dev === opened.dev && credential.ino === opened.ino) throw refuse();
+    if (opened.size > MAX_PACKAGE_BYTES - 4096) throw new ReviewError("The file is too large to publish (the limit is 1 MiB).");
+    const bytes = await handle.readFile();
+    if (bytes.length > MAX_PACKAGE_BYTES - 4096) throw new ReviewError("The file is too large to publish (the limit is 1 MiB).");
+    return { real, bytes };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Builds and saves a new request for `bytes`; nothing is sent here. */
+async function prepare(
+  kind: Transaction["kind"],
+  origin: string,
+  path: string,
+  bytes: Buffer,
+  question: string,
+  deviceId: string,
+  base?: PublishRecord,
+): Promise<Transaction> {
+  const documentName = documentNameOf(path);
+  const artifactSha256 = sha256(bytes);
+  const briefingId = `briefing:${randomBytes(16).toString("hex")}`;
+  const briefing = Buffer.from(
+    JSON.stringify({
+      type: "Briefing",
+      version: "1",
+      id: briefingId,
+      question,
+      artifacts: [{ id: ARTIFACT_ID, uri: documentName, mediaType: "text/markdown", rev: `sha256:${artifactSha256}` }],
+      context: [],
+    }),
+  );
+  const manifest = {
+    type: "subspace-relay-package",
+    version: "1",
+    briefingSha256: `sha256:${sha256(briefing)}`,
+    files: [{ artifactId: ARTIFACT_ID, uri: documentName, mediaType: "text/markdown", rev: `sha256:${artifactSha256}`, size: bytes.length }],
+  };
+  const boundary = `spacedock-review-${randomBytes(12).toString("hex")}`;
+  const body = multipart(boundary, [
+    ...(base ? [{ name: "baseBriefingId", data: Buffer.from(base.briefingId) }] : []),
+    { name: "manifest", filename: "manifest.json", type: "application/json", data: Buffer.from(JSON.stringify(manifest)) },
+    { name: "briefing", filename: "briefing.json", type: "application/json", data: briefing },
+    { name: ARTIFACT_ID, filename: documentName, type: "text/markdown", data: bytes },
+  ]);
+  const txn: Transaction = {
+    id: randomBytes(12).toString("hex"),
+    kind,
+    origin,
+    path,
+    artifactSha256,
+    question,
+    documentName,
+    briefingId,
+    manifest,
+    key: `pub_${randomBytes(32).toString("hex")}`,
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    deviceId,
+    ...(base
+      ? { roomId: base.roomId, base: { briefingId: base.briefingId, version: base.version, shareUrl: base.shareUrl } }
+      : {}),
+  };
+  // The exact bytes and key are on disk before the first send.
+  await writePrivate(join(txnDir(), `${txn.id}.bin`), body);
+  await writePrivate(join(txnDir(), `${txn.id}.json`), JSON.stringify(txn));
+  return txn;
+}
+
+/** Sends the saved request, retrying an unanswered or busy send with the same bytes and key only. */
+async function send(txn: Transaction, credential: DeviceCredential): Promise<ApiReply | null> {
+  const body = await readFile(join(txnDir(), `${txn.id}.bin`));
+  const url = txn.kind === "publish" ? `${txn.origin}/api/briefing` : `${txn.origin}/api/room/${txn.roomId}/briefing`;
+  for (let attempt = 1; ; attempt += 1) {
+    // The service's wait holds across calls and restarts: nothing is sent before it ends.
+    const left = (txn.notBefore ?? 0) - Date.now();
+    if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
+    if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+    let reply: ApiReply | null = null;
+    try {
+      reply = await apiCall(url, {
+        method: "POST",
+        credential,
+        headers: { "Content-Type": txn.contentType, "Idempotency-Key": txn.key },
+        body,
+        timeoutMs: PUBLISH_TIMING.timeoutMs,
+      });
+    } catch (error) {
+      // A refused redirect is an answer: the request was not delivered there.
+      if (error instanceof ApiError && /redirect/i.test(error.message)) throw new ReviewError(error.message);
+      reply = null;
+    }
+    const retry = !reply || reply.status >= 500 || reply.status === 429;
+    // A Retry-After is saved with the request before anything else, then waited out in full, never cut short;
+    // one too long for this call stops it, and a later call resends the saved request once it is over.
+    const asked = retry ? reply?.retryAfter : null;
+    if (asked != null) {
+      const at = Date.now() + asked * 1000;
+      txn.notBefore = Number.isFinite(at) ? Math.min(at, 8.64e15) : 8.64e15;
+      await writePrivate(join(txnDir(), `${txn.id}.json`), JSON.stringify(txn));
+    }
+    if (!retry || attempt >= PUBLISH_TIMING.tries) return reply;
+    if (asked == null) await new Promise((resolve) => setTimeout(resolve, PUBLISH_TIMING.retryMs));
+  }
+}
+
+function askedToWait(ms: number): string {
+  return (
+    `Spacedock Review asked to wait ${Math.ceil(ms / 1000)} s. Try again after that: the same upload is resent, ` +
+    "so no second copy is made."
+  );
+}
+
+const UNSURE =
+  "Not sure the upload reached Spacedock Review. Send it again: the same upload is resent, so no second copy is made.";
+
+/** Reads the service's record of an accepted Briefing; null when it says it has none. */
+async function acceptance(origin: string, credential: DeviceCredential, briefingId: string): Promise<Record<string, unknown> | null> {
+  const reply = await apiCall(`${origin}/api/briefing/${briefingId}/acceptance`, { credential });
+  if (reply.status === 404) return null;
+  if (reply.status !== 200 || !isObject(reply.body)) throw new ReviewError(UNSURE);
+  return reply.body;
+}
+
+const shareOk = (origin: string, value: unknown): value is string =>
+  typeof value === "string" && value.startsWith(`${origin}/r/`) && /^[a-z2-7]{16}$/.test(value.slice(`${origin}/r/`.length));
+
+/** Turns an accepted send into the file's record. Throws when the answer does not fit the request. */
+async function accept(txn: Transaction, credential: DeviceCredential, reply: ApiReply): Promise<PublishRecord> {
+  const r = reply.body;
+  if (!isObject(r) || r.briefingId !== txn.briefingId || !shareOk(txn.origin, r.shareUrl)) throw new ReviewError(UNSURE);
+  let roomId: string;
+  let version: number;
+  if (txn.kind === "revise") {
+    const base = txn.base!;
+    if (r.roomId !== txn.roomId || r.baseBriefingId !== base.briefingId || r.shareUrl !== base.shareUrl || r.version !== base.version + 1) {
+      throw new ReviewError(UNSURE);
+    }
+    roomId = txn.roomId!;
+    version = base.version + 1;
+  } else {
+    // The publisher-authenticated readback confirms the Room, the version and the exact manifest.
+    const a = await acceptance(txn.origin, credential, txn.briefingId);
+    if (
+      !a ||
+      a.briefingId !== txn.briefingId ||
+      a.shareUrl !== r.shareUrl ||
+      typeof a.roomId !== "string" ||
+      !/^room_[a-z2-7]+$/.test(a.roomId) ||
+      a.version !== 1 ||
+      a.baseBriefingId !== null ||
+      !sameJson(a.manifest, txn.manifest)
+    ) {
+      throw new ReviewError(UNSURE);
+    }
+    roomId = a.roomId;
+    version = 1;
+  }
+  return {
+    origin: txn.origin,
+    path: txn.path,
+    shareUrl: r.shareUrl as string,
+    roomId,
+    briefingId: txn.briefingId,
+    version,
+    question: txn.question,
+    documentName: txn.documentName,
+    publishedAt: new Date().toISOString(),
+    expiresAt: typeof r.expiresAt === "string" ? r.expiresAt : null,
+  };
+}
+
+/** A link the service no longer revises: revoked, disabled, expired or unknown. */
+function linkGone(reply: ApiReply): boolean {
+  if (reply.status === 410 || reply.status === 404) return true;
+  const sentence = errorSentence(reply);
+  return reply.status === 403 && (sentence === "room is revoked" || sentence === "room is disabled");
+}
+
+/** Sends `txn` and settles it. Returns the record, or "gone" when a revise found its link no longer live. */
+async function complete(txn: Transaction, credential: DeviceCredential): Promise<PublishRecord | "gone"> {
+  const reply = await send(txn, credential);
+  if (!reply || reply.status >= 500 || reply.status === 429) {
+    if (reply?.retryAfter) throw new ReviewError(askedToWait(reply.retryAfter * 1000));
+    throw new ReviewError(UNSURE);
+  }
+  if (reply.status === 200 || reply.status === 201) {
+    const record = await accept(txn, credential, reply);
+    await saveRecord(record);
+    await dropTxn(txn);
+    return record;
+  }
+  // A definite refusal: this request is not sent again.
+  await dropTxn(txn);
+  const code = errorCode(reply);
+  if (txn.kind === "revise" && reply.status === 409 && code === "STALE_BASE") {
+    const latest = isObject(reply.body) && isObject(reply.body.latest) ? reply.body.latest.version : null;
+    throw new ReviewError(
+      `${txn.base!.shareUrl} has a newer version${typeof latest === "number" ? ` (version ${latest})` : ""} than the one ` +
+        "this computer last sent, so nothing was sent and nothing was overwritten. Open the review to see the latest.",
+    );
+  }
+  if (txn.kind === "revise" && linkGone(reply)) return "gone";
+  if (reply.status === 422 && code === "device_secret_in_content") {
+    throw new ReviewError(
+      "The document contains this computer's device credential, so it was not sent. Remove it from the file; " +
+        "then end and redo this computer's pairing, since the credential may be exposed.",
+    );
+  }
+  if (reply.status === 401) throw new ReviewError(notPaired(txn.origin));
+  const why = errorSentence(reply);
+  throw new ReviewError(
+    `Spacedock Review refused the upload (${reply.status})${why ? `: ${redact(why, [credential.secret, credential.deviceId])}` : "."}`,
+  );
+}
+
+/** Calls for one origin and file, queued in this process; the per-file lock covers other processes. */
+const queues = new Map<string, Promise<unknown>>();
+
+export async function publishMarkdown(path: string, question?: string, origin: string = REVIEW_ORIGIN): Promise<PublishResult> {
+  const real = isAbsolute(path) ? await realpath(path).catch(() => path) : path;
+  const key = `${origin}\u0000${real}`;
+  const run = (queues.get(key) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => withFileLock(key, () => publishLocked(path, question, origin)));
+  queues.set(key, run);
+  const clear = () => {
+    if (queues.get(key) === run) queues.delete(key);
+  };
+  run.then(clear, clear);
+  return run;
+}
+
+/** Holds the cross-process lock for one origin and file while `work` runs. */
+async function withFileLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+  let release: () => Promise<void>;
+  try {
+    release = await acquireLockWait(await privateDir(stateDir(), txnDir()), `file-${sha256(key).slice(0, 32)}`, PUBLISH_TIMING.lockWaitMs);
+  } catch (error) {
+    if (error instanceof LockBusy) throw new ReviewError("Another Paseo on this computer is publishing this file now. Try again in a moment.");
+    throw new ReviewError("The plugin's state folder is not private, so nothing was published.");
+  }
+  try {
+    return await work();
+  } finally {
+    await release();
+  }
+}
+
+async function publishLocked(path: string, question: string | undefined, origin: string): Promise<PublishResult> {
+  const { real, bytes } = await readSource(path, origin);
+  let credential: DeviceCredential | null;
+  try {
+    credential = await loadCredential(origin);
+  } catch (error) {
+    throw new ReviewError(
+      `This computer's device credential for ${new URL(origin).host} cannot be used: ${
+        error instanceof CredentialError ? error.message : "it cannot be read."
+      } Check ${credentialPath(origin)}.`,
+    );
+  }
+  if (!credential) throw new ReviewError(notPaired(origin));
+  let bound: boolean;
+  try {
+    bound = await readBinding(origin, credential);
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "device_credential_revoked") throw new ReviewError(notPaired(origin));
+    throw new ReviewError(`Could not check this computer's pairing: ${error instanceof Error ? error.message : "no answer"}`);
+  }
+  if (!bound) throw new ReviewError(notPaired(origin));
+
+  const text = bytes.toString("utf8");
+  const wanted = questionOf(question, text, documentNameOf(real));
+
+  // An earlier send of this file that was never settled comes first, and only as it was saved: the same bytes
+  // and key, by the same device. It is never dropped on a guess (a 404 readback may only mean "not yet"); only
+  // the service's answer settles it.
+  const pending = await pendingFor(origin, real);
+  if (pending) {
+    if (pending.deviceId !== credential.deviceId) {
+      throw new ReviewError(
+        "An earlier upload of this file was started with another device credential and is not settled, so it " +
+          "is not resent under this one and nothing new was sent.",
+      );
+    }
+    const done = await complete(pending, credential);
+    if (done === "gone") await dropRecord(origin, real);
+    else if (pending.artifactSha256 === sha256(bytes) && pending.question === wanted) return result(done);
+    // The file changed since: the settled send is the base for the new content.
+  }
+
+  const live = (await readRecordsForChange()).find(
+    (r) => r.origin === origin && r.path === real && !(r.expiresAt && Date.parse(r.expiresAt) <= Date.now()),
+  );
+  if (live) {
+    const done = await complete(await prepare("revise", origin, real, bytes, wanted, credential.deviceId, live), credential);
+    if (done !== "gone") return result(done, true);
+    await dropRecord(origin, real);
+  }
+  const done = await complete(await prepare("publish", origin, real, bytes, wanted, credential.deviceId), credential);
+  // Only a revise can find its link gone.
+  if (done === "gone") throw new ReviewError(UNSURE);
+  return result(done);
+}
+
+function result(record: PublishRecord, revised = record.version > 1): PublishResult {
+  return { shareUrl: record.shareUrl, briefingId: record.briefingId, version: record.version, revised };
 }

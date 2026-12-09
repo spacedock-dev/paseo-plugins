@@ -46,10 +46,10 @@ export const showReviewTool = defineAgentTool({
     "options to choose from, a plan to approve before work is dispatched), even when they do not say " +
     "\"review\", and again after each revision; and for any Spacedock Review share link. A document for " +
     "them to read or approve (such as a plan they will approve) goes to a .md file and this card, not " +
-    "inline. `path` (an absolute path to a Markdown file) uploads it with rr to Spacedock Review, where " +
+    "inline. `path` (an absolute path to a Markdown file) uploads it to Spacedock Review (this computer must be paired; if it is not, the call says so), where " +
     "anyone with the link can read it until it expires: before a document's first upload, ask once in one " +
     "short line, unless they asked for review (to review, approve, e.g. \"draft ... for me to approve\", " +
-    "comment on, send or share it), then show it at once; revisions need no new ask. `url` (a share " +
+    "comment on, send or share it), then show it at once; revisions need no new ask, and showing the same path again sends it as the next version of the same link. `url` (a share " +
     "link, https://review.spacedock.md/r/...) uploads nothing. Use it instead of " +
     "pasting the link, giving a file path, or rendering the document inline with File(), Snippet() or " +
     "Draft(). If it fails, say so; you may give the local path. Not for code, logs, data files, images, " +
@@ -62,11 +62,15 @@ export const showReviewTool = defineAgentTool({
   }),
   async execute({ url, path, title, question }, { agent }) {
     let shareUrl = url?.trim().replace(/#.*$/, "") ?? "";
-    let published = false;
+    let published: Awaited<ReturnType<typeof publishMarkdown>> | null = null;
     if (!shareUrl) {
       if (!path) return { isError: true, text: "Give url (a share link) or path (a Markdown file)." };
-      shareUrl = (await publishMarkdown(path, question)).shareUrl;
-      published = true;
+      try {
+        published = await publishMarkdown(path, question);
+      } catch (error) {
+        return { isError: true, text: error instanceof Error ? error.message : "Publishing failed." };
+      }
+      shareUrl = published.shareUrl;
     }
     if (!hasShareShape(shareUrl)) return { isError: true, text: `Not a Spacedock Review share link: ${shareUrl}` };
     if (!(await countsNow(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
@@ -98,10 +102,16 @@ export const showReviewTool = defineAgentTool({
     pendingCards.set(agent.id, rows);
     return {
       text:
-        `${published ? `Published ${path} as ${shareUrl}. ` : ""}` +
+        `${
+          published
+            ? published.revised
+              ? `Sent ${path} as version ${published.version} of ${shareUrl}. `
+              : `Published ${path} as ${shareUrl}. `
+            : ""
+        }` +
         "A Spacedock Review card will appear in the chat under your reply when this turn ends; the person " +
         "can press Open in panel to read and comment. Do not also paste the link.",
-      structuredContent: { shareUrl, published },
+      structuredContent: { shareUrl, published: published !== null, version: published?.version ?? null },
     };
   },
 });

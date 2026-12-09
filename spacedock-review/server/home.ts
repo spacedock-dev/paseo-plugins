@@ -1,6 +1,7 @@
 // Review Home for this computer: the reviews its device published, plus the ones opened here.
 // Relay's GET /api/briefings lists the device's shares but carries no titles, so titles come from
-// rr's own local publish records and from reviews this plugin has opened. The device credential is
+// the plugin's own publish records, rr's local publish records when rr is installed, and reviews this
+// plugin has opened. The device credential is
 // read per request, sent only to its own origin, and never logged.
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -8,6 +9,7 @@ import { join } from "node:path";
 import type { HomeList, HomeRow, ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl } from "../shared/review";
 import { CredentialError, loadCredential } from "./credential";
+import { readPublishRecords } from "./publish";
 import { readBinding } from "./review-api";
 import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
@@ -66,7 +68,7 @@ async function localPublishes(): Promise<Map<string, LocalPublish>> {
   try {
     names = (await readdir(dir)).filter((n) => n.endsWith(".json"));
   } catch {
-    return out;
+    // No rr on this computer, or it never published: only the plugin's own records follow.
   }
   await Promise.all(
     names.map(async (name) => {
@@ -104,6 +106,17 @@ async function localPublishes(): Promise<Map<string, LocalPublish>> {
       }
     }),
   );
+  // The plugin's own records, written when it published: they win over rr's for the same link.
+  for (const rec of await readPublishRecords()) {
+    if (!hasShareShape(rec.shareUrl)) continue;
+    const prior = out.get(rec.shareUrl);
+    out.set(rec.shareUrl, {
+      title: rec.question || prior?.title || null,
+      documentName: rec.documentName || prior?.documentName || null,
+      localPath: rec.path,
+      expiresAt: rec.expiresAt ?? prior?.expiresAt ?? null,
+    });
+  }
   return out;
 }
 
@@ -183,7 +196,7 @@ export async function listHome(): Promise<HomeList> {
   );
 
   const rows = new Map<string, HomeRow>();
-  // The device listing lags up to 60 s, so rr's own records fill in a share it has not listed yet.
+  // The device listing lags up to 60 s, so the local records fill in a share it has not listed yet.
   for (const shareUrl of new Set([...listed.keys(), ...local.keys()])) {
     const b = listed.get(shareUrl);
     const l = local.get(shareUrl);

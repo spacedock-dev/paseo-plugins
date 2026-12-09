@@ -155,3 +155,16 @@ export async function acquireLock(dir: string, name: string): Promise<() => Prom
   }
   throw new LockBusy("Another Paseo on this computer is doing this now.");
 }
+
+/** Like acquireLock, but waits (polling) up to `timeoutMs` while another holder has it. */
+export async function acquireLockWait(dir: string, name: string, timeoutMs: number): Promise<() => Promise<void>> {
+  const until = performance.now() + timeoutMs;
+  for (;;) {
+    try {
+      return await acquireLock(dir, name);
+    } catch (error) {
+      if (!(error instanceof LockBusy) || performance.now() >= until) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
