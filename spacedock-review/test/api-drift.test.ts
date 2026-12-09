@@ -198,6 +198,32 @@ describe("a changed document fails the typecheck where the plugin uses what chan
       line: /answer\.csrfToken/,
     },
     {
+      name: "a comment's earlierVersion is retyped",
+      edit: (spec) => {
+        let found = 0;
+        const walk = (node: Spec) => {
+          if (!node || typeof node !== "object") return;
+          if (node.properties?.earlierVersion) {
+            node.properties.earlierVersion = { type: "string" };
+            found += 1;
+          }
+          Object.values(node).forEach(walk);
+        };
+        walk(spec);
+        expect(found).toBeGreaterThan(0);
+      },
+      file: "server/relay.ts",
+      line: /sentAsTrue\(annotation\.earlierVersion\)/,
+    },
+    {
+      name: "a listed briefing's shareUrl is retyped",
+      edit: (spec) => {
+        spec.components.schemas.BriefingList.properties.briefings.items.properties.shareUrl = { type: "integer" };
+      },
+      file: "server/home.ts",
+      line: /isText\(b\.shareUrl\)/,
+    },
+    {
       name: "a results listing field is renamed",
       edit: (spec) => {
         const item = spec.components.schemas.ResultList.properties.results.items;

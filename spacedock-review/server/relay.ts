@@ -273,6 +273,16 @@ async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
   throw new ReviewError("Review refused the request.");
 }
 
+/**
+ * Whether a comment's `earlierVersion` arrived as `true`, the only value the plugin has ever counted. The
+ * service's document types the field as a version number; the parameter is that type, so a document that
+ * retypes the field fails `tsc` at the call.
+ */
+function sentAsTrue(earlierVersion: number | undefined): boolean {
+  const value: unknown = earlierVersion;
+  return value === true;
+}
+
 function digestOf(value: string | undefined): string | null {
   return value && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : null;
 }
@@ -438,9 +448,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
         body: annotation.body ?? "",
         quote: annotation.quote ?? annotation.anchor?.exact ?? null,
         receivedAt: submission.receivedAt ?? null,
-        // The service's document gives this field as a version number, so the test against `true` below never
-        // holds for a reply in that form. Read exactly as before; changing it is a change in what the panel shows.
-        earlierVersion: (annotation.earlierVersion as unknown) === true,
+        earlierVersion: sentAsTrue(annotation.earlierVersion),
         mine: true,
       });
     }
@@ -534,7 +542,9 @@ export async function postComment(input: {
       action: "reviewer",
       name: wanted,
     });
-    label = set.reviewer?.displayName ?? wanted;
+    // The document names the stored name as `reviewer.displayName`. A top-level `displayName`, which it does
+    // not name, is still read when that one is absent, as before.
+    label = set.reviewer?.displayName ?? (set as { displayName?: string }).displayName ?? wanted;
   }
   if (!label) throw new ReviewError("Review gave this session no name.");
 
