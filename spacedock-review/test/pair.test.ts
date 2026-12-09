@@ -1,6 +1,7 @@
 // Pairing from the plugin over the service's API, against a local mock Review server (test/mock-review.ts).
 // XDG_STATE_HOME is a temp folder; nothing reaches a real service. Demo values only.
-import { chmod, lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -81,7 +82,11 @@ function watch(sessionId: string, origin = ORIGIN, on: PairSessions = sessions) 
 }
 
 const is = (s: PairView["state"]) => (v: PairView) => v.state === s;
-const recordFile = () => join(state.dir, "paseo-spacedock-review", "pairing", escapeOrigin(ORIGIN));
+const pairingDir = () => join(state.dir, "paseo-spacedock-review", "pairing");
+const recordFile = () => join(pairingDir(), `pair-${escapeOrigin(ORIGIN)}`);
+const lockDir = () => `${recordFile()}.lock`;
+/** Waits until no run holds the origin's pairing lock (a run releases it just after its last update). */
+const lockGone = () => vi.waitFor(() => expect(readdir(pairingDir()).catch(() => [])).resolves.not.toContain(`pair-${escapeOrigin(ORIGIN)}.lock`));
 
 async function placeCredential(body = JSON.stringify(VALID), mode = 0o600) {
   const dir = join(state.dir, "subspace", "relay");
@@ -305,12 +310,14 @@ describe("uncertain outcomes: the same saved request and key, never a new one", 
       if (seconds === 172_800) expect(at - before).toBeGreaterThanOrEqual(172_800_000);
       expect(describePair(view).againDisabled).toBe(true);
       fresh.dispose();
+      await lockGone();
     }
   });
 
   it("after a daemon restart, a card's session is uncertain; Check again returns to the same code", async () => {
     const { view } = await startWaiting();
     sessions.dispose();
+    await lockGone();
     const restarted = new PairSessions();
     const w = watch(view.sessionId, ORIGIN, restarted);
     expect(w.last().state).toBe("uncertain");
@@ -335,11 +342,105 @@ describe("uncertain outcomes: the same saved request and key, never a new one", 
   });
 });
 
+describe("fix round 1: private folders, the cross-process lock, the deadline and Retry-After", () => {
+  it("a pairing folder that is a symlink (here to rr's credential folder) is refused; nothing there is written or deleted", async () => {
+    await placeCredential();
+    const before = await readFile(credentialPath(ORIGIN), "utf8");
+    await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true, mode: 0o700 });
+    await symlink(join(state.dir, "subspace", "relay"), pairingDir());
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("unavailable"));
+    expect(view.notice).toMatch(/state folder is not private/);
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+    expect(await readFile(credentialPath(ORIGIN), "utf8")).toBe(before);
+    expect((await readdir(join(state.dir, "subspace", "relay"))).sort()).toEqual([escapeOrigin(ORIGIN)]);
+  });
+
+  it("clean-up deletes only a verified pairing record, never another file under its name", async () => {
+    await placeCredential();
+    mock.bound.set(VALID.deviceId, "demo@example.com");
+    await mkdir(pairingDir(), { recursive: true, mode: 0o700 });
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    await writeFile(recordFile(), JSON.stringify(VALID), { mode: 0o600 });
+    const { sessionId } = await sessions.start(ORIGIN);
+    await watch(sessionId).until(is("already_paired"));
+    await lockGone();
+    expect(await readFile(recordFile(), "utf8")).toBe(JSON.stringify(VALID));
+  });
+
+  it("a lock held by a live process stops a second pairing before any request", async () => {
+    await mkdir(lockDir(), { recursive: true, mode: 0o700 });
+    await chmod(pairingDir(), 0o700);
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    await writeFile(join(lockDir(), "owner"), `${process.pid} other`);
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("uncertain"));
+    expect(view.notice).toMatch(/Another Paseo on this computer/);
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+    // Check again does not take it either.
+    await sessions.check(sessionId);
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+  });
+
+  it("a lock left by a process that is gone is taken over", async () => {
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    await mkdir(lockDir(), { recursive: true, mode: 0o700 });
+    await chmod(pairingDir(), 0o700);
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    await writeFile(join(lockDir(), "owner"), `${dead} other`);
+    await startWaiting();
+  });
+
+  it("stops polling at the deadline and keeps the record for Check again", async () => {
+    mock.intentExpiresIn = 30; // 30 ms at the test scale
+    const { sessionId, w } = await startWaiting();
+    const view = await w.until(is("uncertain"));
+    expect(view.notice).toMatch(/time is up/);
+    const polls = mock.calls("POST /api/pair/intent/status").length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.calls("POST /api/pair/intent/status")).toHaveLength(polls);
+    expect(JSON.parse(await readFile(recordFile(), "utf8"))).toHaveProperty("intent");
+    // The service still says waiting: Check again resumes the same request, nothing was deleted.
+    await lockGone();
+    mock.intentExpiresIn = 540;
+    await sessions.check(sessionId);
+    expect((await w.until(is("waiting"))).code).toBe(CODE);
+  });
+
+  it("waits out a Retry-After in full, past the 60 s back-off cap", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) =>
+      n === 1 ? { status: 503, body: { error: "temporarily_unavailable" }, headers: { "retry-after": "200" } } : undefined,
+    );
+    await startWaiting();
+    const [first, second] = mock.calls("POST /api/pair/intent");
+    // 200 s at the test scale is 200 ms; the old cap would have retried after 60 ms.
+    expect(second.at - first.at).toBeGreaterThanOrEqual(195);
+    expect(second.headers["idempotency-key"]).toBe(first.headers["idempotency-key"]);
+  });
+
+  it("a refusal to wait past the window keeps the saved request; the next try resends the same key", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) =>
+      n === 1 ? { status: 429, body: { error: "slow_down" }, headers: { "retry-after": "1" } } : undefined,
+    );
+    PAIR_TIMING.createWindowMs = 0;
+    const { sessionId } = await sessions.start(ORIGIN);
+    const refused = await watch(sessionId).until(is("refused"));
+    const saved = JSON.parse(await readFile(recordFile(), "utf8")) as { key: string };
+    await vi.waitFor(() => expect(retryDelay(refused)).toBeNull(), { timeout: 3000 });
+    await lockGone();
+    const { sessionId: next } = await sessions.again(sessionId);
+    await watch(next).until(is("waiting"));
+    const keys = mock.calls("POST /api/pair/intent").map((c) => String(c.headers["idempotency-key"]));
+    expect(new Set(keys)).toEqual(new Set([saved.key]));
+  });
+});
+
 describe("hygiene: nothing private is logged or leaves the daemon", () => {
   it("prints nothing, and the private files are mode 600", async () => {
     const { w } = await startWaiting();
-    const intentFiles = await readdir(join(state.dir, "paseo-spacedock-review", "pairing"));
-    expect(intentFiles).toEqual([escapeOrigin(ORIGIN)]);
+    const intentFiles = await readdir(pairingDir());
+    // The record and, while the run holds it, the origin's lock; never a name a credential could have.
+    expect(intentFiles.sort()).toEqual([`pair-${escapeOrigin(ORIGIN)}`, `pair-${escapeOrigin(ORIGIN)}.lock`]);
     expect((await lstat(recordFile())).mode & 0o777).toBe(0o600);
     mock.approve();
     await w.until(is("paired"));

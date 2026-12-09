@@ -8,7 +8,7 @@
 // confirmed ended offers a new link; anything uncertain is checked first, read-only, and never resubmitted
 // with new values: a retry sends the same saved request and key.
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, open, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DONE_STATES,
@@ -19,7 +19,16 @@ import {
 } from "../shared/pair";
 import { normalOrigin } from "../shared/review";
 import { PLUGIN_VERSION } from "../shared/version";
-import { canonicalOrigin, CredentialError, credentialHash, type DeviceCredential, ensureCredential, escapeOrigin } from "./credential";
+import {
+  canonicalOrigin,
+  CredentialError,
+  credentialHash,
+  type DeviceCredential,
+  ensureCredential,
+  escapeOrigin,
+  readPrivateFile,
+} from "./credential";
+import { acquireLock, LockBusy, privateDir } from "./lock";
 import { stateDir } from "./relay";
 import { ApiError, apiCall, type ApiReply, errorCode, form, readBinding } from "./review-api";
 import { isObject } from "./strict-json";
@@ -69,6 +78,9 @@ const NOTICE = {
     "Another pairing request for this computer is still open. Finish it in its browser tab, or wait until it ends.",
   changed: "The pairing request changed on the page, so it ended. Nothing was paired.",
   failed: "Spacedock Review could not finish pairing. Nothing was paired.",
+  otherPaseo: "Another Paseo on this computer is pairing with this service now. Check again in a moment.",
+  stateDir: "The plugin's state folder is not private, so pairing did not start. Nothing was started.",
+  timeUp: "The code's time is up. Check again to see whether the request ended.",
 } as const;
 
 /** The private pairing record: the frozen request, its key, and the service's answer once there is one. */
@@ -83,12 +95,38 @@ interface PairRecord {
 }
 
 const recordDir = () => join(stateDir(), "pairing");
-const recordFile = (origin: string) => join(recordDir(), escapeOrigin(origin));
+/**
+ * A record's file name. The `pair-` prefix means it can never be a credential's name (those start with the
+ * escaped scheme), so no mistake in folders can make the plugin write or delete a credential here.
+ */
+const recordName = (origin: string) => `pair-${escapeOrigin(origin)}`;
+const recordFile = (origin: string) => join(recordDir(), recordName(origin));
+
+/** The plugin's pairing folder, checked: a real folder of this user, mode 700, as is the state folder above it. */
+async function pairingDir(): Promise<string> {
+  return privateDir(stateDir(), recordDir());
+}
+
+function isRecord(origin: string, raw: unknown): raw is PairRecord {
+  if (!isObject(raw)) return false;
+  return (
+    raw.origin === origin &&
+    raw.capability === CAPABILITY &&
+    typeof raw.key === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(raw.key) &&
+    typeof raw.credentialHash === "string" &&
+    typeof raw.createdAt === "number" &&
+    isObject(raw.tuple)
+  );
+}
 
 async function loadRecord(origin: string): Promise<PairRecord | null> {
   try {
-    const raw = JSON.parse(await readFile(recordFile(origin), "utf8")) as PairRecord;
-    return raw && raw.origin === origin && typeof raw.key === "string" ? raw : null;
+    await pairingDir();
+    const bytes = await readPrivateFile(recordFile(origin));
+    if (!bytes) return null;
+    const raw = JSON.parse(bytes.toString("utf8")) as unknown;
+    return isRecord(origin, raw) ? raw : null;
   } catch {
     return null;
   }
@@ -96,7 +134,7 @@ async function loadRecord(origin: string): Promise<PairRecord | null> {
 
 /** Creates the record only when none exists (`wx`): an existing one is reconciled, never replaced. */
 async function createRecord(record: PairRecord): Promise<boolean> {
-  await mkdir(recordDir(), { recursive: true, mode: 0o700 });
+  await pairingDir();
   try {
     const handle = await open(recordFile(record.origin), "wx", 0o600);
     try {
@@ -112,15 +150,29 @@ async function createRecord(record: PairRecord): Promise<boolean> {
 }
 
 async function saveRecord(record: PairRecord): Promise<void> {
+  await pairingDir();
   const file = recordFile(record.origin);
   const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify(record), { mode: 0o600, flag: "wx" });
   await rename(tmp, file);
 }
 
-/** Spent or ended material is deleted once no recovery needs it. */
+/**
+ * Spent or ended material is deleted once no recovery needs it: only from the checked pairing folder, and only
+ * a regular file that reads back as this origin's pairing record.
+ */
 async function dropRecord(origin: string): Promise<void> {
-  await unlink(recordFile(origin)).catch(() => {});
+  try {
+    await pairingDir();
+    const file = recordFile(origin);
+    const info = await lstat(file);
+    if (info.isSymbolicLink() || !info.isFile()) return;
+    const bytes = await readPrivateFile(file);
+    if (!bytes || !isRecord(origin, JSON.parse(bytes.toString("utf8")))) return;
+    await unlink(file);
+  } catch {
+    // Not there, not ours, or not safe to touch: left as it is.
+  }
 }
 
 interface Metadata {
@@ -388,13 +440,44 @@ export class PairSessions {
   }
 
   /** Runs `work` as this session's one run; an unexpected failure makes it uncertain. */
+  /**
+   * Runs `work` as this session's one run, holding the origin's pairing lock throughout, so no other run here
+   * or in another Paseo on this computer resumes, exchanges, binds or cleans up the same request meanwhile. An
+   * unexpected failure makes it uncertain.
+   */
   private begin(session: Session, work: () => Promise<void>): void {
     session.started = true;
-    session.done = work().catch(() => {
+    session.done = (async () => {
+      // Earlier runs for this origin are stopped and waited for first: they hold the lock until they end.
+      for (const s of this.sessions.values()) {
+        if (s !== session && s.origin === session.origin && (s.next || !LIVE.has(s.state))) s.abort.abort();
+      }
+      const earlier = [...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin);
+      await Promise.all(earlier.map((s) => s.done));
+      if (this.disposed || session.abort.signal.aborted) return;
+      await this.locked(session, work);
+    })().catch(() => {
       if (LIVE.has(session.state) && !session.abort.signal.aborted) {
         this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
       }
     });
+  }
+
+  /** Runs `work` under the origin's pairing lock; a busy lock or an unsafe state folder ends it at once. */
+  private async locked(session: Session, work: () => Promise<void>): Promise<void> {
+    let release: () => Promise<void>;
+    try {
+      release = await acquireLock(await pairingDir(), recordName(session.origin));
+    } catch (error) {
+      if (error instanceof LockBusy) this.update(session, { state: "uncertain", notice: NOTICE.otherPaseo });
+      else this.update(session, { state: "unavailable", notice: NOTICE.stateDir });
+      return;
+    }
+    try {
+      await work();
+    } finally {
+      await release();
+    }
   }
 
   /** Throws Stopped once the session was cancelled, ended or the plugin stopped. */
@@ -413,11 +496,7 @@ export class PairSessions {
   }
 
   private async run(session: Session): Promise<void> {
-    // Never two runs for one origin at once: earlier sessions for it are stopped and waited for first.
-    for (const s of this.sessions.values()) {
-      if (s !== session && s.origin === session.origin && (s.next || !LIVE.has(s.state))) s.abort.abort();
-    }
-    await Promise.all([...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin).map((s) => s.done));
+    // begin() has already stopped and waited for earlier runs for this origin, and holds its lock.
     if (this.disposed || session.state !== "starting" || this.liveFor(session.origin) !== session) return;
     const { origin } = session;
 
@@ -545,10 +624,12 @@ export class PairSessions {
         }
         return;
       }
-      const wait = Math.min(Math.max(reply?.retryAfter ?? backoff, 5), PAIR_TIMING.maxBackoffMs / 1000);
+      // A Retry-After is honoured in full, never shortened; without one, back off from 5 s up to 60 s.
+      const wait = reply?.retryAfter != null ? reply.retryAfter : Math.min(Math.max(backoff, 5), PAIR_TIMING.maxBackoffMs / 1000);
       if (Date.now() + wait * 1000 * PAIR_TIMING.scale > record.createdAt + PAIR_TIMING.createWindowMs * PAIR_TIMING.scale) {
+        // Out of time before the service's wait is over: stop, keeping the saved request and key, so the next
+        // try (after the wait) resends the same request rather than a new one.
         if (reply?.status === 429 && reply.retryAfter !== null) {
-          await dropRecord(origin);
           const at = Date.now() + reply.retryAfter * 1000;
           this.update(session, {
             state: "refused",
@@ -565,7 +646,7 @@ export class PairSessions {
     }
   }
 
-  private async status(origin: string, credential: DeviceCredential, handle: string): Promise<StatusAnswer & { slowDown?: boolean }> {
+  private async status(origin: string, credential: DeviceCredential, handle: string): Promise<StatusAnswer & { slowDown?: boolean; retryAfter?: number | null }> {
     const reply = await apiCall(`${origin}/api/pair/intent/status`, {
       method: "POST",
       credential,
@@ -573,15 +654,16 @@ export class PairSessions {
     });
     if (reply.status === 200) return statusOf(reply.body);
     const code = errorCode(reply);
-    if (code === "slow_down") return { kind: "unknown", slowDown: true };
+    if (code === "slow_down") return { kind: "unknown", slowDown: true, retryAfter: reply.retryAfter };
     if (code === "invalid_grant") return { kind: "ended", state: "ended", notice: NOTICE.nothingPaired };
-    throw new ApiError("status refused", reply.status, code);
+    throw new ApiError("status refused", reply.status, code, reply.retryAfter);
   }
 
   /** Shows the code and link, then polls status no sooner than each interval, within the original deadline. */
   private async waitForApproval(session: Session, credential: DeviceCredential, metadata: Metadata, record: PairRecord): Promise<void> {
     const intent = record.intent!;
-    const deadline = intent.expiresAt;
+    // A monotonic deadline: a clock change cannot stretch or cut the wait.
+    const deadline = performance.now() + (intent.expiresAt - Date.now()) * PAIR_TIMING.scale;
     if (!linkFits(intent.uri, session.origin)) {
       this.update(session, { state: "uncertain", notice: NOTICE.unexpectedAddress });
       return;
@@ -590,35 +672,29 @@ export class PairSessions {
       state: "waiting",
       code: intent.code,
       link: intent.uri,
-      expiresAt: new Date(deadline).toISOString(),
+      expiresAt: new Date(intent.expiresAt).toISOString(),
       notice: undefined,
     });
     let interval = intent.interval;
     for (;;) {
-      if (Date.now() + interval * 1000 * PAIR_TIMING.scale >= deadline) {
-        // The deadline passes before the next look: check once more, then it has expired.
-        const last = await this.status(session.origin, credential, intent.handle).catch(() => null);
-        this.guard(session);
-        if (last?.kind === "approved") return this.finish(session, credential, metadata, record, last.interval);
-        if (last?.kind === "ended" || last?.kind === "waiting") {
-          await dropRecord(session.origin);
-          this.update(session, { state: "expired", notice: undefined });
-        } else {
-          this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
-        }
+      if (performance.now() + interval * 1000 * PAIR_TIMING.scale >= deadline) {
+        // No poll past the deadline. Whether the request ended is read by Check again; the record is kept
+        // for that, never deleted on a guess.
+        this.update(session, { state: "uncertain", notice: NOTICE.timeUp });
         return;
       }
       await this.wait(session, interval);
       let answer;
       try {
         answer = await this.status(session.origin, credential, intent.handle);
-      } catch {
-        // A refused or lost poll is tried again at the next interval, within the deadline.
+      } catch (error) {
+        // A refused or lost poll is tried again, no sooner than the interval or the service's Retry-After.
+        if (error instanceof ApiError && error.retryAfter !== null) interval = Math.max(interval, error.retryAfter);
         continue;
       }
       this.guard(session);
       if (answer.slowDown) {
-        interval += 5;
+        interval = Math.max(interval + 5, answer.retryAfter ?? 0);
         continue;
       }
       switch (answer.kind) {
@@ -679,10 +755,10 @@ export class PairSessions {
     }
     const deviceCode = c.device_code;
     let wait = Math.max(intOf(c.interval, 5, Number.MAX_SAFE_INTEGER)!, interval);
-    const deadline = Date.now() + intOf(c.expires_in, 1, 600)! * 1000 * PAIR_TIMING.scale;
+    const deadline = performance.now() + intOf(c.expires_in, 1, 600)! * 1000 * PAIR_TIMING.scale;
     let token: ApiReply | null = null;
     for (;;) {
-      if (Date.now() + wait * 1000 * PAIR_TIMING.scale >= deadline) break;
+      if (performance.now() + wait * 1000 * PAIR_TIMING.scale >= deadline) break;
       await this.wait(session, wait);
       try {
         token = await apiCall(metadata.token, {
@@ -698,7 +774,7 @@ export class PairSessions {
       const code = errorCode(token);
       if (token.status === 400 && code === "authorization_pending") continue;
       if (token.status === 400 && code === "slow_down") {
-        wait += 5;
+        wait = Math.max(wait + 5, token.retryAfter ?? 0);
         continue;
       }
       break;
@@ -783,20 +859,23 @@ export class PairSessions {
   async cancel(sessionId: string): Promise<{ state: PairState }> {
     const session = this.must(sessionId);
     if (!LIVE.has(session.state)) return { state: session.state };
-    const record = await loadRecord(session.origin);
-    if (!record?.intent) {
-      if (session.state === "starting" || !record) {
-        // Nothing was created at the service yet (or nothing is known to be).
-        session.abort.abort();
-        await session.done;
-        if (record && !record.intent) await dropRecord(session.origin);
-        this.update(session, { state: "cancelled" });
-        return { state: session.state };
-      }
-    }
+    const wasStarting = session.state === "starting";
     session.abort.abort();
     await session.done;
     session.abort = new AbortController();
+    // The run has released the origin's lock; the cancel holds it for its own requests and clean-up.
+    await this.locked(session, () => this.cancelHeld(session, wasStarting));
+    return { state: session.state };
+  }
+
+  private async cancelHeld(session: Session, wasStarting: boolean): Promise<void> {
+    const record = await loadRecord(session.origin);
+    if (!record?.intent && (wasStarting || !record)) {
+      // Nothing was created at the service yet (or nothing is known to be).
+      if (record) await dropRecord(session.origin);
+      this.update(session, { state: "cancelled" });
+      return;
+    }
     let credential: DeviceCredential | null = null;
     try {
       credential = await ensureCredential(session.origin);
@@ -805,7 +884,7 @@ export class PairSessions {
     }
     if (!credential || !record?.intent) {
       this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
-      return { state: session.state };
+      return;
     }
     await this.cancelAt(null, credential, record.intent.handle, session.origin).catch(() => false);
     const answer = await this.status(session.origin, credential, record.intent.handle).catch(() => null);
@@ -818,7 +897,6 @@ export class PairSessions {
     } else {
       this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
     }
-    return { state: session.state };
   }
 
   /** The read-only check for an uncertain or pending session. It never starts a new request. */
@@ -831,9 +909,16 @@ export class PairSessions {
     await session.done;
     session.abort = new AbortController();
     this.update(session, { state: "checking", notice: undefined });
-    let next: Partial<Session>;
+    let next: Partial<Session> = { state: "uncertain", notice: NOTICE.checkFailed };
     let resume: { credential: DeviceCredential; record: PairRecord; approved?: number } | null = null;
+    // The check holds the origin's lock while it reads and cleans up; a resumed run takes it again.
+    let release: (() => Promise<void>) | null = null;
     try {
+      release = await acquireLock(await pairingDir(), recordName(session.origin));
+    } catch (error) {
+      next = error instanceof LockBusy ? { state: "uncertain", notice: NOTICE.otherPaseo } : { state: "unavailable", notice: NOTICE.stateDir };
+    }
+    if (release) try {
       const credential = await ensureCredential(session.origin);
       const record = await loadRecord(session.origin);
       if (await readBinding(session.origin, credential)) {
@@ -864,6 +949,8 @@ export class PairSessions {
       }
     } catch {
       next = { state: "uncertain", notice: NOTICE.checkFailed };
+    } finally {
+      await release();
     }
     // A newer check, or a final state reached meanwhile, wins over this one.
     if ((session.state as PairState) !== "checking" || session.checkRev !== rev) return { state: session.state };

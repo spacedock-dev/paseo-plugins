@@ -13,6 +13,8 @@ export interface Recorded {
   path: string;
   headers: Record<string, string | string[] | undefined>;
   body: Buffer;
+  /** performance.now() when the request arrived. */
+  at: number;
 }
 
 export interface Answer {
@@ -66,6 +68,8 @@ export class MockReview {
   private readonly accepted = new Map<string, { room: Room; version: number }>();
   /** The credential of each device seen, to check the secret. */
   readonly secrets = new Map<string, string>();
+  /** expires_in of a new pairing request, in seconds. */
+  intentExpiresIn = 540;
   capabilities = ["browser-armed-agent-pairing-v1", "browser-unnamed-agent-pairing-v1"];
   server!: Server;
   port = 0;
@@ -118,7 +122,13 @@ export class MockReview {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
-    const recorded: Recorded = { method: req.method ?? "GET", path: req.url ?? "/", headers: req.headers, body: Buffer.concat(chunks) };
+    const recorded: Recorded = {
+      method: req.method ?? "GET",
+      path: req.url ?? "/",
+      headers: req.headers,
+      body: Buffer.concat(chunks),
+      at: performance.now(),
+    };
     this.requests.push(recorded);
     const route = routeOf(recorded.method, recorded.path);
     const count = (this.counts.get(route) ?? 0) + 1;
@@ -157,7 +167,7 @@ export class MockReview {
       pairing_mode: "browser-unnamed-agent-pairing-v1",
       status: i.status,
       terminal: i.terminal,
-      expires_in: 540,
+      expires_in: this.intentExpiresIn,
       interval: 5,
       deadline_phase: i.phase,
       ...(i.reason ? { reason: i.reason } : {}),
