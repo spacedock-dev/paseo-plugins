@@ -2,8 +2,10 @@
 // module under server/ (or the server entry). Paseo refuses such a plugin, a type-only import included.
 //
 // The rule is decided on resolved module paths. Every module reference is read from the TypeScript
-// syntax tree, so a comment or a string that only mentions a path is not one, and is resolved the way
-// the compiler resolves it, tsconfig `paths` included. Local modules reached on the way are followed.
+// syntax tree, so a comment or a string that only mentions a path is not one, and what it reaches is
+// the file TypeScript's resolver selects for it, tsconfig `paths` included; how the specifier is
+// spelled decides nothing. Local modules reached on the way are followed. An import() or require()
+// whose path is not statically known cannot be shown to stay off server/, so it is refused.
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import nodePath from "node:path";
 import ts from "typescript";
@@ -34,8 +36,32 @@ export function isServerModule(root, file, path = nodePath) {
   return parts.length === 1 && SERVER_ENTRIES.includes(name(parts[0]));
 }
 
-/** Every module reference in a source file: { specifier, pos, kind } with kind "imports" or "references". */
-export function moduleReferences(sourceFile) {
+/** The text of `expression` when it is statically known: a string literal, or a const of this file bound to one. */
+function staticString(expression, checker, depth = 0) {
+  const inner = ts.skipOuterExpressions(expression);
+  if (ts.isStringLiteralLike(inner)) return inner.text;
+  if (!ts.isIdentifier(inner) || depth > 8) return undefined;
+  const declarations = checker.getSymbolAtLocation(inner)?.declarations ?? [];
+  const [declaration] = declarations;
+  if (declarations.length !== 1 || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return undefined;
+  if (!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)) return undefined;
+  return staticString(declaration.initializer, checker, depth + 1);
+}
+
+/** Whether `identifier` is the free global of that name: nothing in the file binds it (a `declare` does not). */
+function isFreeGlobal(identifier, checker) {
+  const declarations = checker.getSymbolAtLocation(identifier)?.declarations ?? [];
+  return declarations.every((declaration) => Boolean(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Ambient));
+}
+
+/**
+ * Every module reference in a source file, as { pos, kind, specifier }:
+ * - kind "imports": import and export declarations, `import x = require()`, import() types, and
+ *   import() and require() calls. `require` counts only as the free global, not as a local binding.
+ * - kind "references": `/// <reference path>`; kind "types": `/// <reference types>`.
+ * An import() or require() call whose argument is not statically known has no specifier; `load` names it.
+ */
+export function moduleReferences(sourceFile, checker) {
   const found = [];
   const add = (node) => {
     if (node && ts.isStringLiteralLike(node)) found.push({ specifier: node.text, pos: node.getStart(sourceFile), kind: "imports" });
@@ -48,24 +74,58 @@ export function moduleReferences(sourceFile) {
     } else if (ts.isImportTypeNode(node)) {
       if (ts.isLiteralTypeNode(node.argument)) add(node.argument.literal);
     } else if (ts.isCallExpression(node)) {
-      const callee = node.expression;
+      const callee = ts.skipOuterExpressions(node.expression);
       const isImport = callee.kind === ts.SyntaxKind.ImportKeyword;
-      const isRequire = ts.isIdentifier(callee) && callee.text === "require";
-      if (isImport || isRequire) add(node.arguments[0]);
+      const isRequire = ts.isIdentifier(callee) && callee.text === "require" && isFreeGlobal(callee, checker);
+      if (isImport || isRequire) {
+        const specifier = node.arguments.length ? staticString(node.arguments[0], checker) : undefined;
+        found.push({ specifier, pos: node.getStart(sourceFile), kind: "imports", load: isImport ? "import()" : "require()" });
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
   for (const ref of sourceFile.referencedFiles) found.push({ specifier: ref.fileName, pos: ref.pos, kind: "references" });
+  for (const ref of sourceFile.typeReferenceDirectives) found.push({ specifier: ref.fileName, pos: ref.pos, kind: "types" });
   return found;
+}
+
+/** Parses one file alone, with a checker that knows the file's own bindings and nothing else. */
+function parse(file, text) {
+  const options = { noResolve: true, noLib: true, types: [], allowJs: true, jsx: ts.JsxEmit.Preserve };
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const host = ts.createCompilerHost(options, true);
+  host.getSourceFile = (name) => (nodePath.resolve(name) === file ? sourceFile : undefined);
+  const program = ts.createProgram([file], options, host);
+  return { sourceFile, checker: program.getTypeChecker() };
+}
+
+const isFile = (file) => ts.sys.fileExists(file);
+
+/**
+ * The file a reference selects, or undefined when it selects none. Module and type references are
+ * resolved by TypeScript with the package's compiler options. Only when it selects nothing is the
+ * path itself tried, and then only as a file that exists: how a specifier is spelled decides nothing.
+ */
+function selectedFile({ specifier, kind }, file, options) {
+  const exact = nodePath.resolve(nodePath.dirname(file), specifier);
+  if (kind === "references") return [exact, `${exact}.ts`, `${exact}.tsx`, `${exact}.d.ts`].find(isFile);
+  if (kind === "types") {
+    return ts.resolveTypeReferenceDirective(specifier, file, options, ts.sys).resolvedTypeReferenceDirective?.resolvedFileName;
+  }
+  const resolved = ts.resolveModuleName(specifier, file, options, ts.sys).resolvedModule?.resolvedFileName;
+  if (resolved) return resolved;
+  return /^\.{1,2}([\\/]|$)/.test(specifier) && isFile(exact) ? exact : undefined;
 }
 
 function compilerOptions(root) {
   const configPath = nodePath.join(root, "tsconfig.json");
-  if (!existsSync(configPath)) return {};
+  if (!existsSync(configPath)) return { allowJs: true, resolveJsonModule: true };
   const { config } = ts.readConfigFile(configPath, ts.sys.readFile);
   // Only the options are wanted (`extends` followed, `paths` anchored), so no source files are listed.
-  return ts.parseJsonConfigFileContent(config ?? {}, { ...ts.sys, readDirectory: () => [] }, root).options;
+  const { options } = ts.parseJsonConfigFileContent(config ?? {}, { ...ts.sys, readDirectory: () => [] }, root);
+  // Resolve what a bundler would load too, whatever the package's own settings say.
+  return { ...options, allowJs: true, resolveJsonModule: true };
 }
 
 function sourcesUnder(dir) {
@@ -94,26 +154,29 @@ export function serverImports(root) {
   for (let file = queue.shift(); file; file = queue.shift()) {
     const text = ts.sys.readFile(file);
     if (text === undefined) continue;
-    const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
-    for (const { specifier, pos, kind } of moduleReferences(sourceFile)) {
-      const targets = new Set();
-      if (kind === "references" || /^\.{1,2}([\\/]|$)/.test(specifier) || nodePath.isAbsolute(specifier)) {
-        // Where a relative path points, whether or not a module is there yet.
-        targets.add(nodePath.resolve(nodePath.dirname(file), specifier));
+    const { sourceFile, checker } = parse(file, text);
+    for (const reference of moduleReferences(sourceFile, checker)) {
+      const line = sourceFile.getLineAndCharacterOfPosition(reference.pos).line + 1;
+      const via = origin.get(file) === file ? "" : ` (reached from ${show(origin.get(file))})`;
+      if (reference.specifier === undefined) {
+        problems.push(
+          `${show(file)}:${line} calls ${reference.load} with a path that is not a string literal or a const bound to one${via}: ` +
+            "shared and client code must name what it loads, so it can be shown not to be server code",
+        );
+        continue;
       }
-      const resolved = kind === "imports" ? ts.resolveModuleName(specifier, file, options, ts.sys).resolvedModule?.resolvedFileName : undefined;
-      if (resolved) targets.add(nodePath.resolve(resolved));
-      for (const target of [...targets]) if (existsSync(target)) targets.add(realpathSync(target));
-      if ([...targets].some((target) => isServerModule(real, target))) {
-        const line = sourceFile.getLineAndCharacterOfPosition(pos).line + 1;
-        const via = origin.get(file) === file ? "" : ` (reached from ${show(origin.get(file))})`;
-        problems.push(`${show(file)}:${line} ${kind} ${specifier}${via}: shared and client code may not import from server/, types included`);
+      const selected = selectedFile(reference, file, options);
+      if (!selected) continue;
+      const targets = [nodePath.resolve(selected)];
+      if (existsSync(targets[0])) targets.push(realpathSync(targets[0]));
+      if (targets.some((target) => isServerModule(real, target))) {
+        const verb = reference.kind === "imports" ? "imports" : "references";
+        problems.push(`${show(file)}:${line} ${verb} ${reference.specifier}${via}: shared and client code may not import from server/, types included`);
         continue;
       }
       for (const target of targets) {
         const parts = partsBelow(real, target);
         if (!parts || parts.includes("node_modules") || !SOURCE.test(target) || origin.has(target)) continue;
-        if (!existsSync(target)) continue;
         origin.set(target, origin.get(file));
         queue.push(target);
       }

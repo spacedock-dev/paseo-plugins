@@ -88,6 +88,9 @@ describe("the import boundary: shared and client code never reach server/", () =
     await write({
       "tsconfig.json": JSON.stringify({ compilerOptions: { module: "ESNext", moduleResolution: "Bundler" } }),
       "server/secret.ts": "export const secret = 1;\nexport type Secret = number;\n",
+      "server/types.d.ts": "declare type BoundaryProbe = string;\n",
+      "server/data.txt": "text\n",
+      "server/data.json": "{}\n",
       "index.client.tsx": "export {};\n",
       "index.server.ts": 'export * from "./server/secret";\n',
     });
@@ -116,9 +119,21 @@ describe("the import boundary: shared and client code never reach server/", () =
     ["export type", "shared/a.ts", 'export type { Secret } from "../server/secret";\n', "shared/a.ts:1 imports ../server/secret"],
     ["an import() type", "shared/a.ts", 'export type A = import("../server/secret").Secret;\n', "shared/a.ts:1 imports ../server/secret"],
     ["a triple-slash reference", "shared/a.ts", '/// <reference path="../server/secret.ts" />\nexport {};\n', "shared/a.ts:1 references ../server/secret.ts"],
-    ["the server folder itself", "shared/a.ts", 'import "../server";\n', "shared/a.ts:1 imports ../server"],
     ["the server entry", "client/a.ts", 'import "../index.server";\n', "client/a.ts:1 imports ../index.server"],
-    ["a file that is not there yet", "shared/a.ts", 'import "../server/later";\n', "shared/a.ts:1 imports ../server/later"],
+    ["a file TypeScript does not resolve but a bundler loads", "shared/a.ts", 'import "../server/data.txt";\n', "shared/a.ts:1 imports ../server/data.txt"],
+    ["a JSON module", "shared/a.ts", 'import data from "../server/data.json";\nexport { data };\n', "shared/a.ts:1 imports ../server/data.json"],
+    ["a parenthesized dynamic import", "client/a.ts", 'export const a = () => import(("../server/secret"));\n', "client/a.ts:1 imports ../server/secret"],
+    ["a dynamic import of a const", "client/a.ts", 'const target = "../server/secret";\nexport const a = () => import(target);\n', "client/a.ts:2 imports ../server/secret"],
+    [
+      "a dynamic import of a const bound to a const",
+      "client/a.ts",
+      'const first = "../server/secret" as const;\nconst target = (first);\nexport const a = () => import(target as string);\n',
+      "client/a.ts:3 imports ../server/secret",
+    ],
+    ["require of a const", "client/a.ts", 'const target = "../server/secret";\nexport const a = require(target);\n', "client/a.ts:2 imports ../server/secret"],
+    ["a parenthesized require", "client/a.ts", 'export const a = (require)(("../server/secret"));\n', "client/a.ts:1 imports ../server/secret"],
+    ["require where it is only declared", "client/a.ts", 'declare const require: (path: string) => unknown;\nexport const a = require("../server/secret");\n', "client/a.ts:2 imports"],
+    ["a reference types directive", "shared/a.ts", '/// <reference types="../server/types" />\nexport {};\n', "shared/a.ts:1 references ../server/types"],
     ["the client entry", "index.client.tsx", 'import "./server/secret";\n', "index.client.tsx:1 imports ./server/secret"],
   ])("refuses %s", async (_name, file, text, expected) => {
     await write({ [file]: text });
@@ -154,6 +169,59 @@ describe("the import boundary: shared and client code never reach server/", () =
       "client/a.ts": 'import type { Secret } from "../util/types";\nexport type A = Secret;\n',
     });
     expect(serverImports(pkg)).toEqual([`util/types.ts:1 imports ../server/secret (reached from client/a.ts): ${REFUSAL}`]);
+  });
+
+  // What an import reaches is the file TypeScript selects, not what its specifier looks like.
+  it("refuses ../server when it selects server/index.ts, and allows it when it selects a root server.ts", async () => {
+    await write({ "server/index.ts": "export type T = 1;\n", "shared/a.ts": 'export type { T } from "../server";\n' });
+    expect(serverImports(pkg)).toEqual([`shared/a.ts:1 imports ../server: ${REFUSAL}`]);
+    await write({ "server.ts": "export type T = 2;\n" });
+    expect(serverImports(pkg)).toEqual([]);
+  });
+
+  it("allows an import that selects no file", async () => {
+    await write({ "shared/a.ts": 'import "../server/later";\nimport "../server";\n/// <reference types="../server/none" />\n' });
+    expect(serverImports(pkg)).toEqual([]);
+  });
+
+  const UNKNOWN = "with a path that is not a string literal or a const bound to one: shared and client code must name what it loads";
+  it.each([
+    ["import() of a parameter", "export const a = (target: string) => import(target);\n", "client/a.ts:1 calls import()"],
+    ["import() of a let", 'let target = "./b";\nexport const a = () => import(target);\n', "client/a.ts:2 calls import()"],
+    ["import() of a joined string", 'export const a = () => import("../ser" + "ver/secret");\n', "client/a.ts:1 calls import()"],
+    ["import() of a template with a value", "const dir = \"server\";\nexport const a = () => import(`../${dir}/secret`);\n", "client/a.ts:2 calls import()"],
+    ["import() of an imported const", 'import { target } from "./b";\nexport const a = () => import(target);\n', "client/a.ts:2 calls import()"],
+    ["require of a parameter", "export const a = (target: string) => require(target);\n", "client/a.ts:1 calls require()"],
+  ])("refuses %s, which cannot be shown to stay off server/", async (_name, text, expected) => {
+    await write({ "client/b.ts": 'export const target = "./c";\n', "client/a.ts": text });
+    const problems = serverImports(pkg);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(expected);
+    expect(problems[0]).toContain(UNKNOWN);
+  });
+
+  it("allows dynamic loads whose path is known and off server/", async () => {
+    await write({
+      "client/b.ts": "export const b = 1;\n",
+      "client/a.ts": 'const target = "./b";\nexport const a = () => import(target);\nexport const c = () => import(("./b"));\nexport const d = () => require("./b");\n',
+    });
+    expect(serverImports(pkg)).toEqual([]);
+  });
+
+  it("allows a call of a local binding named require", async () => {
+    await write({
+      "client/a.ts": [
+        'export const a = (require: (path: string) => string) => require("../server/secret");',
+        "export function b(require: (path: string) => string, target: string) {",
+        "  return require(target);",
+        "}",
+        'import { require as c } from "./b";',
+        'export const d = c("../server/secret");',
+        "",
+      ].join("\n"),
+      "client/b.ts": "export const require = (path: string) => path;\n",
+    });
+    expect(serverImports(pkg)).toEqual([]);
   });
 
   it("refuses a symlink in shared/ that points into server/", async () => {
