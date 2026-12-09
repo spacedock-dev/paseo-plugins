@@ -469,6 +469,44 @@ function tableText(rows: string[]): string {
 const isSpace = (c: string | undefined) => c === " " || c === "\t" || c === "\n";
 const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
 
+/**
+ * Whether a comment's quote is the whole visible text of the block it sits under, so the document
+ * view need not print it again in the comment's card. A code or diagram block whose fence is certain
+ * (a plain opener and a matching closing line) compares its body exactly, spaces and line breaks
+ * included, with nothing trimmed; any other fence keeps its quote. A table always keeps its quote. A
+ * text block, or a heading's text after its `#` mark, is compared only when it is plain: no Markdown
+ * character that could change what is shown, and no line starting like a list item, quote or Setext
+ * underline. Then the quote must equal it, a whitespace run counting as one space. Anything else
+ * keeps the quote: a repeated quote is acceptable, a hidden partial one is not.
+ */
+export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
+  if (!quote) return false;
+  if (isFence(block)) return isCertainFence(block.source) && quote === fenceBody(block);
+  const exact = collapse(quote).trim();
+  if (exact === "") return false;
+  if (block.kind === "table") return false;
+  const text = block.kind === "heading" ? block.source.replace(/^#{1,6}[ \t]+/, "") : block.source;
+  return isPlainSource(text) && exact === collapse(text).trim();
+}
+
+/** A fence whose opener has no info string or one plain word, and whose last line closes it. */
+function isCertainFence(source: string): boolean {
+  const lines = source.split("\n");
+  if (lines.length < 2) return false;
+  const opener = /^ {0,3}(`{3,}|~{3,})[A-Za-z0-9_+.-]*[ \t]*$/.exec(lines[0])?.[1];
+  if (!opener) return false;
+  const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[lines.length - 1])?.[1];
+  return closer !== undefined && closer[0] === opener[0] && closer.length >= opener.length;
+}
+
+/** Source whose text shows as written: no Markdown character and no line-start mark. */
+function isPlainSource(source: string): boolean {
+  if (/[`*_[\]()<>&\\#|!~]/.test(source)) return false;
+  return !source
+    .split("\n")
+    .some((line) => /^\s*(?:(?:[-*+]|\d+[.)])\s|>|=+\s*$|-+\s*$)/.test(line));
+}
+
 /** Review Web's text for one document, built once per list of blocks. */
 interface AnchorModel {
   text: string;
