@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isBlankQuote, MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
-import { PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
+import { names, type OkStatusOf, PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
 
 /**
  * One review's Room session, stored under the share link the person opened. When the service redirected
@@ -165,10 +165,20 @@ function sessionSecrets(session: Partial<RoomSession> | undefined): string[] {
 // ---------------------------------------------------------------- Room (reviewer) side
 
 /**
- * What a share address answers a Room request with: the fields the service's document names for any Room
- * action (entering, reading, naming the reviewer, listing or sending feedback).
+ * What a share address answers a Room request it took with: one shape for each Room action the service's
+ * document gives (entering, reading, naming the reviewer, listing or sending feedback). Which one arrived is
+ * told with `names`, by a field only that answer has.
  */
-type RoomReply = NonNullable<ReplyBody<"POST", typeof PATHS.room>>;
+type RoomReply = NonNullable<ReplyBody<"POST", typeof PATHS.room, OkStatusOf<"POST", typeof PATHS.room>>>;
+
+/**
+ * A stored reviewer name at the top of the answer. The document does not give this shape: it names the stored
+ * name as `reviewer.displayName`. It is written here, once, because the plugin still reads it when that one
+ * is absent.
+ */
+interface UnlistedReviewerName {
+  displayName?: string;
+}
 
 /**
  * Every request to a Review service goes through here, Home's briefings list included. An HTTP redirect (3xx) is refused with an error,
@@ -221,7 +231,7 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
       throw new ReviewError(`Could not open the review: ${await errorText(response, sessionSecrets(sent))}`);
     }
     const answer = await replyJson(response, "POST", PATHS.room);
-    if (answer.redirect) {
+    if (names(answer, "redirect") && hasText(answer.redirect)) {
       url = `${new URL(answer.redirect).origin}${new URL(link).pathname}`;
       continue;
     }
@@ -231,7 +241,8 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
     const cookie = setCookie ? setCookie.split(";")[0] : sent?.cookie;
     if (!cookie) throw new ReviewError("Review did not start a session.");
     // Stored under the link the person opened; a redirect target is only where its requests go.
-    store.set(link, { cookie, csrf: answer.csrfToken!, ...(url === link ? {} : { target: url }) });
+    const csrf = names(answer, "csrfToken") ? answer.csrfToken : undefined;
+    store.set(link, { cookie, csrf: csrf!, ...(url === link ? {} : { target: url }) });
     await saveSessions();
     return { answer, link, origin };
   }
@@ -284,6 +295,26 @@ function sentAsTrue(earlierVersion: number | undefined): boolean {
 
 /** Whether a reply field the document types as a boolean is set. */
 const isSet = (value: boolean | undefined): boolean => Boolean(value);
+
+/** Whether a reply field the document types as a string holds text: the plain truth test, with the type checked. */
+const hasText = (value: string | null | undefined): value is string => Boolean(value);
+
+/** Whether a reply field the document types as an object is there: the plain truth test, with the type checked. */
+const isThere = <T extends object>(value: T | null | undefined): value is T => Boolean(value);
+
+/**
+ * The name the service stored for the reviewer, from its answer to naming them. The document names it as
+ * `reviewer.displayName`. A top-level `displayName`, which it does not name, is still read when that one is absent.
+ * Throws when the answer is not an object.
+ */
+function storedName(set: RoomReply | UnlistedReviewerName): string | undefined {
+  // `in` is here for what it does to an answer that is not an object (`false`, null, a number, a string): it
+  // throws, so the comment stops before anything more is sent, with the error this has always given. It picks
+  // no shape: `names` does that, and reads only a field a shape declares.
+  const topLevel = "displayName" in set && names(set, "displayName") && typeof set.displayName === "string" ? set.displayName : undefined;
+  const listed = names(set, "reviewer") ? set.reviewer?.displayName : undefined;
+  return listed ?? topLevel;
+}
 
 /** A reply field the document types as a string, encoded for a path segment. */
 const encoded = (value: string): string => encodeURIComponent(value);
@@ -427,10 +458,13 @@ const DECIDE_FRAGMENT = "#decide";
 
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const { answer, link, origin } = await enter(shareUrl);
+  // Only the answer to entering has `read`; from here on `answer` is that shape.
+  if (!names(answer, "read") || !isThere(answer.read)) throw new ReviewError("Review answered without the document.");
   const read = answer.read;
-  if (!read) throw new ReviewError("Review answered without the document.");
-  const briefing = read.briefing!;
-  const document = Buffer.from(read.artifactBytesBase64 ?? "", "base64").toString("utf8");
+  // Only a read that carries the document has `briefing` and its bytes.
+  const briefing = (names(read, "briefing") ? read.briefing : undefined)!;
+  const bytes = names(read, "artifactBytesBase64") ? read.artifactBytesBase64 : undefined;
+  const document = Buffer.from(bytes ?? "", "base64").toString("utf8");
   const reviewerName =
     read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "Guest";
 
@@ -474,7 +508,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     if (isSet(read.feedbackSharing?.peersAvailable)) {
       try {
         const peers = await roomAction(link, { action: "reviewer-feedback", after: null });
-        for (const peer of peers.feedback ?? []) {
+        for (const peer of (names(peers, "feedback") ? peers.feedback : undefined) ?? []) {
           if (isSet(peer.mine)) continue;
           const { author, kind } = authorOf(peer.by);
           comments.push({
@@ -513,7 +547,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     comments,
     decision:
       publisher?.decision ??
-      (answer.decided ? { decision: answer.decided.decision!, reason: null, by: null, at: null } : null),
+      (isThere(answer.decided) ? { decision: answer.decided.decision!, reason: null, by: null, at: null } : null),
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -534,9 +568,11 @@ export async function postComment(input: {
   if (quote.length > MAX_QUOTE_LENGTH) throw new ReviewError(QUOTE_TOO_LONG);
 
   const { answer, link } = await enter(input.shareUrl);
+  // Only the answer to entering has `read`; from here on `answer` is that shape.
+  if (!names(answer, "read") || !isThere(answer.read)) throw new ReviewError("Review answered without the document.");
   const read = answer.read;
-  if (!read) throw new ReviewError("Review answered without the document.");
-  const briefing = read.briefing!;
+  // Only a read that carries the document has `briefing`.
+  const briefing = (names(read, "briefing") ? read.briefing : undefined)!;
   if (answer.briefingId !== input.briefingId) {
     throw new ReviewError("A newer version of this document arrived. Refresh and comment again.");
   }
@@ -547,10 +583,7 @@ export async function postComment(input: {
       action: "reviewer",
       name: wanted,
     });
-    // The document names the stored name as `reviewer.displayName`. A top-level `displayName`, which it does
-    // not name, is still read when that one is absent.
-    const topLevel = "displayName" in set && typeof set.displayName === "string" ? set.displayName : undefined;
-    label = set.reviewer?.displayName ?? topLevel ?? wanted;
+    label = storedName(set) ?? wanted;
   }
   if (!label) throw new ReviewError("Review gave this session no name.");
 
@@ -583,5 +616,6 @@ export async function postComment(input: {
     review: `${JSON.stringify(annotation)}\n`,
     result: JSON.stringify(result),
   });
-  return { resultId: accepted.resultId!, as: label };
+  const resultId = names(accepted, "resultId") ? accepted.resultId : undefined;
+  return { resultId: resultId!, as: label };
 }

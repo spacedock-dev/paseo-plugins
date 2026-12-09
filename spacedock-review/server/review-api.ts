@@ -5,7 +5,7 @@
 import type { DeviceCredential } from "./credential";
 import { request } from "./relay";
 import { isObject, parseStrict } from "./strict-json";
-import { type Method, type PathOf, type PathParams, PATHS, type ReplyBody, reviewUrl } from "../shared/review-paths";
+import { type Method, names, type PathOf, type PathParams, PATHS, type ReplyBody, reviewUrl, type StatusOf } from "../shared/review-paths";
 
 /** A refused, unreadable or unreachable call. Its message never holds a credential or a reply body. */
 export class ApiError extends Error {
@@ -29,8 +29,24 @@ export interface ApiReply<Body = unknown> {
   retryAfter: number | null;
 }
 
-/** The reply of one operation of the service's OpenAPI document: its fields are the ones the document names. */
-export type Reply<M extends Method, P extends PathOf<M>> = ApiReply<ReplyBody<M, P>>;
+/**
+ * The reply of one operation of the service's OpenAPI document, by status: at a status the document lists,
+ * the body is one of the shapes it gives there, so checking `status` is what makes that status's fields
+ * readable. A status the document does not list has no shape of its own here: at run time it falls where
+ * the code puts any status it did not name, and every field is still checked before it is used.
+ */
+export type Reply<M extends Method, P extends PathOf<M>> = {
+  [S in StatusOf<M, P>]: { status: S; body: ReplyBody<M, P, S> | null; retryAfter: number | null };
+}[StatusOf<M, P>];
+
+/** The statuses that say a request was taken and stored. */
+type Taken = 200 | 201;
+
+/** The body of a reply the service took: the shapes the document gives the operation at 200 and 201. */
+export type TakenBody<M extends Method, P extends PathOf<M>> = ReplyBody<M, P, Taken & StatusOf<M, P>>;
+
+/** The replies of `R` that are not a 200 or a 201: a refusal, or an answer the document does not list. */
+export type Refused<R extends { status: number }> = Exclude<R, { status: Taken }>;
 
 interface CallInit {
   credential?: DeviceCredential;
@@ -117,38 +133,47 @@ export const isFlag = (value: boolean | null | undefined): value is boolean => t
 export const isCount = (value: number | null | undefined): value is number => typeof value === "number";
 
 /** Whether a reply value is an object (not null, not a list), for a value the document types as an object. */
-export const isShape = <T extends object>(value: T | null | undefined): value is T => isObject(value);
+export const isShape = <T extends object | null | undefined>(value: T): value is T & object => isObject(value);
 
 /** Whether a reply field the document types as a string is one of `allowed`. */
 export const oneOf = (value: string | undefined, allowed: readonly string[]): boolean =>
   typeof value === "string" && allowed.includes(value);
 
-/** The fields a refusal is read from, as the document types them. */
-export interface ErrorFields {
-  code?: string;
-  error?: string;
-}
+/**
+ * What the readers below ask of one shape of a refusal: it names `code`, or it names `error`. Each member
+ * declares one field only, so neither can be read from a `RefusalShape` before `names` has picked the shapes
+ * that have it.
+ */
+export type RefusalShape = { code: string | undefined } | { error: string | undefined };
+
+/** The shapes of `B` that name `code` or `error` with a type that is not a string. */
+type Retyped<B> = B extends unknown
+  ? (B extends { code: infer C } ? (C extends string | undefined ? never : B) : never) | (B extends { error: infer E } ? (E extends string | undefined ? never : B) : never)
+  : never;
 
 /**
- * A reply a refusal can be read from. The document must name `error` for the operation, as a string, and
- * `code`, where it names one, as a string too: a reply without `error`, or with either retyped, fails `tsc`
- * at the call.
+ * A reply a refusal can be read from: one that is not a success, so check `status` first. `R` is the reply
+ * as the document types it, with its shapes apart; nothing here replaces them. Every shape must name `code`
+ * or `error`, and each as a string where it names it: a shape with neither, or with either retyped, fails
+ * `tsc` at the call.
  */
-export type RefusalReply<Body extends ErrorFields> = ApiReply<Body> & ("error" extends keyof Body ? unknown : never);
+export type RefusalReply<R extends { body: RefusalShape | null }> = R & ([Retyped<NonNullable<R["body"]>>] extends [never] ? unknown : never);
 
 /** The reply's error code: `code`, else `error` when it is a short code-like token. Never free text. */
-export function errorCode<Body extends ErrorFields>(reply: RefusalReply<Body>): string | null {
-  if (!isShape(reply.body)) return null;
-  const { code, error } = reply.body;
-  if (isText(code) && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
-  if (isText(error) && /^[a-z0-9_]{1,64}$/.test(error)) return error;
+export function errorCode<R extends { body: RefusalShape | null }>(reply: RefusalReply<R>): string | null {
+  // Every shape of the reply is a RefusalShape; `names` picks the ones that have the field before it is read.
+  const body: RefusalShape | null = reply.body;
+  if (!isShape(body)) return null;
+  if (names(body, "code") && isText(body.code) && /^[A-Za-z0-9_.-]{1,64}$/.test(body.code)) return body.code;
+  if (names(body, "error") && isText(body.error) && /^[a-z0-9_]{1,64}$/.test(body.error)) return body.error;
   return null;
 }
 
 /** The reply's `error` sentence, only when it is a short plain line from a fixed set the caller expects. */
-export function errorSentence<Body extends ErrorFields>(reply: RefusalReply<Body>): string | null {
-  if (!isShape(reply.body) || !isText(reply.body.error)) return null;
-  return reply.body.error.length <= 120 ? reply.body.error : null;
+export function errorSentence<R extends { body: RefusalShape | null }>(reply: RefusalReply<R>): string | null {
+  const body: RefusalShape | null = reply.body;
+  if (!isShape(body) || !names(body, "error") || !isText(body.error)) return null;
+  return body.error.length <= 120 ? body.error : null;
 }
 
 /**

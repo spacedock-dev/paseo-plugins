@@ -128,7 +128,7 @@ interface DeviceBriefing {
   revokedAt: string | null;
 }
 
-type BriefingsReply = NonNullable<ReplyBody<"GET", typeof PATHS.briefings>>;
+type BriefingsReply = NonNullable<ReplyBody<"GET", typeof PATHS.briefings, 200>>;
 type ListedBriefing = NonNullable<BriefingsReply["briefings"]>[number];
 
 async function deviceBriefings(origin: string, paired: readonly string[]): Promise<DeviceBriefing[] | null> {

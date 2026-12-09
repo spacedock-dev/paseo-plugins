@@ -30,9 +30,9 @@ import {
 } from "./credential";
 import { acquireLock, LockBusy, privateDir } from "./lock";
 import { stateDir } from "./relay";
-import { ApiError, apiCall, errorCode, form, isFlag, isShape, isText, oneOf, readBinding, type Reply } from "./review-api";
+import { ApiError, apiCall, errorCode, form, isFlag, isShape, isText, oneOf, readBinding, type Reply, type TakenBody } from "./review-api";
 import { isObject } from "./strict-json";
-import { PATHS } from "../shared/review-paths";
+import { names, PATHS, type ReplyBody } from "../shared/review-paths";
 
 export class PairError extends Error {}
 
@@ -189,8 +189,8 @@ interface Metadata {
 /** The service's pairing metadata, every endpoint checked to be on the same origin before any is used. */
 async function fetchMetadata(origin: string): Promise<Metadata> {
   const reply = await apiCall(origin, "GET", PATHS.pairingMetadata, {});
+  if (reply.status !== 200 || !isShape(reply.body)) throw new PairError(NOTICE.noPairing);
   const m = reply.body;
-  if (reply.status !== 200 || !isShape(m)) throw new PairError(NOTICE.noPairing);
   const endpoint = (value: string | undefined): value is string =>
     typeof value === "string" && value.startsWith(`${origin}/`) && !/[?#@]/.test(value);
   const list = (value: readonly string[] | undefined, item: string) => Array.isArray(value) && value.includes(item);
@@ -221,7 +221,7 @@ const intOf = (value: number | undefined, min: number, max: number): number | nu
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
 
 /** The create reply, checked as /pair.md lists. Null when anything is off. */
-function intentOf(origin: string, body: Reply<"POST", typeof PATHS.pairIntent>["body"]): PairRecord["intent"] | null {
+function intentOf(origin: string, body: TakenBody<"POST", typeof PATHS.pairIntent> | null): PairRecord["intent"] | null {
   if (!isShape(body)) return null;
   const expiresIn = intOf(body.expires_in, 1, 600);
   const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
@@ -256,27 +256,29 @@ type StatusAnswer =
   | { kind: "unknown" };
 
 /** One status reply as a state, checking the whole status/terminal/phase/reason combination. */
-function statusOf(body: Reply<"POST", typeof PATHS.pairIntentStatus>["body"]): StatusAnswer {
+function statusOf(body: ReplyBody<"POST", typeof PATHS.pairIntentStatus, 200> | null): StatusAnswer {
   if (!isShape(body)) return { kind: "unknown" };
-  const { status, terminal, deadline_phase: phase, reason } = body;
   const expiresIn = intOf(body.expires_in, 0, 600);
   const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
-  if (terminal === false && reason === undefined && expiresIn !== null && interval !== null) {
-    if (phase === "approval" && oneOf(status, ["awaiting_start", "armed", "awaiting_approval"])) {
+  // `terminal` and `status` are read from `body` each time, so each check leaves only the shapes it fits.
+  // A request that has not ended has no reason: that it is absent is checked, and it is never read here.
+  if (!names(body, "reason") && body.terminal === false && expiresIn !== null && interval !== null) {
+    if (body.deadline_phase === "approval" && oneOf(body.status, ["awaiting_start", "armed", "awaiting_approval"])) {
       return { kind: "waiting", expiresIn, interval };
     }
-    if (phase === "binding" && status === "approved") return { kind: "approved", expiresIn, interval };
+    if (body.deadline_phase === "binding" && body.status === "approved") return { kind: "approved", expiresIn, interval };
   }
-  if (terminal !== true) return { kind: "unknown" };
-  if (status === "bound" && reason === "bound") return { kind: "bound" };
-  if (status === "cancelled" && oneOf(reason, ["browser_cancelled", "client_stopped", "client_declined"])) {
+  if (body.terminal !== true) return { kind: "unknown" };
+  // An ended request: `reason` is read from the shape its status picks, and from no other.
+  if (body.status === "bound" && body.reason === "bound") return { kind: "bound" };
+  if (body.status === "cancelled" && oneOf(body.reason, ["browser_cancelled", "client_stopped", "client_declined"])) {
     return { kind: "ended", state: "cancelled" };
   }
-  if (status === "expired" && oneOf(reason, ["approval_deadline", "binding_deadline"])) {
+  if (body.status === "expired" && oneOf(body.reason, ["approval_deadline", "binding_deadline"])) {
     return { kind: "ended", state: "expired" };
   }
-  if (status === "changed") return { kind: "ended", state: "ended", notice: NOTICE.changed };
-  if (status === "failed") return { kind: "ended", state: "ended", notice: NOTICE.failed };
+  if (body.status === "changed") return { kind: "ended", state: "ended", notice: NOTICE.changed };
+  if (body.status === "failed") return { kind: "ended", state: "ended", notice: NOTICE.failed };
   return { kind: "unknown" };
 }
 
@@ -753,10 +755,13 @@ export class PairSessions {
       body: form({ intent_handle: handle, ...record.tuple }),
     });
     this.guard(session);
+    if (child.status !== 200 || !isShape(child.body)) {
+      this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      return;
+    }
     const c = child.body;
     if (
-      child.status !== 200 ||
-      !isShape(c) ||
+      !names(c, "pairing_mode") ||
       c.pairing_mode !== CAPABILITY ||
       c.intent_handle !== handle ||
       c.user_code !== record.intent!.code ||
@@ -787,15 +792,14 @@ export class PairSessions {
         break;
       }
       this.guard(session);
-      const code = errorCode(token);
-      if (token.status === 400 && code === "authorization_pending") continue;
-      if (token.status === 400 && code === "slow_down") {
+      const code = token.status === 400 ? errorCode(token) : null;
+      if (code === "authorization_pending") continue;
+      if (code === "slow_down") {
         wait = Math.max(wait + 5, token.retryAfter ?? 0);
         continue;
       }
       break;
     }
-    const t = token?.body;
     if (!token || token.status >= 500 || token.status === 429) {
       // A lost or ambiguous token answer is not replayed: cancel the request and see which outcome won.
       await this.cancelAt(metadata, credential, handle).catch(() => {});
@@ -808,10 +812,12 @@ export class PairSessions {
       this.update(session, { state: code === "expired_token" ? "expired" : code === "access_denied" ? "cancelled" : "ended", notice: undefined });
       return;
     }
+    const t = token.body;
     if (
       !isShape(t) ||
+      names(t, "for") ||
+      !names(t, "pairing_mode") ||
       t.pairing_mode !== CAPABILITY ||
-      "for" in t ||
       t.intent_handle !== handle ||
       t.token_type !== "Bearer" ||
       t.scope !== "pair" ||

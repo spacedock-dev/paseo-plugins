@@ -402,6 +402,28 @@ describe("postComment", () => {
     expect(JSON.parse(sent.result).actor).toBe("person:Canonical");
   });
 
+  // The answer to naming the reviewer must be an object. Anything else stops the comment before it is sent.
+  it.each([
+    ["false", false],
+    ["null", null],
+    ["a number", 7],
+    ["a string", "Ada"],
+  ])("sends no comment when the reviewer-name reply is %s", async (_name, body) => {
+    const { postComment } = await load();
+    const calls = mockFetch((call) => {
+      const action = (call.body as { action?: string }).action;
+      if (action === "enter") return entered();
+      if (action === "reviewer") return json(body);
+      return json({ resultId: "result:1" });
+    });
+    const failure = await postComment({ ...input, name: "Ada" }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(TypeError);
+    // The engine's own error for `"displayName" in <reply>`, which the comment panel shows.
+    expect((failure as TypeError).message).toBe(`Cannot use 'in' operator to search for 'displayName' in ${String(body)}`);
+    expect(calls).toHaveLength(2);
+    expect(calls.map((call) => (call.body as { action?: string }).action)).toEqual(["enter", "reviewer"]);
+  });
+
   it("re-enters once on a refused CSRF token and retries with the new one", async () => {
     const { postComment } = await load();
     let enters = 0;
