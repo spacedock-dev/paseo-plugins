@@ -5,7 +5,7 @@
 import type { DeviceCredential } from "./credential";
 import { request } from "./relay";
 import { isObject, parseStrict } from "./strict-json";
-import { type Method, type PathOf, type PathParams, PATHS, type ReplyBody, reviewUrl, type StatusOf } from "../shared/review-paths";
+import { type Method, names, type PathOf, type PathParams, PATHS, type ReplyBody, reviewUrl, type StatusOf } from "../shared/review-paths";
 
 /** A refused, unreadable or unreachable call. Its message never holds a credential or a reply body. */
 export class ApiError extends Error {
@@ -139,34 +139,37 @@ export const isShape = <T extends object | null | undefined>(value: T): value is
 export const oneOf = (value: string | undefined, allowed: readonly string[]): boolean =>
   typeof value === "string" && allowed.includes(value);
 
-/** The fields a refusal is read from, as the document types them. */
-export interface ErrorFields {
-  code?: string;
-  error?: string;
-}
+/**
+ * One shape of a refusal, as the readers below take it: it names `code` or `error` as a string, and the
+ * other, where it names it too, as a string as well.
+ */
+export type RefusalShape =
+  | { code: string | undefined; error?: string | undefined }
+  | { error: string | undefined; code?: string | undefined };
 
 /**
  * A reply a refusal can be read from: one that is not a success, so check `status` first. Every shape the
- * document gives it must name `error` or `code`, each as a string: a shape with neither, or with either
- * retyped, fails `tsc` at the call.
+ * document gives it must be a `RefusalShape`: a shape that names neither field, or has either retyped, fails
+ * `tsc` at the call. The readers pick the shapes that name a field with `names` before they read it.
  */
 export interface RefusalReply {
-  body: ErrorFields | null;
+  body: RefusalShape | null;
 }
 
 /** The reply's error code: `code`, else `error` when it is a short code-like token. Never free text. */
 export function errorCode(reply: RefusalReply): string | null {
-  if (!isShape(reply.body)) return null;
-  const { code, error } = reply.body;
-  if (isText(code) && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
-  if (isText(error) && /^[a-z0-9_]{1,64}$/.test(error)) return error;
+  const { body } = reply;
+  if (!isShape(body)) return null;
+  if (names(body, "code") && isText(body.code) && /^[A-Za-z0-9_.-]{1,64}$/.test(body.code)) return body.code;
+  if (names(body, "error") && isText(body.error) && /^[a-z0-9_]{1,64}$/.test(body.error)) return body.error;
   return null;
 }
 
 /** The reply's `error` sentence, only when it is a short plain line from a fixed set the caller expects. */
 export function errorSentence(reply: RefusalReply): string | null {
-  if (!isShape(reply.body) || !isText(reply.body.error)) return null;
-  return reply.body.error.length <= 120 ? reply.body.error : null;
+  const { body } = reply;
+  if (!isShape(body) || !names(body, "error") || !isText(body.error)) return null;
+  return body.error.length <= 120 ? body.error : null;
 }
 
 /**

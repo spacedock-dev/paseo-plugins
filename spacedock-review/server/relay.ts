@@ -305,8 +305,12 @@ const isThere = <T extends object>(value: T | null | undefined): value is T => B
 /**
  * The name the service stored for the reviewer, from its answer to naming them. The document names it as
  * `reviewer.displayName`. A top-level `displayName`, which it does not name, is still read when that one is absent.
+ * Throws when the answer is not an object.
  */
 function storedName(set: RoomReply | UnlistedReviewerName): string | undefined {
+  // An answer that is not an object names nobody and is not trusted with a comment: it stops here, before
+  // anything more is sent. `names` alone would read a field of `false` as absent and carry on.
+  if (typeof set !== "object" || set === null) throw new TypeError("Review answered naming the reviewer with something that is not an object.");
   const listed = names(set, "reviewer") ? set.reviewer?.displayName : undefined;
   const topLevel = names(set, "displayName") && typeof set.displayName === "string" ? set.displayName : undefined;
   return listed ?? topLevel;

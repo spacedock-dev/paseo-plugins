@@ -57,6 +57,14 @@ describe("rule 1: a file reaches the generator as a file URL", () => {
     expect(() => fileUrl("openapi/review-api.json", POSIX)).toThrow(TypeError);
   });
 
+  it("names the refused path with /, the same for the same path on either platform", () => {
+    const message = "The generator takes absolute paths; got openapi/review.json";
+    expect(() => fileUrl("openapi\\review.json", WINDOWS)).toThrow(message);
+    expect(() => fileUrl("openapi/review.json", WINDOWS)).toThrow(message);
+    expect(() => fileUrl("openapi/review.json", POSIX)).toThrow(message);
+    expect(() => fileUrl("x#y z\\openapi/review.json", WINDOWS)).toThrow("got x#y z/openapi/review.json");
+  });
+
   it("is the only place that names the generator: gen:api, check-api and the drift test call it", async () => {
     const read = (file: string) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
     const scripts = (JSON.parse(await read("package.json")) as { scripts: Record<string, string> }).scripts;

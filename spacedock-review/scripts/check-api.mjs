@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { GENERATED, generateSync, relativeTo, SPEC } from "./generator.mjs";
+import { GENERATED, generateSync, SPEC } from "./generator.mjs";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The package to check: this one, or the folder given as the first argument (the tests use a copy).
@@ -64,8 +64,9 @@ function segmentsIn(text) {
 function sources(dir) {
   const found = [];
   for (const name of readdirSync(join(root, dir))) {
-    // Reported paths are written with `/` on every platform.
-    const file = relativeTo(root, join(root, dir, name));
+    // From the root, joined with `/` on every platform, so a report reads the same everywhere. The name is
+    // kept exactly as the folder gives it: on POSIX a `\` is part of a file's name, not a separator.
+    const file = dir === "." ? name : `${dir}/${name}`;
     if (statSync(join(root, file)).isDirectory()) {
       if (dir !== "." || ["client", "server", "shared"].includes(name)) found.push(...sources(file));
     } else if (/\.tsx?$/.test(name) && !name.endsWith(".d.ts")) {

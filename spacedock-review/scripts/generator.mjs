@@ -24,7 +24,7 @@ export const GENERATED = "shared/generated/review-api.d.ts";
  */
 export function fileUrl(path, { windows = process.platform === "win32" } = {}) {
   const absolute = (windows ? nodePath.win32 : nodePath.posix).isAbsolute(path);
-  if (!absolute) throw new TypeError(`The generator takes absolute paths; got ${path}`);
+  if (!absolute) throw new TypeError(`The generator takes absolute paths; got ${slashed(path)}`);
   return pathToFileURL(path, { windows }).href;
 }
 

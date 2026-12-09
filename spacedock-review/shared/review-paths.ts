@@ -84,7 +84,8 @@ export type Naming<U, K extends PropertyKey> = U extends unknown ? (K extends ke
 /**
  * Whether a reply value has the field `key`, which at least one of its shapes must name: another key fails
  * `tsc`. When it has, the value is one of the shapes that name the field, and only their fields can be read.
- * At run time this is the field read itself: `value[key] !== undefined`.
+ * At run time this is the field read itself: `value[key] !== undefined`. It does not check that the value is
+ * an object: a value that may be anything else (`false`, a number) is checked for that before it gets here.
  */
 export function names<U extends object, K extends KeysOf<U>>(value: U, key: K): value is Naming<U, K>;
 export function names(value: Readonly<Partial<Record<PropertyKey, JsonValue>>>, key: PropertyKey): boolean {

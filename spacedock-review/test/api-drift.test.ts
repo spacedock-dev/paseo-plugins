@@ -368,6 +368,32 @@ describe("a changed document fails the typecheck where the plugin uses what chan
       line: /reply\.status === 401 && errorCode\(reply\)/,
     },
     {
+      name: "guard by field: a refusal's code is read from the shape that names it (the 409 revise code is retyped, its sibling keeps error)",
+      edit: (spec) => {
+        const shapes = json(spec, "/api/room/{roomId}/briefing", "post", "409").schema.anyOf;
+        const stale = shapes.find((shape: Spec) => shape.properties?.latest);
+        stale.properties.code = { type: "integer" };
+        expect(JSON.stringify(shapes.filter((shape: Spec) => shape !== stale))).toContain("ErrorBody");
+        expect(spec.components.schemas.ErrorBody.properties.error).toEqual({ type: "string" });
+      },
+      file: "server/publish.ts",
+      line: /reply\.status === 409 && errorCode\(reply\) === "STALE_BASE"/,
+    },
+    {
+      name: "guard by field: one refusal shape loses both code and error, while its sibling keeps error (publish 422)",
+      edit: (spec) => {
+        const shapes = json(spec, "/api/briefing", "post", "422").schema.anyOf;
+        expect(shapes).toHaveLength(2);
+        rename(shapes[1].properties, "code", "kind");
+        rename(shapes[1].properties, "error", "message");
+        shapes[1].required = ["kind", "message"];
+        expect(shapes[0].properties).toHaveProperty(["error"]);
+      },
+      file: "server/publish.ts",
+      line: /throw refusal\(txn, credential, reply\)/,
+      within: "async function complete(",
+    },
+    {
       name: "guard by field: one token shape loses access_token, while its two siblings keep it",
       edit: (spec) => {
         const shapes = spec.components.schemas.TokenIssued.anyOf;
@@ -519,6 +545,16 @@ describe("check-api", () => {
     await rm(fresh);
     const { stdout } = await run(process.execPath, [join(root, "scripts/check-api.mjs"), odd]);
     expect(stdout).toBe("check-api: ok\n");
+  }, 60_000);
+
+  // A `\\` in a POSIX file name is part of the name: the file is read where it is, not in a folder the name
+  // would spell if the `\\` were a separator. Windows has no such name.
+  it.skipIf(process.platform === "win32")("reads a file whose name has a backslash where it is", async () => {
+    const file = join(copy, "server", "literal\\name.txt");
+    await writeFile(file, "");
+    const result = await checkApi();
+    await rm(file);
+    expect(result).toEqual({ code: 0, output: "check-api: ok\n" });
   }, 60_000);
 
   it("fails when the committed types are stale", async () => {
