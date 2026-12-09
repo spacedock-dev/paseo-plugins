@@ -472,20 +472,20 @@ const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
 /**
  * Whether a comment's quote is the whole visible text of the block it sits under, so the document
  * view need not print it again in the comment's card. A code or diagram block compares its body
- * exactly, spaces and line breaks included, with nothing trimmed. A heading compares the text the
- * panel draws for it. A text block is compared only when its source is plain: no Markdown character
- * that could change what is shown, and no line starting like a list item, quote or Setext underline.
- * Then the quote must equal the source, a whitespace run counting as one space. Anything else keeps
- * the quote: a repeated quote is acceptable, a hidden partial one is not.
+ * exactly, spaces and line breaks included, with nothing trimmed. A table always keeps its quote. A
+ * text block, or a heading's text after its `#` mark, is compared only when it is plain: no Markdown
+ * character that could change what is shown, and no line starting like a list item, quote or Setext
+ * underline. Then the quote must equal it, a whitespace run counting as one space. Anything else
+ * keeps the quote: a repeated quote is acceptable, a hidden partial one is not.
  */
 export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
   if (!quote) return false;
   if (isFence(block)) return quote === fenceBody(block);
   const exact = collapse(quote).trim();
   if (exact === "") return false;
-  if (block.kind === "heading") return exact === collapse(plainText(block.source)).trim();
-  if (block.kind === "text") return isPlainSource(block.source) && exact === collapse(block.source).trim();
-  return exact === collapse(blockText(block)).trim();
+  if (block.kind === "table") return false;
+  const text = block.kind === "heading" ? block.source.replace(/^#{1,6}[ \t]+/, "") : block.source;
+  return isPlainSource(text) && exact === collapse(text).trim();
 }
 
 /** Source whose text shows as written: no Markdown character and no line-start mark. */

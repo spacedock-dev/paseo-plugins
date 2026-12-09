@@ -117,10 +117,14 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(block, "The second one follows it.")).toBe(false);
   });
 
-  it("is false for a quote of one table row", () => {
+  it("always keeps a table's quote", () => {
     const [block] = splitBlocks("| Name | Value |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |");
     expect(block.kind).toBe("table");
     expect(quoteIsWholeBlock(block, "alpha 1")).toBe(false);
+    expect(quoteIsWholeBlock(block, "Name Value")).toBe(false);
+    const [linked] = splitBlocks("| [Overview](two words) |\n| --- |");
+    expect(linked.kind).toBe("table");
+    expect(quoteIsWholeBlock(linked, "Overview")).toBe(false);
   });
 
   it("compares a code or diagram body exactly, keeping its spaces and line breaks", () => {
@@ -142,10 +146,14 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(code, "run()\n")).toBe(false);
   });
 
-  it("compares a heading with the text the panel draws for it", () => {
-    const [heading] = splitBlocks("# R&D &amp; QA");
-    expect(heading.kind).toBe("heading");
-    expect(quoteIsWholeBlock(heading, defaultQuote(heading))).toBe(true);
+  it("hides a plain heading's quote only", () => {
+    const [plain] = splitBlocks("# Plain heading");
+    expect(plain.kind).toBe("heading");
+    expect(quoteIsWholeBlock(plain, "Plain heading")).toBe(true);
+    const [link] = splitBlocks("# [Overview](two words)");
+    expect(quoteIsWholeBlock(link, "Overview")).toBe(false);
+    const [entities] = splitBlocks("# R&D &amp; QA");
+    expect(quoteIsWholeBlock(entities, defaultQuote(entities))).toBe(false);
   });
 
   it("keeps the quote on a Setext heading", () => {
