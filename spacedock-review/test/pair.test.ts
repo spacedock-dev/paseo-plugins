@@ -14,6 +14,7 @@ import {
   timerStep,
 } from "../client/pair-view";
 import { credentialPath, escapeOrigin, loadCredential } from "../server/credential";
+import { processStart } from "../server/lock";
 import { linkFits, PAIR_TIMING, PAIR_TUPLE, PairError, PairSessions } from "../server/pair";
 import { flushPairCards, PAIR_TOOL_TEXT, pairTool } from "../server/pair-tool";
 import { pairCardSchema, type PairOverview, type PairView } from "../shared/pair";
@@ -372,7 +373,7 @@ describe("fix round 1: private folders, the cross-process lock, the deadline and
     await mkdir(lockDir(), { recursive: true, mode: 0o700 });
     await chmod(pairingDir(), 0o700);
     await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
-    await writeFile(join(lockDir(), "owner"), `${process.pid} other`);
+    await writeFile(join(lockDir(), "owner"), JSON.stringify({ token: "other", pid: process.pid, start: await processStart(process.pid) }));
     const { sessionId } = await sessions.start(ORIGIN);
     const view = await watch(sessionId).until(is("uncertain"));
     expect(view.notice).toMatch(/Another Paseo on this computer/);
@@ -387,7 +388,7 @@ describe("fix round 1: private folders, the cross-process lock, the deadline and
     await mkdir(lockDir(), { recursive: true, mode: 0o700 });
     await chmod(pairingDir(), 0o700);
     await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
-    await writeFile(join(lockDir(), "owner"), `${dead} other`);
+    await writeFile(join(lockDir(), "owner"), JSON.stringify({ token: "other", pid: dead, start: null }));
     await startWaiting();
   });
 
@@ -432,6 +433,35 @@ describe("fix round 1: private folders, the cross-process lock, the deadline and
     await watch(next).until(is("waiting"));
     const keys = mock.calls("POST /api/pair/intent").map((c) => String(c.headers["idempotency-key"]));
     expect(new Set(keys)).toEqual(new Set([saved.key]));
+  });
+});
+
+describe("fix round 2: a Retry-After holds across calls and restarts", () => {
+  it("saves the wait with the request; a restarted plugin sends nothing before it", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) =>
+      n === 1 ? { status: 429, body: { error: "slow_down" }, headers: { "retry-after": "300" } } : undefined,
+    );
+    PAIR_TIMING.createWindowMs = 0;
+    const { sessionId } = await sessions.start(ORIGIN);
+    await watch(sessionId).until(is("refused"));
+    const saved = JSON.parse(await readFile(recordFile(), "utf8")) as { retryNotBefore: number };
+    expect(saved.retryNotBefore).toBeGreaterThan(Date.now());
+    await lockGone();
+    // A new plugin process (same state folder) right away: refused again, with no request sent.
+    const restarted = new PairSessions();
+    try {
+      const { sessionId: again } = await restarted.start(ORIGIN);
+      await watch(again, ORIGIN, restarted).until(is("refused"));
+      expect(mock.calls("POST /api/pair/intent")).toHaveLength(1);
+      await lockGone();
+      // Once the saved time has passed, the same request is sent again.
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, saved.retryNotBefore - Date.now()) + 20));
+      const { sessionId: later } = await restarted.start(ORIGIN);
+      await watch(later, ORIGIN, restarted).until(is("waiting"));
+      expect(mock.calls("POST /api/pair/intent")).toHaveLength(2);
+    } finally {
+      restarted.dispose();
+    }
   });
 });
 

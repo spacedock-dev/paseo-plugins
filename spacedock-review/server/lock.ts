@@ -1,8 +1,17 @@
 // The plugin's private folders and a lock that holds across processes (two Paseo daemons on one computer).
 // A private folder is used only when it is a real folder (not a symbolic link) of this user with mode 700,
 // so nothing the plugin writes or deletes there can land in another folder, such as rr's credentials.
+//
+// The lock is a folder made by renaming a fully written temporary folder into place, so it always holds its
+// owner record (a random token, the pid, and on Linux the process start time). It is taken over only when
+// that owner process is gone, whatever the lock's age, and taken over or released by renaming it to a unique
+// tombstone and checking the tombstone is the one judged; a lock path is never removed directly.
+//
+// Residual risk: where /proc is not available (macOS), a dead owner's pid reused by an unrelated process makes
+// its lock look alive, so it waits until that process ends; a lock folder on storage shared with another
+// computer cannot be judged from here at all.
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export class PrivateDirError extends Error {}
@@ -39,10 +48,19 @@ export async function privateDir(root: string, dir: string = root): Promise<stri
   return dir;
 }
 
-/** How long a lock may go without its holder touching it before another process may take it. */
-export const LOCK_TIMING = { staleMs: 120_000, heartbeatMs: 20_000 };
+/** The start time of process `pid` (clock ticks since boot, from /proc), or null where it cannot be read. */
+export async function processStart(pid: number): Promise<string | null> {
+  try {
+    const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+    // Fields after the command name, which is in parentheses and may hold spaces: starttime is field 22.
+    const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return rest[19] ?? null;
+  } catch {
+    return null;
+  }
+}
 
-function alive(pid: number): boolean {
+function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -51,51 +69,85 @@ function alive(pid: number): boolean {
   }
 }
 
+interface Owner {
+  token: string;
+  pid: number;
+  start: string | null;
+}
+
+function ownerOf(raw: string): Owner | null {
+  try {
+    const o = JSON.parse(raw) as Partial<Owner>;
+    if (typeof o.token !== "string" || typeof o.pid !== "number" || !Number.isInteger(o.pid) || o.pid <= 0) return null;
+    return { token: o.token, pid: o.pid, start: typeof o.start === "string" ? o.start : null };
+  } catch {
+    return null;
+  }
+}
+
+/** True while the lock's owner process runs: same pid and, where readable, the same start time. */
+async function ownerAlive(owner: Owner): Promise<boolean> {
+  if (!pidAlive(owner.pid)) return false;
+  if (owner.start === null) return true;
+  const now = await processStart(owner.pid);
+  return now === null || now === owner.start;
+}
+
+const readOwner = (lock: string) => readFile(join(lock, "owner"), "utf8");
+
 /**
- * Takes the lock `name` in the private folder `dir`: a folder made with mkdir, which only one process can
- * create. It holds the owner's pid and is touched while held. A lock whose owner is gone, or that has not been
- * touched for `staleMs`, is stale and is taken over. Returns the release function; throws LockBusy otherwise.
+ * Moves `lock` aside to a unique tombstone and removes it only when the tombstone's owner record is exactly
+ * `expected` (the one judged stale, or our own). Otherwise the tombstone is put back. True when removed.
+ */
+async function removeIfOwner(dir: string, lock: string, expected: string): Promise<boolean> {
+  const tomb = join(dir, `.tomb-${randomBytes(8).toString("hex")}`);
+  try {
+    await rename(lock, tomb);
+  } catch {
+    return false;
+  }
+  const found = await readOwner(tomb).catch(() => null);
+  if (found === expected) {
+    await rm(tomb, { recursive: true, force: true });
+    return true;
+  }
+  // Someone else's lock was moved: put it back (if a third holder took the path meanwhile, leave it aside).
+  await rename(tomb, lock).catch(() => {});
+  return false;
+}
+
+/**
+ * Takes the lock `name` in the private folder `dir`. Returns the release function; throws LockBusy while a
+ * live owner holds it. A lock whose owner process is gone is taken over.
  */
 export async function acquireLock(dir: string, name: string): Promise<() => Promise<void>> {
   await checkPrivateDir(dir);
   const lock = join(dir, `${name}.lock`);
-  const token = randomBytes(8).toString("hex");
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const mine = JSON.stringify({ token: randomBytes(16).toString("hex"), pid: process.pid, start: await processStart(process.pid) });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    // Written in full first, then renamed into place: the lock never exists without its owner record.
+    const staging = join(dir, `.new-${randomBytes(8).toString("hex")}`);
+    await mkdir(staging, { mode: 0o700 });
+    await writeFile(join(staging, "owner"), mine, { mode: 0o600 });
     try {
-      await mkdir(lock, { mode: 0o700 });
+      await rename(staging, lock);
+      return async () => {
+        await removeIfOwner(dir, lock, mine);
+      };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let stale = false;
-      try {
-        const info = await lstat(lock);
-        if (info.isSymbolicLink() || !info.isDirectory()) throw new LockBusy("The lock is not a folder.");
-        const owner = (await readFile(join(lock, "owner"), "utf8").catch(() => "")).split(" ");
-        const pid = Number(owner[0]);
-        const age = Date.now() - info.mtimeMs;
-        stale = (Number.isInteger(pid) && pid > 0 && !alive(pid)) || age > LOCK_TIMING.staleMs;
-      } catch (inner) {
-        if (inner instanceof LockBusy) throw inner;
-        stale = false;
-      }
-      if (!stale || attempt > 0) throw new LockBusy("Another Paseo on this computer is doing this now.");
-      await rm(lock, { recursive: true, force: true });
-      continue;
+      await rm(staging, { recursive: true, force: true });
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "ENOTDIR" && code !== "EISDIR") throw error;
     }
-    await writeFile(join(lock, "owner"), `${process.pid} ${token}`, { mode: 0o600 });
-    const heartbeat = setInterval(() => {
-      const now = new Date();
-      void utimes(lock, now, now).catch(() => {});
-    }, LOCK_TIMING.heartbeatMs);
-    heartbeat.unref?.();
-    let released = false;
-    return async () => {
-      if (released) return;
-      released = true;
-      clearInterval(heartbeat);
-      // Only our own lock is removed: a takeover after we went stale is left alone.
-      const owner = await readFile(join(lock, "owner"), "utf8").catch(() => "");
-      if (owner === `${process.pid} ${token}`) await rm(lock, { recursive: true, force: true });
-    };
+    const info = await lstat(lock).catch(() => null);
+    if (!info) continue;
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new LockBusy("The lock is not a folder.");
+    const raw = await readOwner(lock).catch(() => null);
+    if (raw === null) throw new LockBusy("Another Paseo on this computer is doing this now.");
+    const owner = ownerOf(raw);
+    // A live owner keeps its lock, however old. Only an owner that is gone (or a record no process wrote) is stale.
+    if (owner && (await ownerAlive(owner))) throw new LockBusy("Another Paseo on this computer is doing this now.");
+    await removeIfOwner(dir, lock, raw);
   }
   throw new LockBusy("Another Paseo on this computer is doing this now.");
 }

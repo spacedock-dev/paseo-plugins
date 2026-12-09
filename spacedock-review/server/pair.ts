@@ -91,6 +91,8 @@ interface PairRecord {
   tuple: typeof PAIR_TUPLE;
   key: string;
   createdAt: number;
+  /** Set from a Retry-After before waiting it out: no create request is sent before this time (ms since 1970). */
+  retryNotBefore?: number;
   intent?: { handle: string; uri: string; code: string; expiresAt: number; interval: number };
 }
 
@@ -116,6 +118,7 @@ function isRecord(origin: string, raw: unknown): raw is PairRecord {
     /^[A-Za-z0-9_-]{43}$/.test(raw.key) &&
     typeof raw.credentialHash === "string" &&
     typeof raw.createdAt === "number" &&
+    (raw.retryNotBefore === undefined || typeof raw.retryNotBefore === "number") &&
     isObject(raw.tuple)
   );
 }
@@ -585,8 +588,24 @@ export class PairSessions {
   private async createIntent(session: Session, credential: DeviceCredential, metadata: Metadata, record: PairRecord): Promise<void> {
     const { origin } = session;
     let backoff = 5;
+    const windowEnd = record.createdAt + PAIR_TIMING.createWindowMs * PAIR_TIMING.scale;
+    const refuseUntil = (at: number) =>
+      this.update(session, {
+        state: "refused",
+        retryAt: new Date(Number.isFinite(at) && at <= MAX_DATE_MS ? at : MAX_DATE_MS).toISOString(),
+      });
     for (;;) {
       this.guard(session);
+      // A wait the service asked for holds across calls and restarts: nothing is sent before it ends.
+      const notBefore = record.retryNotBefore ?? 0;
+      if (Date.now() < notBefore) {
+        if (notBefore > windowEnd) {
+          refuseUntil(notBefore);
+          return;
+        }
+        await this.wait(session, (notBefore - Date.now()) / 1000 / PAIR_TIMING.scale);
+        continue;
+      }
       let reply: ApiReply | null = null;
       try {
         reply = await apiCall(`${origin}/api/pair/intent`, {
@@ -626,15 +645,17 @@ export class PairSessions {
       }
       // A Retry-After is honoured in full, never shortened; without one, back off from 5 s up to 60 s.
       const wait = reply?.retryAfter != null ? reply.retryAfter : Math.min(Math.max(backoff, 5), PAIR_TIMING.maxBackoffMs / 1000);
-      if (Date.now() + wait * 1000 * PAIR_TIMING.scale > record.createdAt + PAIR_TIMING.createWindowMs * PAIR_TIMING.scale) {
+      if (reply?.retryAfter != null) {
+        // Saved before waiting, so a stop, a restart or another Paseo still keeps to the service's wait.
+        const at = Date.now() + reply.retryAfter * 1000 * PAIR_TIMING.scale;
+        record.retryNotBefore = Number.isFinite(at) ? Math.min(at, MAX_DATE_MS) : MAX_DATE_MS;
+        await saveRecord(record);
+      }
+      if (Date.now() + wait * 1000 * PAIR_TIMING.scale > windowEnd) {
         // Out of time before the service's wait is over: stop, keeping the saved request and key, so the next
         // try (after the wait) resends the same request rather than a new one.
         if (reply?.status === 429 && reply.retryAfter !== null) {
-          const at = Date.now() + reply.retryAfter * 1000;
-          this.update(session, {
-            state: "refused",
-            retryAt: new Date(Number.isFinite(at) && at <= MAX_DATE_MS ? at : MAX_DATE_MS).toISOString(),
-          });
+          refuseUntil(Date.now() + reply.retryAfter * 1000);
         } else {
           // Create may have succeeded with its answer lost: keep the record for an explicit resume.
           this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
