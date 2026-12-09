@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// API check: the committed server/generated/review-api.d.ts is exactly what the generator makes from
+// API check: the committed shared/generated/review-api.d.ts is exactly what the generator makes from
 // openapi/review-api.json, and no source file spells a Review service path by hand: paths live in
 // shared/review-paths.ts, where each use is checked against the generated types.
 import { execFileSync } from "node:child_process";
@@ -14,7 +14,7 @@ const root = resolve(process.argv[2] ?? here);
 const problems = [];
 
 const SPEC = "openapi/review-api.json";
-const GENERATED = "server/generated/review-api.d.ts";
+const GENERATED = "shared/generated/review-api.d.ts";
 const PATHS_MODULE = "shared/review-paths.ts";
 
 // ------------------------------------------------------------------ generated file

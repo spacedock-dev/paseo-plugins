@@ -26,7 +26,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "check": "node scripts/check-plugin.mjs",
-    "gen:api": "openapi-typescript openapi/review-api.json -o server/generated/review-api.d.ts",
+    "gen:api": "openapi-typescript openapi/review-api.json -o shared/generated/review-api.d.ts",
     "check:api": "node scripts/check-api.mjs",
     "ci": "npm run typecheck && npm run lint && npm run test && npm run check && npm run check:api"
   },

@@ -1,10 +1,10 @@
 // The Review service's paths and reply shapes, as its OpenAPI document gives them. The types come from
-// server/generated/review-api.d.ts (`npm run gen:api`, from openapi/review-api.json); this file is the only
+// shared/generated/review-api.d.ts (`npm run gen:api`, from openapi/review-api.json); this file is the only
 // one that spells a service path. Each use names the method and the path, and both are checked against the
 // generated `paths`: a path or method the document no longer has, a renamed path parameter, or a reply field
 // that was renamed or retyped fails `tsc` at the call that uses it. Nothing here adds behaviour: the helpers
 // only join strings.
-import type { paths } from "../server/generated/review-api";
+import type { paths } from "./generated/review-api";
 
 /** The service paths the plugin uses. Spelled once, here. */
 export const PATHS = {

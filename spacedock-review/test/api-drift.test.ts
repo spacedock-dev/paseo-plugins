@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const SPEC = join(root, "openapi/review-api.json");
-const GENERATED = join(root, "server/generated/review-api.d.ts");
+const GENERATED = join(root, "shared/generated/review-api.d.ts");
 
 // OpenAPI documents are loosely shaped JSON; the cases below reach into one by key.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -269,13 +269,13 @@ describe("check-api", () => {
   }, 60_000);
 
   it("fails when the committed types are stale", async () => {
-    const file = join(copy, "server/generated/review-api.d.ts");
+    const file = join(copy, "shared/generated/review-api.d.ts");
     const committed = await readFile(file, "utf8");
     await writeFile(file, committed.replace("bound: boolean;", "bound: string;"));
     const { code, output } = await checkApi();
     await writeFile(file, committed);
     expect(code).toBe(1);
-    expect(output).toContain("server/generated/review-api.d.ts differs from what openapi/review-api.json generates");
+    expect(output).toContain("shared/generated/review-api.d.ts differs from what openapi/review-api.json generates");
   }, 60_000);
 
   it("fails when the pinned document changed and the types were not regenerated", async () => {
