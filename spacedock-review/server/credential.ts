@@ -5,7 +5,8 @@
 // installed with a no-clobber hard link. The secret is never logged, returned to a client or put in an
 // error message.
 import { createHash, randomBytes } from "node:crypto";
-import { link, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { link, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { rrCredentialDir } from "./relay";
 
@@ -87,27 +88,55 @@ export function base32(bytes: Uint8Array): string {
 }
 
 /**
+ * The bytes of the private file at `file`, or null when there is none. The file is opened without following a
+ * symbolic link (O_NOFOLLOW) and checked on that same descriptor (a regular file of this user, mode 600)
+ * before it is read from it, so nothing swapped in between a check and the read is ever read.
+ */
+export async function readPrivateFile(file: string): Promise<Buffer | null> {
+  let handle;
+  try {
+    // O_NONBLOCK: a FIFO put in its place cannot hang the open.
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    if (code === "ELOOP" || code === "EMLINK") throw new CredentialError("The credential is not a regular file.");
+    throw new CredentialError("The credential file cannot be read.");
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new CredentialError("The credential is not a regular file.");
+    if (uid() !== -1 && info.uid !== uid()) throw new CredentialError("The credential file belongs to another user.");
+    if ((info.mode & 0o777) !== 0o600) throw new CredentialError("The credential file is not private (mode 600).");
+    if (info.size > 4096) throw new CredentialError("The credential file is not valid.");
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * The credential for `origin`, checked as /pair.md requires; null when there is none. A file that is there
  * but unsafe or malformed throws CredentialError and is left as it is.
  */
 export async function loadCredential(origin: string): Promise<DeviceCredential | null> {
   const file = credentialPath(origin);
-  let info;
+  let exists = true;
   try {
-    info = await lstat(file);
+    await lstat(file);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new CredentialError("The credential file cannot be read.");
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") exists = false;
+    else throw new CredentialError("The credential file cannot be read.");
   }
+  if (!exists) return null;
   await checkDir(rrCredentialDir()).catch((error: unknown) => {
     throw error instanceof CredentialError ? error : new CredentialError("The credential folder cannot be read.");
   });
-  if (info.isSymbolicLink() || !info.isFile()) throw new CredentialError("The credential is not a regular file.");
-  if (uid() !== -1 && info.uid !== uid()) throw new CredentialError("The credential file belongs to another user.");
-  if ((info.mode & 0o777) !== 0o600) throw new CredentialError("The credential file is not private (mode 600).");
+  const bytes = await readPrivateFile(file);
+  if (!bytes) return null;
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(file, "utf8"));
+    raw = JSON.parse(bytes.toString("utf8"));
   } catch {
     throw new CredentialError("The credential file is not valid.");
   }
@@ -121,7 +150,9 @@ export async function loadCredential(origin: string): Promise<DeviceCredential |
 
 /** SHA-256 of the credential file's bytes, to tell later whether a pairing record still fits it. */
 export async function credentialHash(origin: string): Promise<string> {
-  return createHash("sha256").update(await readFile(credentialPath(origin))).digest("hex");
+  const bytes = await readPrivateFile(credentialPath(origin));
+  if (!bytes) throw new CredentialError("The credential file is gone.");
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 /**

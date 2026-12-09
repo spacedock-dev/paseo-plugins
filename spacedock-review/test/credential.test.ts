@@ -1,5 +1,6 @@
 // The device credential the plugin shares with rr: path, file rules, and creation by the service's rules.
 // Every credential here is made up or created inside a temporary XDG_STATE_HOME.
+import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,7 @@ import {
   ensureCredential,
   escapeOrigin,
   loadCredential,
+  readPrivateFile,
 } from "../server/credential";
 import { parseStrict } from "../server/strict-json";
 import { rrDir, tempState } from "./helpers";
@@ -100,6 +102,26 @@ describe("loadCredential", () => {
     expect(await readFile(file, "utf8")).toBe(body);
     await expect(ensureCredential(ORIGIN)).rejects.toBeInstanceOf(CredentialError);
     expect(await readFile(file, "utf8")).toBe(body);
+  });
+
+  it("reads through one descriptor opened without following links: a symlink to a valid private file is refused", async () => {
+    await mkdir(rrDir(state.dir), { recursive: true, mode: 0o700 });
+    await chmod(rrDir(state.dir), 0o700);
+    const real = join(state.dir, "valid.json");
+    await writeFile(real, JSON.stringify(VALID), { mode: 0o600 });
+    await chmod(real, 0o600);
+    await symlink(real, credentialPath(ORIGIN));
+    // A check by path then a read by path would accept this; O_NOFOLLOW refuses it at open.
+    await expect(readPrivateFile(credentialPath(ORIGIN))).rejects.toThrow("not a regular file");
+    await expect(loadCredential(ORIGIN)).rejects.toThrow("not a regular file");
+    expect(await readPrivateFile(real)).toEqual(Buffer.from(JSON.stringify(VALID)));
+  });
+
+  it("refuses a FIFO in the credential's place without hanging", async () => {
+    await mkdir(rrDir(state.dir), { recursive: true, mode: 0o700 });
+    await chmod(rrDir(state.dir), 0o700);
+    execFileSync("mkfifo", ["-m", "600", credentialPath(ORIGIN)]);
+    await expect(loadCredential(ORIGIN)).rejects.toThrow("not a regular file");
   });
 
   it("refuses a symlink", async () => {
