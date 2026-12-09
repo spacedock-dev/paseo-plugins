@@ -634,6 +634,35 @@ const pathCases: Case[] = [
     reported: ["server/p67.ts:4"],
   },
   {
+    name: "a template part over several lines: a later route spelled with an escape is on its own line",
+    files: {
+      "server/p68.ts": lines(MARK, "export const text = `see /r/example", "  and then", "  /\\x61pi/cards`;"),
+    },
+    reported: ["server/p68.ts:4"],
+  },
+  {
+    name: "a template part over several lines: a route that starts on its last line and ends in the next operand",
+    files: {
+      "server/p69.ts": lines(MARK, "export const text = `see /r/example", "  and then", '  /ap` + "i/cards";'),
+    },
+    reported: ["server/p69.ts:4"],
+  },
+  {
+    name: "escapes before a route do not move its line: a line continuation, a code point, a split after an escape",
+    files: {
+      "server/p70.ts": lines(
+        MARK,
+        'export const a = "see /r/example \\',
+        '\\u{1F600} \\x41\\101 /api/cards";',
+        MARK,
+        "export const b = `see /r/example",
+        "  \\u{1F600}\\",
+        '  /a` + "pi/cards";',
+      ),
+    },
+    reported: ["server/p70.ts:3", "server/p70.ts:7"],
+  },
+  {
     name: "a segment anywhere in a path, and in a sentence",
     files: {
       "server/p60.ts": lines(

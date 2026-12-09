@@ -199,6 +199,56 @@ function written(piece, sourceFile) {
   return { from: piece.getStart(sourceFile) + 1, to: piece.end - closing };
 }
 
+const ESCAPES = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+
+/**
+ * For a piece of text as the source spells it, where each character of its value is written: `starts[i]` is
+ * the offset in `source` at which character `i` of the value starts. An escape is one or two characters of the
+ * value, written where the escape starts. Null when what this reads is not `value`, so nothing is mapped wrongly.
+ */
+function startsIn(source, value, isTemplate) {
+  const starts = [];
+  let read = "";
+  const add = (text, at) => {
+    read += text;
+    for (let unit = 0; unit < text.length; unit += 1) starts.push(at);
+  };
+  for (let at = 0; at < source.length; ) {
+    const character = source[at];
+    if (isTemplate && character === "\r") {
+      // A line end in a template is one "\n", however the file ends its lines.
+      add("\n", at);
+      at += source[at + 1] === "\n" ? 2 : 1;
+    } else if (character !== "\\") {
+      add(character, at);
+      at += 1;
+    } else {
+      const rest = source.slice(at + 1);
+      const coded = /^(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]+)\})/.exec(rest);
+      const octal = /^(?:[0-3][0-7]{0,2}|[4-7][0-7]?)/.exec(rest);
+      const lineEnd = /^(?:\r\n|[\n\r\u2028\u2029])/.exec(rest);
+      if (coded) {
+        const point = parseInt(coded[1] ?? coded[2] ?? coded[3], 16);
+        if (point > 0x10ffff) return null;
+        add(String.fromCodePoint(point), at);
+        at += 1 + coded[0].length;
+      } else if (octal) {
+        add(String.fromCharCode(parseInt(octal[0], 8)), at);
+        at += 1 + octal[0].length;
+      } else if (lineEnd) {
+        at += 1 + lineEnd[0].length;
+      } else if (rest === "") {
+        return null;
+      } else {
+        const next = String.fromCodePoint(rest.codePointAt(0));
+        add(ESCAPES[next] ?? next, at);
+        at += 1 + next.length;
+      }
+    }
+  }
+  return read === value ? starts : null;
+}
+
 for (const file of scanned) {
   const sourceFile = program.getSourceFile(join(root, file));
   const lineAt = (position) => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
@@ -211,16 +261,29 @@ for (const file of scanned) {
     if (HAND_PATH.test(line)) found.add(index + 1);
   });
 
+  /**
+   * The source line on which character `offset` of the value of `node` is written. For a piece of text that is
+   * the line of that character itself, escapes and line ends counted as the source has them; for a name or any
+   * other part, the line it starts on. A piece this cannot read character by character gives every line it is on.
+   */
+  const linesOf = (node, offset) => {
+    if (!isPiece(node)) return [lineAt(node.getStart(sourceFile))];
+    const { from, to } = written(node, sourceFile);
+    const source = sourceFile.text.slice(from, to);
+    const starts = ts.isJsxText(node) ? undefined : startsIn(source, node.text, !ts.isStringLiteral(node));
+    if (ts.isJsxText(node) && source === node.text) return [lineAt(from + offset)];
+    if (starts) return [lineAt(from + starts[offset])];
+    const every = [];
+    for (let line = lineAt(from); line <= lineAt(to); line += 1) every.push(line);
+    return every;
+  };
+
   const visit = (node) => {
-    // 2. A piece of text: each segment in it, on the line it is written on. Where the source spells the text
-    // another way (an escape), the line the piece starts on.
-    if (isPiece(node) && segmentsIn(node.text).length) {
-      const { from, to } = written(node, sourceFile);
-      const inSource = segmentsIn(sourceFile.text.slice(from, to));
-      for (const { index } of inSource.length ? inSource : [{ index: 0 }]) found.add(lineAt(from + index));
+    // 2. A piece of text: each segment in it.
+    if (isPiece(node)) {
+      for (const { index } of segmentsIn(node.text)) linesOf(node, index).forEach((line) => found.add(line));
     }
-    // 3. A `+` chain or template as a whole: each segment that no single piece of it holds, on the line of
-    // the part it starts in.
+    // 3. A `+` chain or template as a whole: each segment that no single piece of it holds, where it starts.
     if (isBuilt(node) && !isPartOfBuilt(node)) {
       const parts = partsOf(node);
       for (const { index, end } of segmentsIn(parts.map((part) => part.text).join(""))) {
@@ -228,7 +291,7 @@ for (const file of scanned) {
         const part = parts.find((each) => (start += each.text.length) > index);
         // A piece reports the segments it holds by itself (2); a piece that is only the name holds none.
         const inOnePiece = part.piece && end <= start && end - index !== part.text.length;
-        if (!inOnePiece) found.add(lineAt(ts.isJsxText(part.node) ? part.node.pos : part.node.getStart(sourceFile)));
+        if (!inOnePiece) linesOf(part.node, index - (start - part.text.length)).forEach((line) => found.add(line));
       }
     }
     ts.forEachChild(node, visit);
