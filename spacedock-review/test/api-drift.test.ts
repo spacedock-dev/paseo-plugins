@@ -389,23 +389,25 @@ describe("check-api", () => {
   }, 60_000);
 });
 
-// check-api lets a Review service path into code only through PATHS in shared/review-paths.ts. Each case below
-// is one way to write such a path by hand, or one thing that only looks like it. All of them are written into
-// one copy of the package, the script runs on it once, and each case names the lines the script must report
-// in its files: none for a case that is allowed. They run here, after the other test files, because the script
-// spawns the type generator.
+// check-api refuses a Review route segment (`api/`, `.well-known/`, `r/`) in any text of the code outside
+// shared/review-paths.ts, however the text is used; text that is not a route is marked `// check-api: not-a-route`.
+// Each case below is written into one copy of the package, the script runs on it once, and each case names the
+// lines the script must report in its files: none for a case that passes. The cases under "not found" are routes
+// the rule does not find, kept here so that what the rule leaves out is written down. They run in this file,
+// after the other test files, because the script spawns the type generator.
 interface Case {
   name: string;
   /** The files of the case, by path in the package. */
   files: Record<string, string>;
-  /** What the script must report: `file:line` for each. Empty when the case is allowed. */
+  /** What the script must report: `file:line` for each. Empty when the case passes. */
   reported: string[];
 }
 
 const lines = (...source: string[]) => `${source.join("\n")}\n`;
+const MARK = "// check-api: not-a-route";
 
 const pathCases: Case[] = [
-  // ---------------------------------------------------------------- written by hand
+  // ---------------------------------------------------------------- refused
   {
     name: "a whole address given to new URL",
     files: { "server/p01.ts": lines('export const url = new URL("https://review.spacedock.md/api/briefings");') },
@@ -417,7 +419,7 @@ const pathCases: Case[] = [
     reported: ["client/p02.ts:1"],
   },
   {
-    name: "a whole address whose pathname only becomes a service path once resolved",
+    name: "a whole address with ../ before the segment",
     files: { "server/p03.ts": lines('export const url = "https://review.spacedock.md/v1/../api/briefings";') },
     reported: ["server/p03.ts:1"],
   },
@@ -432,7 +434,7 @@ const pathCases: Case[] = [
     reported: ["server/p05.ts:1"],
   },
   {
-    name: "a template whose path is itself split by a constant",
+    name: "a template whose segment is a constant",
     files: {
       "server/p06.ts": lines('const AREA = "api";', "export const url = (origin: string) => `${origin}/${AREA}/briefings`;"),
     },
@@ -471,16 +473,6 @@ const pathCases: Case[] = [
     reported: ["shared/p11.ts:1"],
   },
   {
-    name: "a path joined from a list",
-    files: { "server/p12.ts": lines('export const path = ["", "api", "briefings"].join("/");') },
-    reported: ["server/p12.ts:1"],
-  },
-  {
-    name: "a path made with concat()",
-    files: { "server/p13.ts": lines('export const path = "/ap".concat("i/", "briefings");') },
-    reported: ["server/p13.ts:1"],
-  },
-  {
     name: "new URL with a base: a path from the root",
     files: { "server/p14.ts": lines('export const url = (origin: string) => new URL("/api/briefings", origin);') },
     reported: ["server/p14.ts:1"],
@@ -496,11 +488,11 @@ const pathCases: Case[] = [
     reported: ["server/p16.ts:1"],
   },
   {
-    name: "new URL with a base: the path in a constant",
+    name: "new URL with a base: the path in a constant, reported where it is written",
     files: {
       "server/p17.ts": lines('const LIST = "api/briefings";', "export const url = (origin: string) => new URL(LIST, origin);"),
     },
-    reported: ["server/p17.ts:2"],
+    reported: ["server/p17.ts:1"],
   },
   {
     name: "fetch with a string",
@@ -520,7 +512,7 @@ const pathCases: Case[] = [
         "export const read = (http: { fetch(url: string): Promise<unknown> }) => http.fetch(METADATA);",
       ),
     },
-    reported: ["server/p20.ts:2"],
+    reported: ["server/p20.ts:1"],
   },
   {
     name: "a path in a JSX attribute",
@@ -533,28 +525,28 @@ const pathCases: Case[] = [
     reported: ["server/p22.ts:2"],
   },
   {
-    name: "an address with a space in it, where it is used as one",
-    files: { "server/p24.ts": lines('export const url = (origin: string) => new URL("api/briefings?q=a b", origin);') },
-    reported: ["server/p24.ts:1"],
-  },
-  {
     name: "two paths in one file, each on its own line",
     files: {
       "server/p23.ts": lines("// The paths this file used to spell.", 'export const a = "/api/briefing";', "", "export const b = (origin: string) => `${origin}/r/x`;"),
     },
     reported: ["server/p23.ts:2", "server/p23.ts:4"],
   },
-
-  // ---------------------------------------------------------------- used as an address
   {
-    name: "new Request with a whole address that has a space in it",
-    files: { "server/p30.ts": lines('export const request = new Request("https://h/api/briefings?q=a b");') },
-    reported: ["server/p30.ts:1"],
+    name: "a path on a later line of a template",
+    files: { "server/p25.ts": lines("export const text = (origin: string) => `", "  ${origin}", "  /api/briefings`;") },
+    reported: ["server/p25.ts:3"],
   },
   {
-    name: "fetch of a new Request built from a template with a space in it",
-    files: { "server/p31.ts": lines("export const list = (origin: string) => fetch(new Request(`${origin}/api/briefings?q=a b`));") },
-    reported: ["server/p31.ts:1"],
+    name: "an address with a space in it",
+    files: {
+      "server/p30.ts": lines(
+        'export const a = (origin: string) => new URL("api/briefings?q=a b", origin);',
+        'export const b = new Request("https://h/api/briefings?q=a b");',
+        "export const c = (origin: string) => fetch(new Request(`${origin}/api/briefings?q=a b`));",
+        'export const d = () => Response.redirect("api/briefings?q=a b", 302);',
+      ),
+    },
+    reported: ["server/p30.ts:1", "server/p30.ts:2", "server/p30.ts:3", "server/p30.ts:4"],
   },
   {
     name: "a redirect to a Location with a space in it",
@@ -564,90 +556,171 @@ const pathCases: Case[] = [
     reported: ["server/p32.ts:2"],
   },
   {
-    name: "a Location header set by name",
-    files: { "server/p33.ts": lines('export const move = (headers: Headers) => headers.set("location", "r/a b");') },
-    reported: ["server/p33.ts:1"],
-  },
-  {
-    name: "a redirect() target",
-    files: { "server/p34.ts": lines('export const moved = () => Response.redirect("api/briefings?q=a b", 302);') },
-    reported: ["server/p34.ts:1"],
-  },
-  {
-    name: "an assignment to .pathname, which adds the leading slash",
-    files: { "server/p35.ts": lines("export function point(url: URL) {", '  url.pathname = "api/cards";', "}") },
-    reported: ["server/p35.ts:2"],
-  },
-  {
-    name: "an assignment to .href",
-    files: { "client/p36.ts": lines("export function go(place: { href: string }) {", '  place.href = "r/abc def";', "}") },
-    reported: ["client/p36.ts:2"],
-  },
-  {
-    name: "an address the URL standard reads as a service path: tabs dropped, ends trimmed, backslashes",
+    name: "a Location header named in brackets, and one given by shorthand",
     files: {
-      "server/p37.ts": lines(
-        'export const a = (origin: string) => new URL("/ap\\ti/cards", origin);',
-        'export const b = (origin: string) => new URL("  api/cards", origin);',
-        'export const c = (origin: string) => new URL("\\\\api\\\\cards", origin);',
+      "server/p33.ts": lines(
+        'export const a = () => new Response(null, { status: 302, headers: { ["Location"]: "/r/a b" } });',
+        'const Location = "/r/a b";',
+        "export const b = () => new Response(null, { status: 302, headers: { Location } });",
+        'export const c = (headers: Headers) => headers.set("location", "r/a b");',
       ),
     },
-    reported: ["server/p37.ts:1", "server/p37.ts:2", "server/p37.ts:3"],
+    reported: ["server/p33.ts:1", "server/p33.ts:2", "server/p33.ts:4"],
+  },
+  {
+    name: "an assignment to .pathname or .href",
+    files: {
+      "server/p35.ts": lines("export function point(url: URL, place: { href: string }) {", '  url.pathname = "api/cards";', '  place.href = "r/abc def";', "}"),
+    },
+    reported: ["server/p35.ts:2", "server/p35.ts:3"],
+  },
+  {
+    name: "a fetch whose path leaves a folder with ../ and has a space in it",
+    files: { "server/p38.ts": lines("export const get = (origin: string) => fetch(`${origin}/assets/../api/briefings?q=a b`);") },
+    reported: ["server/p38.ts:1"],
+  },
+  {
+    name: "an address given to a helper that fetches it",
+    files: {
+      "server/p39.ts": lines('const load = (path: string) => fetch(new URL(path, "https://h/"));', 'export const list = () => load("/api/briefings?q=a b");'),
+    },
+    reported: ["server/p39.ts:2"],
+  },
+  {
+    name: "a literal /api/ followed by eleven two-way choices",
+    files: {
+      "server/p45.ts": lines(
+        "export const path = (f: boolean[]) =>",
+        '  "/api/" +',
+        ...Array.from({ length: 11 }, (_, index) => `  (f[${index}] ? "a" : "b") +`),
+        '  "";',
+      ),
+    },
+    reported: ["server/p45.ts:2"],
+  },
+  {
+    name: "new URL with any base: the text holds the segment",
+    files: {
+      "server/p50.ts": lines(
+        'export const a = new URL("../api/cards", "https://h/assets/");',
+        "export const b = (origin: string) => new URL(\"../r/abc\", `${origin}/assets/`);",
+        'export const c = (flag: boolean) => new URL("api/cards", flag ? "https://h/assets/" : "https://h/");',
+        'export const d = new URL("api/cards", "https://h/assets/");',
+      ),
+    },
+    reported: ["server/p50.ts:1", "server/p50.ts:2", "server/p50.ts:3", "server/p50.ts:4"],
+  },
+  {
+    name: "a segment anywhere in a path, and in a sentence",
+    files: {
+      "server/p60.ts": lines(
+        'export const a = "v1/api/briefings";',
+        'export const b = "https://h/rooms/r/x";',
+        'export const c = "Share link: https://review.spacedock.md/r/<id>";',
+        'export const d = "/api/briefings lists the shares of this device.";',
+        "export const e = (host: string) => `Open https://${host}/r/ links in the panel.`;",
+        'export const f = (headers: Headers) => headers.set("content-type", "/api/x y");',
+        "export const g = (n: number) => `${n}r/s`;",
+      ),
+    },
+    reported: ["server/p60.ts:1", "server/p60.ts:2", "server/p60.ts:3", "server/p60.ts:4", "server/p60.ts:5", "server/p60.ts:6", "server/p60.ts:7"],
+  },
+  {
+    name: "help text over several lines: each line that holds a segment",
+    files: {
+      "server/p61.ts": lines(
+        "export const help =",
+        '  "When you have a share link (" +',
+        '  "https://review.spacedock.md/r/...) show it with the card. " +',
+        '  "It is not a file path. " +',
+        '  "The service lists shares at GET /api/briefings.";',
+      ),
+    },
+    reported: ["server/p61.ts:3", "server/p61.ts:5"],
+  },
+  {
+    name: "text between JSX tags",
+    files: { "client/p62.tsx": lines("export const Note = (p: { origin: string }) => <p>{p.origin}/r/ links open here.</p>;") },
+    reported: ["client/p62.tsx:1"],
+  },
+  {
+    name: "a .pathname that starts with a space, which is not the service's path when it runs",
+    files: { "server/p63.ts": lines("export function point(u: URL) {", '  u.pathname = " api/cards";', "}") },
+    reported: ["server/p63.ts:2"],
+  },
+  {
+    name: "one branch of a choice that follows another folder",
+    files: { "server/p64.ts": lines('export const url = (flag: boolean) => new URL("assets" + (flag ? "/api/cards" : "/icons"), "https://h/");') },
+    reported: ["server/p64.ts:1"],
+  },
+  {
+    name: "a marker that is too far above, below, or inside a string",
+    files: {
+      "server/p65.ts": lines(
+        MARK,
+        "",
+        'export const a = "/api/briefings";',
+        `export const b = "${MARK} /api/briefings";`,
+        'export const c = "/r/abc";',
+        MARK,
+      ),
+    },
+    reported: ["server/p65.ts:3", "server/p65.ts:4", "server/p65.ts:5"],
   },
 
-  // ---------------------------------------------------------------- one of several known values
+  // ---------------------------------------------------------------- passes with the marker
   {
-    name: "fetch of a path with a choice in the middle",
-    files: { "server/p40.ts": lines("export const get = (a: boolean) => fetch('/' + (a ? 'api' : 'r') + '/cards');") },
-    reported: ["server/p40.ts:1"],
-  },
-  {
-    name: "a plain string with a choice in the middle, one branch a service path",
-    files: { "server/p41.ts": lines('export const path = (a: boolean) => "/" + (a ? "pair" : "api") + "/cards";') },
-    reported: ["server/p41.ts:1"],
-  },
-  {
-    name: "a template with a fallback",
-    files: { "server/p42.ts": lines('export const path = (area?: string) => `/${area || "api"}/cards`;') },
-    reported: ["server/p42.ts:1"],
-  },
-  {
-    name: "an address that is one of two constants",
+    name: "marked: help text, on the line and on the line above",
     files: {
-      "server/p43.ts": lines('const LIST = "api/briefings";', 'const PAIR = "pair";', "export const get = (a: boolean) => fetch(a ? PAIR : LIST);"),
+      "server/m01.ts": lines(
+        `export const a = "Share link: https://review.spacedock.md/r/<id>"; ${MARK}`,
+        MARK,
+        'export const b = "/api/briefings lists the shares of this device.";',
+        "export const help =",
+        '  "When you have a share link (" +',
+        `  "https://review.spacedock.md/r/...) show it with the card. " + ${MARK}`,
+        '  "It is not a file path. " +',
+        "  /* check-api: not-a-route */",
+        '  "The service lists shares at GET /api/briefings.";',
+      ),
     },
-    reported: ["server/p43.ts:3"],
+    reported: [],
   },
   {
-    name: "a choice of a choice",
+    name: "marked: a .pathname that starts with a space",
+    files: { "server/m02.ts": lines("export function point(u: URL) {", `  ${MARK}`, '  u.pathname = " api/cards";', "}") },
+    reported: [],
+  },
+  {
+    name: "marked: one branch of a choice that follows another folder",
     files: {
-      "server/p44.ts": lines('export const path = (a: boolean, b: boolean) => (a ? "/x" : b ? "/.well-known" : "/y") + (b ? "/z" : "/o");'),
+      "server/m03.ts": lines(MARK, 'export const url = (flag: boolean) => new URL("assets" + (flag ? "/api/cards" : "/icons"), "https://h/");'),
     },
-    reported: ["server/p44.ts:1"],
+    reported: [],
+  },
+  {
+    name: "marked: a path inside another site's folder",
+    files: { "server/m04.ts": lines(`export const url = new URL("api/cards", "https://h/assets/"); ${MARK}`) },
+    reported: [],
+  },
+  {
+    name: "marked: text between JSX tags",
+    files: {
+      "client/m05.tsx": lines(
+        "export const Note = () => (",
+        "  <p>",
+        "    {/* check-api: not-a-route */}",
+        "    Only /r/ links open here.",
+        "  </p>",
+        ");",
+      ),
+    },
+    reported: [],
   },
 
-  // ---------------------------------------------------------------- against the base the code gives
+  // ---------------------------------------------------------------- passes
   {
-    name: "new URL with a known base whose folder is left with ../",
-    files: { "server/p50.ts": lines('export const url = new URL("../api/cards", "https://h/assets/");') },
-    reported: ["server/p50.ts:1"],
-  },
-  {
-    name: "new URL with a base whose origin alone is not known, left with ../",
-    files: { "server/p51.ts": lines("export const url = (origin: string) => new URL(\"../r/abc\", `${origin}/assets/`);") },
-    reported: ["server/p51.ts:1"],
-  },
-  {
-    name: "new URL with a base that is one of two, one of them the root",
-    files: {
-      "server/p52.ts": lines('export const url = (a: boolean) => new URL("api/cards", a ? "https://h/assets/" : "https://h/");'),
-    },
-    reported: ["server/p52.ts:1"],
-  },
-
-  // ---------------------------------------------------------------- allowed
-  {
-    name: "allowed: comments that name a path, after code too",
+    name: "passes: comments that name a path, after code too",
     files: {
       "server/a01.ts": lines(
         "// GET /api/briefings lists the shares.",
@@ -660,22 +733,7 @@ const pathCases: Case[] = [
     reported: [],
   },
   {
-    name: "allowed: help text and examples that name an address inside a sentence",
-    files: {
-      "server/a02.ts": lines(
-        'export const help = "Share link: https://review.spacedock.md/r/<id>";',
-        "export const more =",
-        '  "When you have a share link (" +',
-        '  "https://review.spacedock.md/r/...) show it with the card. " +',
-        '  "The service lists shares at GET /api/briefings.";',
-        "export const told = (host: string) => `Open https://${host}/r/ links in the panel.`;",
-        'export const listed = "/api/briefings lists the shares of this device.";',
-      ),
-    },
-    reported: [],
-  },
-  {
-    name: "allowed: patterns that recognise a link",
+    name: "passes: patterns that recognise a link",
     files: {
       "shared/a03.ts": lines(
         "export const SHARE = /https:\\/\\/[A-Za-z0-9.-]+\\/r\\/[A-Za-z0-9_-]{1,128}/g;",
@@ -685,7 +743,7 @@ const pathCases: Case[] = [
     reported: [],
   },
   {
-    name: "allowed: paths that come from PATHS",
+    name: "passes: paths that come from PATHS",
     files: {
       "server/a04.ts": lines(
         'import { PATHS, SHARE_PREFIX, reviewUrl } from "../shared/review-paths";',
@@ -700,60 +758,56 @@ const pathCases: Case[] = [
     reported: [],
   },
   {
-    name: "allowed: paths that are not the service's",
+    name: "passes: segments that only look like the service's",
     files: {
       "server/a05.ts": lines(
         'export const a = "/pair/intent/";',
         'export const b = "/apiary/list";',
         'export const c = "/rx/1";',
-        'export const d = "v1/api/briefings";',
+        'export const d = "/my-api/cards";',
         'export const e = "https://review.spacedock.md/pair";',
         'export const f = (origin: string) => new URL("pair/intent", origin);',
         "export const g = (link: string) => new URL(link).pathname;",
         "export const h = (url: string) => fetch(url);",
+        'export const i = "/api";',
+        'export const k = "for/each or/else four/r";',
+      ),
+    },
+    reported: [],
+  },
+
+  // ---------------------------------------------------------------- not found
+  {
+    name: "not found: a segment that is one of two choices",
+    files: {
+      "server/n01.ts": lines(
+        "export const a = (x: boolean) => fetch('/' + (x ? 'api' : 'r') + '/cards');",
+        'export const b = (area?: string) => `/${area || "api"}/cards`;',
+        'export const c = (x: boolean, y: boolean) => (x ? "/x" : y ? "/.well-known" : "/y") + (y ? "/z" : "/o");',
       ),
     },
     reported: [],
   },
   {
-    name: "allowed: an import and text between JSX tags",
+    name: "not found: a path joined from a list, or made with concat()",
     files: {
-      "client/a06.tsx": lines('import { PATHS } from "../shared/review-paths";', "", "export const Note = () => <p>/r/ links open here, as {PATHS.room} does.</p>;"),
+      "server/n02.ts": lines('export const a = ["", "api", "briefings"].join("/");', 'export const b = "/ap".concat("i/", "briefings");'),
     },
     reported: [],
   },
   {
-    name: "allowed: new URL with a known base, where the path stays inside the base's folder",
+    name: "not found: an address only the URL standard reads as the service's: a tab inside, backslashes",
     files: {
-      "server/a10.ts": lines(
-        'export const a = new URL("api/cards", "https://h/assets/");',
-        "export const b = (origin: string) => new URL(\"api/cards\", `${origin}/assets/`);",
-        'export const c = (a: boolean) => new URL("r/abc", a ? "https://h/assets/" : "https://h/files/");',
-      ),
-    },
-    reported: [],
-  },
-  {
-    name: "allowed: addresses, redirects and choices that are not the service's",
-    files: {
-      "server/a11.ts": lines(
-        'export const a = (origin: string) => new URL("pair intent", origin);',
-        'export const b = new Request("https://h/pair?q=a b");',
-        'export const c = () => new Response(null, { status: 302, headers: { Location: "/pair/a b" } });',
-        "export function d(url: URL) {",
-        '  url.pathname = "pair/api/cards";',
-        '  url.href = "https://h/rooms/r/x";',
-        "}",
-        'export const e = (a: boolean) => fetch("/" + (a ? "pair" : "rooms") + "/cards");',
-        'export const f = (area?: string) => `/${area || "pair"}/cards`;',
-        'export const g = (headers: Headers) => headers.set("content-type", "/api/x y");',
+      "server/n03.ts": lines(
+        'export const a = (origin: string) => new URL("/ap\\ti/cards", origin);',
+        'export const b = (origin: string) => new URL("\\\\api\\\\cards", origin);',
       ),
     },
     reported: [],
   },
 ];
 
-describe("check-api: a Review path reaches code only through PATHS", () => {
+describe("check-api: no Review route segment in the code outside PATHS", () => {
   let copy: string;
   let code = 0;
   let output = "";
@@ -776,11 +830,14 @@ describe("check-api: a Review path reaches code only through PATHS", () => {
     }
   }, 120_000);
 
+  const MESSAGE =
+    "a Review path written by hand; use PATHS in shared/review-paths.ts, or mark text that is not a route with `// check-api: not-a-route` on its line or the line above";
   /** The `file:line` of each path the script reported. */
   const reported = () =>
     output
       .split("\n")
-      .map((line) => /^check-api: (\S+:\d+): a Review path written by hand; use PATHS in shared\/review-paths\.ts$/.exec(line)?.[1])
+      .filter((line) => line.endsWith(`: ${MESSAGE}`))
+      .map((line) => /^check-api: (\S+:\d+): /.exec(line)?.[1])
       .filter((at): at is string => at !== undefined);
 
   it.each(pathCases)("$name", ({ files, reported: expected }) => {

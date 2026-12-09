@@ -16,7 +16,7 @@ export const REVIEW_CARD_INSTRUCTIONS = [
   "Spacedock Review is how the person reads and decides on your documents on their own time. When you " +
     "hand over a finished Markdown document for them to read, review, approve or reflect on (a briefing, " +
     "plan, spec, report, write-up, release notes, options to choose from, a plan to approve before work is " +
-    "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " +
+    "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " + // check-api: not-a-route
     "`spacedock_review_show` tool with `path` (an absolute path) or `url` (the link), even when they do not " +
     "say \"review\". When what you hand over is a document for them to read or approve (such as a plan " +
     "they will approve), write it to a .md file and show it with the card, not inline; show it again " +
@@ -51,12 +51,12 @@ export const showReviewTool = defineAgentTool({
     "anyone with the link can read it until it expires: before a document's first upload, ask once in one " +
     "short line, unless they asked for review (to review, approve, e.g. \"draft ... for me to approve\", " +
     "comment on, send or share it), then show it at once; revisions need no new ask, and showing the same path again sends it as the next version of the same link. `url` (a share " +
-    "link, https://review.spacedock.md/r/...) uploads nothing. Use it instead of " +
+    "link, https://review.spacedock.md/r/...) uploads nothing. Use it instead of " + // check-api: not-a-route
     "pasting the link, giving a file path, or rendering the document inline with File(), Snippet() or " +
     "Draft(). If it fails, say so; you may give the local path. Not for code, logs, data files, images, " +
     "config, short answers, edits or running commands.",
   input: z.object({
-    url: z.string().optional().describe("Share link: https://review.spacedock.md/r/<id>"),
+    url: z.string().optional().describe("Share link: https://review.spacedock.md/r/<id>"), // check-api: not-a-route
     path: z.string().optional().describe("Absolute path to a .md file to publish, instead of url"),
     title: z.string().max(200).optional().describe("Card title; defaults to the document's question or name"),
     question: z.string().max(500).optional().describe("Question for reviewers when publishing a path"),

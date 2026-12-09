@@ -35,26 +35,26 @@ try {
 }
 
 // ------------------------------------------------------------------ hand-written paths
-// The rule: a Review service path (`/api/…`, `/.well-known/…`, `/r/…`) reaches executable code only through
-// PATHS in shared/review-paths.ts, whose every use is checked against the generated types. So no text the code
-// builds may be such a path. The syntax tree is read, not the source text:
-//   - every string the code builds is worked out as far as the source gives it: a literal, a template, a `+`
-//     chain, `.concat()`, an array `.join()`, and a constant named in any of these, in this file or another.
-//     Where the source gives a choice (`a ? b : c`, `a || b`), every value it may have is worked out;
-//   - a value that starts with a service path is one, and so is a service path right after a part only known
-//     at run time (`${origin}/api/…`), and the pathname of a whole address ("https://host/api/…");
-//   - where a value is used as an address (`fetch(value)`, `new URL(value, base)`, a redirect target, an
-//     assignment to `.pathname`: see `addressUse`) it is read as the URL standard reads it, against the base
-//     the code gives, so "api/…", "./api/…" and an address with a space in it count too.
-// One value that is a service path is enough to fail.
-// Comments are not in the tree. A pattern that only recognises a link (a regular expression) builds no path.
-// A sentence that names a path or an address (help text, an example) is not a path either: it has spaces,
-// and is not used as an address.
-const SERVICE_PATH = /^\/(?:api|\.well-known|r)\//;
-const ABSOLUTE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\//;
-/** Stands for a part of a string that is only known at run time. Not a character an address is written with. */
+// The rule: outside shared/review-paths.ts and the generated types, no text in the code may hold a Review
+// route segment: `api/`, `.well-known/` or `r/` as a whole path segment ("/api/…", "api/…", "…/r/…").
+// How the text is used does not matter, and neither does what else is in it: a sentence that names a path is
+// refused like a path. Three readings of each file, and a line any of them finds is reported:
+//   1. the line pattern this check has always had, on the source with its comments blanked;
+//   2. every piece of text in the syntax tree: a string, each literal part of a template, text between JSX tags;
+//   3. every `+` chain and template as a whole, with the constants it names filled in (from this file or
+//      another), so a segment split across pieces is found: "/ap" + "i/briefings".
+// Comments are not text in the code. A regular expression that recognises a link is not text either.
+// Text that holds a segment and is not a route (help text, an example, part of another site's address) is
+// marked: a `// check-api: not-a-route` comment on its line, or on the line above.
+const MARKER = "check-api: not-a-route";
+const IS_MARKED = /\/[/*]\s*check-api: not-a-route\b/;
+// A service path at the start of a string or template, or right after `${…}`: "/api/…", `${origin}/r/…`.
+const HAND_PATH = /["'`}]\/(?:api|\.well-known|r)\//;
+/** Stands for a part of a string that is only known at run time. It ends no segment and starts none. */
 const UNKNOWN = "\uE000";
-const BASE = "https://base.invalid/";
+// A route segment: the name, then `/`, with nothing before it that could be more of the same segment.
+const SEGMENT = /(?:api|\.well-known|r)\//;
+const ROUTE = new RegExp(`(?:^|[^A-Za-z0-9_~%.${UNKNOWN}-])${SEGMENT.source}`);
 
 function sources(dir) {
   const found = [];
@@ -106,12 +106,10 @@ function bare(node) {
 
 const isPlus = (node) => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
 const isText = (node) => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
-const isMethodCall = (node, name) =>
-  ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === name;
-
-/** Whether `node` builds a string from parts this check can read. */
-const isBuilt = (node) =>
-  isText(node) || ts.isTemplateExpression(node) || isPlus(node) || isMethodCall(node, "concat") || isMethodCall(node, "join");
+/** Whether `node` is one piece of text in the code. */
+const isPiece = (node) => isText(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node);
+/** Whether `node` builds a string from several pieces. */
+const isBuilt = (node) => ts.isTemplateExpression(node) || isPlus(node);
 
 /** The constant a name stands for, when the source gives it: the initializer of a `const`, a property or an enum member. */
 function constantOf(node) {
@@ -127,181 +125,97 @@ function constantOf(node) {
   return undefined;
 }
 
-/** How many values one expression may have before it counts as not known. */
-const MOST_VALUES = 1024;
-const NOT_KNOWN = [UNKNOWN];
-const unique = (values) => (new Set(values).size > MOST_VALUES ? NOT_KNOWN : [...new Set(values)]);
-/** Every value of `a` followed by every value of `b`. */
-const each = (a, b) => (a.length * b.length > MOST_VALUES ? NOT_KNOWN : unique(a.flatMap((left) => b.map((right) => left + right))));
-const isChoice = (node) =>
-  ts.isBinaryExpression(node) &&
-  [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(node.operatorToken.kind);
-
 /**
- * Every value a string expression may have, as far as the source gives it. A choice (`a ? b : c`, `a || b`,
- * `a ?? b`, `a && b`) gives the values of each side, and what is built from a choice has one value for each
- * combination. Each part only known at run time is one UNKNOWN. A name that comes from PATHS, or from
- * anywhere this check cannot read, is such a part.
+ * The value of a string expression, as far as the source gives it. Each part only known at run time is one
+ * UNKNOWN. A name that comes from PATHS, or from anywhere this check cannot read, is such a part.
  */
-function valuesOf(node, seen = new Set()) {
+function valueOf(node, seen = new Set()) {
   node = bare(node);
-  if (isText(node) || ts.isNumericLiteral(node)) return [node.text];
+  if (isText(node) || ts.isNumericLiteral(node)) return node.text;
   if (ts.isTemplateExpression(node)) {
-    return node.templateSpans.reduce((built, span) => each(each(built, valuesOf(span.expression, seen)), [span.literal.text]), [node.head.text]);
+    return node.head.text + node.templateSpans.map((span) => valueOf(span.expression, seen) + span.literal.text).join("");
   }
-  if (isPlus(node)) return each(valuesOf(node.left, seen), valuesOf(node.right, seen));
-  if (isMethodCall(node, "concat")) {
-    return node.arguments.reduce((built, argument) => each(built, valuesOf(argument, seen)), valuesOf(node.expression.expression, seen));
-  }
-  if (isMethodCall(node, "join")) {
-    const list = bare(node.expression.expression);
-    const separators = node.arguments.length ? valuesOf(node.arguments[0], seen) : [","];
-    if (!ts.isArrayLiteralExpression(list) || list.elements.some(ts.isSpreadElement)) return NOT_KNOWN;
-    return list.elements.reduce((built, element, index) => each(index ? each(built, separators) : built, valuesOf(element, seen)), [""]);
-  }
-  if (ts.isConditionalExpression(node)) return unique([...valuesOf(node.whenTrue, seen), ...valuesOf(node.whenFalse, seen)]);
-  if (isChoice(node)) return unique([...valuesOf(node.left, seen), ...valuesOf(node.right, seen)]);
+  if (isPlus(node)) return valueOf(node.left, seen) + valueOf(node.right, seen);
   if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
     const constant = constantOf(node);
     if (constant && !seen.has(constant)) {
       seen.add(constant);
-      const values = valuesOf(constant, seen);
+      const value = valueOf(constant, seen);
       seen.delete(constant);
-      return values;
+      return value;
     }
   }
-  return NOT_KNOWN;
+  return UNKNOWN;
 }
 
-/** `base` as something to resolve against: itself when it is known, its path at any origin when only its origin is not. */
-function knownBase(base) {
-  if (!base.includes(UNKNOWN)) return base;
-  const path = base.slice(UNKNOWN.length);
-  return base.startsWith(UNKNOWN) && !path.includes(UNKNOWN) && /^(?:\/(?!\/)|$)/.test(path) ? `https://base.invalid${path}` : BASE;
-}
-
-/** The pathname `value` has once it is resolved against `base` as the URL standard resolves it, or null. */
-function resolved(value, base) {
-  try {
-    return new URL(value, knownBase(base)).pathname;
-  } catch {
-    return null;
-  }
-}
-
-/** The pathname a URL has after `value` is assigned to its `.pathname`. */
-function assigned(value) {
-  const url = new URL(BASE);
-  url.pathname = value;
-  return url.pathname;
-}
-
-/**
- * Whether `value` is, or holds, a service path. `use` says how the code uses it: undefined for a plain string,
- * or an address context (see `addressUse`) with the values its base may have.
- */
-function isServicePath(value, use) {
-  if (!use) {
-    // No address has a space in it: a plain string with one is a sentence that names a path.
-    if (/\s/.test(value)) return false;
-  } else {
-    // What the URL standard does to an address before reading it: tabs and line ends are dropped, the ends
-    // are trimmed, and `\` is read as `/`.
-    value = value.replace(/[\t\n\r]/g, "").replace(/^[\0- ]+|[\0- ]+$/g, "").replaceAll("\\", "/");
-  }
-  // A service path right after a part only known at run time: `${origin}/api/…`.
-  if (value.split(UNKNOWN).slice(1).some((part) => SERVICE_PATH.test(part))) return true;
-  if (value.startsWith(UNKNOWN)) return false;
-  if (use?.kind === "pathname") return SERVICE_PATH.test(assigned(value));
-  if (use) return use.bases.some((base) => SERVICE_PATH.test(resolved(value, base) ?? ""));
-  if (ABSOLUTE.test(value)) return SERVICE_PATH.test(resolved(value, BASE) ?? "");
-  return SERVICE_PATH.test(value);
-}
-
-const nameOf = (node) =>
-  ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
-    ? node.text
-    : ts.isPropertyAccessExpression(node)
-      ? node.name.text
-      : ts.isElementAccessExpression(node)
-        ? nameOf(bare(node.argumentExpression))
-        : "";
-
-/** How a property of this name uses the value it is given. */
-function propertyUse(name) {
-  if (name === "pathname") return { kind: "pathname" };
-  return name === "href" || name.toLowerCase() === "location" ? { kind: "address", bases: [BASE] } : undefined;
-}
-
-/**
- * How the code uses `node` as an address, or undefined when it does not. The address contexts:
- *   - the first argument of `new URL(…)`, `new Request(…)`, `fetch(…)` and `redirect(…)`;
- *   - a redirect target: the value of a `Location` header, set by name or in a list of headers;
- *   - what is assigned to, or given as, `.href`, `.location` or `.pathname`.
- * In these a string is read as the URL standard reads it, against the base the code gives when it is known.
- */
-function addressUse(node) {
-  let child = node;
-  let parent = node.parent;
-  while (parent && bare(parent) !== parent) [child, parent] = [parent, parent.parent];
-  if (!parent) return undefined;
-  if (ts.isNewExpression(parent) || ts.isCallExpression(parent)) {
-    const [first, second] = parent.arguments ?? [];
-    const name = nameOf(bare(parent.expression));
-    if (first === child) {
-      const takesAddress = ts.isNewExpression(parent) ? ["URL", "Request"].includes(name) : ["fetch", "redirect"].includes(name);
-      if (!takesAddress) return undefined;
-      return { kind: "address", bases: second && name === "URL" ? valuesOf(second) : [BASE] };
-    }
-    const setsHeader = ts.isCallExpression(parent) && second === child && ["set", "append"].includes(name);
-    return setsHeader && valuesOf(first).some((header) => header.toLowerCase() === "location") ? propertyUse("location") : undefined;
-  }
-  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === child) {
-    return propertyUse(nameOf(bare(parent.left)));
-  }
-  if (ts.isPropertyAssignment(parent) && parent.initializer === child) return propertyUse(nameOf(parent.name));
-  if (ts.isJsxExpression(parent) && ts.isJsxAttribute(parent.parent)) parent = parent.parent;
-  if (ts.isJsxAttribute(parent) && ts.isIdentifier(parent.name)) return propertyUse(parent.name.text);
-  return undefined;
-}
-
-/** Whether `node` is one part of a larger string this check reads as a whole. */
+/** Whether `node` is one part of a larger `+` chain or template, which is read as a whole. */
 function isPartOfBuilt(node) {
-  let child = node;
   let parent = node.parent;
-  while (parent && bare(parent) !== parent) [child, parent] = [parent, parent.parent];
-  if (!parent) return false;
-  if (isPlus(parent) || ts.isTemplateSpan(parent)) return true;
-  if (isMethodCall(parent, "concat")) return true;
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === child) {
-    return isMethodCall(parent.parent, "concat") || isMethodCall(parent.parent, "join");
-  }
-  if (ts.isArrayLiteralExpression(parent)) {
-    let list = parent;
-    while (list.parent && bare(list.parent) !== list.parent) list = list.parent;
-    return ts.isPropertyAccessExpression(list.parent) && isMethodCall(list.parent.parent, "join");
-  }
-  return false;
+  while (parent && bare(parent) !== parent) parent = parent.parent;
+  return Boolean(parent) && (isPlus(parent) || ts.isTemplateSpan(parent));
+}
+
+/** The source with every comment blanked, line for line. */
+function withoutComments(sourceFile) {
+  const text = sourceFile.text;
+  let code = "";
+  let from = 0;
+  const visit = (node) => {
+    if (ts.isJSDoc(node)) return;
+    const children = node.getChildren(sourceFile);
+    if (children.length) return children.forEach(visit);
+    // Between two tokens there is only space and comments. JSX text is a token that starts where it starts.
+    const start = ts.isJsxText(node) ? node.pos : node.getStart(sourceFile);
+    if (start < from) return;
+    code += text.slice(from, start).replace(/[^\n]/g, " ") + text.slice(start, node.end);
+    from = node.end;
+  };
+  visit(sourceFile);
+  return code + text.slice(from).replace(/[^\n]/g, " ");
 }
 
 for (const file of scanned) {
   const sourceFile = program.getSourceFile(join(root, file));
-  const lines = new Set();
+  const lineAt = (position) => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+  const found = new Set();
+
+  // 1. The line pattern.
+  const code = withoutComments(sourceFile);
+  code
+    .split("\n")
+    .forEach((line, index) => {
+      if (HAND_PATH.test(line)) found.add(index + 1);
+    });
+
   const visit = (node) => {
-    // An import names a module, not an address.
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
-    // A value used as an address is read whatever builds it; any other string is read once, as a whole.
-    const use = ts.isExpression(node) || ts.isJsxExpression(node) ? addressUse(node) : undefined;
-    if ((use && !ts.isJsxExpression(node)) || (isBuilt(node) && !isPartOfBuilt(node))) {
-      if (valuesOf(node).some((value) => isServicePath(value, use))) {
-        lines.add(sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1);
-      }
+    // 2. A piece of text. It is reported on the line the segment is on, where the source shows it as written.
+    if (isPiece(node) && ROUTE.test(node.text)) {
+      const written = node.getText(sourceFile);
+      const at = ROUTE.exec(written);
+      found.add(lineAt(node.getStart(sourceFile) + (at ? at.index + at[0].search(SEGMENT) : 0)));
+    }
+    // 3. A `+` chain or template as a whole, when no single piece of it was the find.
+    if (isBuilt(node) && !isPartOfBuilt(node) && ROUTE.test(valueOf(node))) {
+      let inPieces = false;
+      const look = (part) => {
+        if (isPiece(part) && ROUTE.test(part.text)) inPieces = true;
+        else ts.forEachChild(part, look);
+      };
+      look(node);
+      if (!inPieces) found.add(lineAt(node.getStart(sourceFile)));
     }
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  for (const line of [...lines].sort((a, b) => a - b)) {
-    problems.push(`${file}:${line}: a Review path written by hand; use PATHS in ${PATHS_MODULE}`);
+
+  // Only a comment marks: the comments of each line, with the code blanked.
+  const comments = sourceFile.text.split("").map((character, index) => (character === code[index] && character !== "\n" ? " " : character)).join("").split("\n");
+  const marked = (line) => IS_MARKED.test(comments[line - 1] ?? "") || IS_MARKED.test(comments[line - 2] ?? "");
+  for (const line of [...found].sort((a, b) => a - b)) {
+    if (marked(line)) continue;
+    problems.push(
+      `${file}:${line}: a Review path written by hand; use PATHS in ${PATHS_MODULE}, or mark text that is not a route with \`// ${MARKER}\` on its line or the line above`,
+    );
   }
 }
 
