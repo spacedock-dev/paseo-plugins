@@ -473,16 +473,12 @@ const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
  * Whether a comment's quote is the whole visible text of the block it sits under, so the document
  * view need not print it again in the comment's card. A code or diagram block compares its body
  * exactly, spaces and line breaks included, with nothing trimmed; other blocks count a whitespace run as one space. A
- * heading compares the text the panel draws for it, and a Setext heading (its last source line only
- * `=` or `-`) leaves out its underline.
+ * heading compares the text the panel draws for it.
  */
 export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
   if (!quote) return false;
   if (isFence(block)) return quote === fenceBody(block);
-  let shown = block.kind === "heading" ? plainText(block.source) : blockText(block);
-  if (block.kind === "text" && /\n {0,3}(?:=+|-+)[ \t]*$/.test(block.source)) {
-    shown = shown.replace(/\n[^\n]*$/, "");
-  }
+  const shown = block.kind === "heading" ? plainText(block.source) : blockText(block);
   const exact = collapse(quote).trim();
   return exact !== "" && exact === collapse(shown).trim();
 }

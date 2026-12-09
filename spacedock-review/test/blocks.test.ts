@@ -148,15 +148,16 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(heading, defaultQuote(heading))).toBe(true);
   });
 
-  it("leaves out a Setext heading's underline", () => {
-    for (const md of ["Overview\n========", "Overview\n--------"]) {
+  it("keeps the quote on a Setext heading", () => {
+    for (const md of ["Overview\n========", "First line\nSecond line\n===", "First line\nSecond line\n---"]) {
       const [block] = splitBlocks(md);
-      expect(quoteIsWholeBlock(block, defaultQuote(block))).toBe(true);
-      expect(quoteIsWholeBlock(block, "Overview")).toBe(true);
+      expect(quoteIsWholeBlock(block, defaultQuote(block)), md).toBe(false);
     }
+    const [twoLines] = splitBlocks("First line\nSecond line\n---");
+    expect(quoteIsWholeBlock(twoLines, "First line")).toBe(false);
   });
 
-  it("keeps a quote when the last line is a code span of = signs, not a Setext underline", () => {
+  it("keeps a quote when the last line is a code span of = signs", () => {
     const [block] = splitBlocks("Overview\n`===`");
     expect(quoteIsWholeBlock(block, "Overview")).toBe(false);
   });
