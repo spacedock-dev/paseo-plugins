@@ -179,8 +179,8 @@ function edgesOf(sourceFile, { program, modules, selected, checker }, options) {
     edges.push({ pos: literal.getStart(sourceFile), verb: "imports", specifier: literal.text, target: targetOf(literal) });
   }
   for (const reference of sourceFile.referencedFiles) {
-    const exact = nodePath.resolve(dir, reference.fileName);
-    const target = [exact, `${exact}.ts`, `${exact}.tsx`, `${exact}.d.ts`].find((file) => program.getSourceFile(file));
+    // The file the Program loaded for the reference, whatever its extension.
+    const target = program.getSourceFileFromReference(sourceFile, reference)?.fileName;
     edges.push({ pos: reference.pos, verb: "references", specifier: reference.fileName, target });
   }
   for (const reference of sourceFile.typeReferenceDirectives) {

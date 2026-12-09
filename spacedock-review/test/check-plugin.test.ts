@@ -217,8 +217,19 @@ describe("the import boundary: shared and client code never reach server/", { ti
     expect(serverImports(pkg)).toEqual([`client/b.js:1 imports ../server/secret: ${REFUSAL}`]);
   });
 
+  // A reference path selects the file the Program loads for it, whatever its extension.
+  it.each([
+    ["a JavaScript file", "server/model.js", "export const model = 1;\n"],
+    ["a TypeScript file", "server/model.ts", "export const model = 1;\n"],
+    ["a TSX file", "server/model.tsx", "export const model = 1;\n"],
+    ["a declaration file", "server/model.d.ts", "declare const model: number;\n"],
+  ])("refuses a reference path without an extension that selects %s", async (_name, file, text) => {
+    await write({ [file]: text, "shared/types.ts": '/// <reference path="../server/model" />\nexport {};\n' });
+    expect(serverImports(pkg)).toEqual([`shared/types.ts:1 references ../server/model: ${REFUSAL}`]);
+  });
+
   it("allows an import that selects no file", async () => {
-    await write({ "shared/a.ts": 'import "../server/later";\nimport "../server";\n/// <reference types="../server/none" />\n' });
+    await write({ "shared/a.ts": '/// <reference types="../server/none" />\n/// <reference path="../server/gone" />\nimport "../server/later";\nimport "../server";\n' });
     expect(serverImports(pkg)).toEqual([]);
   });
 
