@@ -36,25 +36,34 @@ try {
 
 // ------------------------------------------------------------------ hand-written paths
 // The rule: outside shared/review-paths.ts and the generated types, no text in the code may hold a Review
-// route segment: `api/`, `.well-known/` or `r/` as a whole path segment ("/api/…", "api/…", "…/r/…").
+// route segment: `api`, `.well-known` or `r` as a whole path segment ("/api/…", "api/…", "…/r/…", "…/r").
 // How the text is used does not matter, and neither does what else is in it: a sentence that names a path is
 // refused like a path. Three readings of each file, and a line any of them finds is reported:
-//   1. the line pattern this check has always had, on the source with its comments blanked;
+//   1. the line pattern this check has always had, on the source with its comments and regular
+//      expressions blanked;
 //   2. every piece of text in the syntax tree: a string, each literal part of a template, text between JSX tags;
 //   3. every `+` chain and template as a whole, with the constants it names filled in (from this file or
 //      another), so a segment split across pieces is found: "/ap" + "i/briefings".
 // Comments are not text in the code. A regular expression that recognises a link is not text either.
 // Text that holds a segment and is not a route (help text, an example, part of another site's address) is
-// marked: a `// check-api: not-a-route` comment on its line, or on the line above.
+// marked: a `// check-api: not-a-route` comment on its line, or on the line above. The mark excuses what is
+// found on those two lines and nothing else: each find has its own line.
 const MARKER = "check-api: not-a-route";
 const IS_MARKED = /\/[/*]\s*check-api: not-a-route\b/;
 // A service path at the start of a string or template, or right after `${…}`: "/api/…", `${origin}/r/…`.
 const HAND_PATH = /["'`}]\/(?:api|\.well-known|r)\//;
 /** Stands for a part of a string that is only known at run time. It ends no segment and starts none. */
 const UNKNOWN = "\uE000";
-// A route segment: the name, then `/`, with nothing before it that could be more of the same segment.
-const SEGMENT = /(?:api|\.well-known|r)\//;
-const ROUTE = new RegExp(`(?:^|[^A-Za-z0-9_~%.${UNKNOWN}-])${SEGMENT.source}`);
+// A route segment: the name between two ends of a segment. A segment ends at a `/` and at either end of the
+// text, and nowhere else: "key:api" is another segment.
+const SEGMENT = /(?<=^|\/)(?:api|\.well-known|r)(?=\/|$)/g;
+
+/** Where `text` holds a route segment: `{ index, end }` of each. A text that is only the name holds no path. */
+function segmentsIn(text) {
+  return [...text.matchAll(SEGMENT)]
+    .filter((match) => match[0].length !== text.length)
+    .map((match) => ({ index: match.index, end: match.index + match[0].length }));
+}
 
 function sources(dir) {
   const found = [];
@@ -126,26 +135,29 @@ function constantOf(node) {
 }
 
 /**
- * The value of a string expression, as far as the source gives it. Each part only known at run time is one
- * UNKNOWN. A name that comes from PATHS, or from anywhere this check cannot read, is such a part.
+ * The parts of a string expression, in order, as far as the source gives them: `{ text, node, piece }`. A part
+ * only known at run time has UNKNOWN as its text; a name that comes from PATHS, or from anywhere this check
+ * cannot read, is such a part. `node` is where the part is in the expression itself: for what a constant holds,
+ * the name that stands for it. `piece` says the part is one piece of text written in the expression.
  */
-function valueOf(node, seen = new Set()) {
+function partsOf(node, seen = new Set(), name = undefined) {
   node = bare(node);
-  if (isText(node) || ts.isNumericLiteral(node)) return node.text;
+  if (isText(node) || ts.isNumericLiteral(node)) return [{ text: node.text, node: name ?? node, piece: !name && isText(node) }];
   if (ts.isTemplateExpression(node)) {
-    return node.head.text + node.templateSpans.map((span) => valueOf(span.expression, seen) + span.literal.text).join("");
+    const literal = (part) => ({ text: part.text, node: name ?? part, piece: !name });
+    return [literal(node.head), ...node.templateSpans.flatMap((span) => [...partsOf(span.expression, seen, name), literal(span.literal)])];
   }
-  if (isPlus(node)) return valueOf(node.left, seen) + valueOf(node.right, seen);
+  if (isPlus(node)) return [...partsOf(node.left, seen, name), ...partsOf(node.right, seen, name)];
   if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
     const constant = constantOf(node);
     if (constant && !seen.has(constant)) {
       seen.add(constant);
-      const value = valueOf(constant, seen);
+      const parts = partsOf(constant, seen, name ?? node);
       seen.delete(constant);
-      return value;
+      return parts;
     }
   }
-  return UNKNOWN;
+  return [{ text: UNKNOWN, node: name ?? node, piece: false }];
 }
 
 /** Whether `node` is one part of a larger `+` chain or template, which is read as a whole. */
@@ -155,10 +167,15 @@ function isPartOfBuilt(node) {
   return Boolean(parent) && (isPlus(parent) || ts.isTemplateSpan(parent));
 }
 
-/** The source with every comment blanked, line for line. */
-function withoutComments(sourceFile) {
+/**
+ * The source as two layers, each as long as the source and line for line with it: `code` has every comment
+ * and every regular expression blanked, `comments` has everything but the comments blanked.
+ */
+function layersOf(sourceFile) {
   const text = sourceFile.text;
+  const blank = (from, to) => text.slice(from, to).replace(/[^\n]/g, " ");
   let code = "";
+  let comments = "";
   let from = 0;
   const visit = (node) => {
     if (ts.isJSDoc(node)) return;
@@ -167,50 +184,60 @@ function withoutComments(sourceFile) {
     // Between two tokens there is only space and comments. JSX text is a token that starts where it starts.
     const start = ts.isJsxText(node) ? node.pos : node.getStart(sourceFile);
     if (start < from) return;
-    code += text.slice(from, start).replace(/[^\n]/g, " ") + text.slice(start, node.end);
+    code += blank(from, start) + (ts.isRegularExpressionLiteral(node) ? blank(start, node.end) : text.slice(start, node.end));
+    comments += text.slice(from, start) + blank(start, node.end);
     from = node.end;
   };
   visit(sourceFile);
-  return code + text.slice(from).replace(/[^\n]/g, " ");
+  return { code: code + blank(from), comments: comments + text.slice(from) };
+}
+
+/** Where the text of a piece starts and ends in the source, inside its quotes or `}` and `${`. */
+function written(piece, sourceFile) {
+  if (ts.isJsxText(piece)) return { from: piece.pos, to: piece.end };
+  const closing = ts.isTemplateHead(piece) || ts.isTemplateMiddle(piece) ? 2 : 1;
+  return { from: piece.getStart(sourceFile) + 1, to: piece.end - closing };
 }
 
 for (const file of scanned) {
   const sourceFile = program.getSourceFile(join(root, file));
   const lineAt = (position) => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+  const { code, comments } = layersOf(sourceFile);
+  // Every find, by the line it is on.
   const found = new Set();
 
   // 1. The line pattern.
-  const code = withoutComments(sourceFile);
-  code
-    .split("\n")
-    .forEach((line, index) => {
-      if (HAND_PATH.test(line)) found.add(index + 1);
-    });
+  code.split("\n").forEach((line, index) => {
+    if (HAND_PATH.test(line)) found.add(index + 1);
+  });
 
   const visit = (node) => {
-    // 2. A piece of text. It is reported on the line the segment is on, where the source shows it as written.
-    if (isPiece(node) && ROUTE.test(node.text)) {
-      const written = node.getText(sourceFile);
-      const at = ROUTE.exec(written);
-      found.add(lineAt(node.getStart(sourceFile) + (at ? at.index + at[0].search(SEGMENT) : 0)));
+    // 2. A piece of text: each segment in it, on the line it is written on. Where the source spells the text
+    // another way (an escape), the line the piece starts on.
+    if (isPiece(node) && segmentsIn(node.text).length) {
+      const { from, to } = written(node, sourceFile);
+      const inSource = segmentsIn(sourceFile.text.slice(from, to));
+      for (const { index } of inSource.length ? inSource : [{ index: 0 }]) found.add(lineAt(from + index));
     }
-    // 3. A `+` chain or template as a whole, when no single piece of it was the find.
-    if (isBuilt(node) && !isPartOfBuilt(node) && ROUTE.test(valueOf(node))) {
-      let inPieces = false;
-      const look = (part) => {
-        if (isPiece(part) && ROUTE.test(part.text)) inPieces = true;
-        else ts.forEachChild(part, look);
-      };
-      look(node);
-      if (!inPieces) found.add(lineAt(node.getStart(sourceFile)));
+    // 3. A `+` chain or template as a whole: each segment that no single piece of it holds, on the line of
+    // the part it starts in.
+    if (isBuilt(node) && !isPartOfBuilt(node)) {
+      const parts = partsOf(node);
+      for (const { index, end } of segmentsIn(parts.map((part) => part.text).join(""))) {
+        let start = 0;
+        const part = parts.find((each) => (start += each.text.length) > index);
+        // A piece reports the segments it holds by itself (2); a piece that is only the name holds none.
+        const inOnePiece = part.piece && end <= start && end - index !== part.text.length;
+        if (!inOnePiece) found.add(lineAt(ts.isJsxText(part.node) ? part.node.pos : part.node.getStart(sourceFile)));
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
 
-  // Only a comment marks: the comments of each line, with the code blanked.
-  const comments = sourceFile.text.split("").map((character, index) => (character === code[index] && character !== "\n" ? " " : character)).join("").split("\n");
-  const marked = (line) => IS_MARKED.test(comments[line - 1] ?? "") || IS_MARKED.test(comments[line - 2] ?? "");
+  // Only a comment marks, and only the finds on its own line and the line below.
+  const commentLines = comments.split("\n");
+  const marked = (line) => IS_MARKED.test(commentLines[line - 1] ?? "") || IS_MARKED.test(commentLines[line - 2] ?? "");
   for (const line of [...found].sort((a, b) => a - b)) {
     if (marked(line)) continue;
     problems.push(
