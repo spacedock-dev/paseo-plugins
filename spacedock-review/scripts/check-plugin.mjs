@@ -3,11 +3,12 @@
 // resolve (bundled with esbuild, host-provided modules left external), and the client bundle pulls
 // in only modules the Paseo app provides, never Node built-ins or server code.
 import { Buffer } from "node:buffer";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { FETCH_BAN } from "../eslint.config.mjs";
+import { serverImports } from "./import-boundary.mjs";
 
 // The package to check: this one, or the folder given as the first argument (the tests use a copy).
 const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
@@ -130,7 +131,7 @@ async function check(kind, entry, platform) {
       if (!isHost(path)) fail(`client bundle imports ${path}, which the Paseo app does not provide`);
     }
     for (const input of inputs) {
-      if (input.startsWith("server/") || input.startsWith("index.server")) {
+      if (input.startsWith("server/") || input === entries.server) {
         fail(`client bundle includes server code: ${input}`);
       }
       if (input.startsWith("node_modules/")) fail(`client bundle inlines a dependency: ${input}`);
@@ -162,22 +163,8 @@ if (entries.server) await check("server", entries.server, "node");
 
 // ------------------------------------------------------------------ shared and client stay off server/
 // Paseo refuses a shared or client module that imports from server/, a type-only import included. esbuild
-// drops type imports, so the bundles above cannot see one; the source is read instead.
-function sourcesUnder(dir) {
-  if (!existsSync(join(root, dir))) return [];
-  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? sourcesUnder(`${dir}/${entry.name}`) : /\.(ts|tsx)$/.test(entry.name) ? [`${dir}/${entry.name}`] : [],
-  );
-}
-for (const file of [...sourcesUnder("shared"), ...sourcesUnder("client"), ...(entries.client ? [entries.client] : [])]) {
-  const source = readFileSync(join(root, file), "utf8");
-  for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']*)["']/g)) {
-    const target = relative(root, resolve(root, dirname(file), match[1]));
-    if (target === "server" || target.startsWith("server/") || target.startsWith("index.server")) {
-      fail(`${file} imports ${match[1]}: shared and client code may not import from server/, types included`);
-    }
-  }
-}
+// drops type imports, so the bundles above cannot see one; import-boundary.mjs reads the syntax tree instead.
+for (const problem of serverImports(root)) fail(problem);
 
 if (problems.length) {
   console.error(`\ncheck-plugin: ${problems.length} problem(s) in ${relative(process.cwd(), root) || "."}`);
