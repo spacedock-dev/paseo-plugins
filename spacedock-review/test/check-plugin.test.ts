@@ -73,7 +73,8 @@ describe("check-plugin ties the bundle to lint's fetch ban", () => {
   }, 60_000);
 });
 
-describe("the import boundary: shared and client code never reach server/", () => {
+// Each fixture builds a TypeScript Program, so they get more than the default time on a busy machine.
+describe("the import boundary: shared and client code never reach server/", { timeout: 60_000 }, () => {
   const REFUSAL = "shared and client code may not import from server/, types included";
   let pkg: string;
   /** Writes files into a small package: server/secret.ts and an empty client entry are always there. */
@@ -177,6 +178,43 @@ describe("the import boundary: shared and client code never reach server/", () =
     expect(serverImports(pkg)).toEqual([`shared/a.ts:1 imports ../server: ${REFUSAL}`]);
     await write({ "server.ts": "export type T = 2;\n" });
     expect(serverImports(pkg)).toEqual([]);
+  });
+
+  // The compiler resolves each specifier with the mode of its usage; here "require" selects client/.
+  it("resolves a specifier with the resolution mode of its usage", async () => {
+    const flavor = { "#flavor": { require: "./client/flavor.d.cts", default: "./server/flavor.d.ts" } };
+    await write({
+      "package.json": JSON.stringify({ name: "probe", imports: flavor }),
+      "client/flavor.d.cts": "export type Flavor = 1;\n",
+      "server/flavor.d.ts": "export type Flavor = 2;\n",
+      "client/entry.ts": 'import type { Flavor } from "#flavor" with { "resolution-mode": "require" };\nexport type A = Flavor;\n',
+    });
+    expect(serverImports(pkg)).toEqual([]);
+    await write({ "client/other.ts": 'import type { Flavor } from "#flavor";\nexport type B = Flavor;\n' });
+    expect(serverImports(pkg)).toEqual([`client/other.ts:1 imports #flavor: ${REFUSAL}`]);
+    await write({ "client/other.ts": 'export type B = import("#flavor", { with: { "resolution-mode": "import" } }).Flavor;\n' });
+    expect(serverImports(pkg)).toEqual([`client/other.ts:1 imports #flavor: ${REFUSAL}`]);
+  });
+
+  it("refuses a JSDoc import type in JavaScript, and allows prose that looks like one", async () => {
+    await write({
+      "client/a.js": '/** @type {import("../server/secret").Secret} */\nexport const a = 1;\n',
+      "client/b.js": '/** @import { Secret } from "../server/secret" */\n/** @type {Secret} */\nexport const b = 1;\n',
+      "client/c.js": '/** Reads like import("../server/secret").Secret, and is prose. */\n// @type {import("../server/secret").Secret}\nexport const c = 1;\n',
+      "client/d.ts": '/** @type {import("../server/secret").Secret} */\nexport const d = 1;\n',
+    });
+    expect(serverImports(pkg)).toEqual([
+      `client/a.js:1 imports ../server/secret: ${REFUSAL}`,
+      `client/b.js:1 imports ../server/secret: ${REFUSAL}`,
+    ]);
+  });
+
+  it("allows a local binding named require in JavaScript, and refuses the global there", async () => {
+    await write({
+      "client/a.js": 'export const a = (require) => require("../server/secret");\n',
+      "client/b.js": 'export const b = require("../server/secret");\n',
+    });
+    expect(serverImports(pkg)).toEqual([`client/b.js:1 imports ../server/secret: ${REFUSAL}`]);
   });
 
   it("allows an import that selects no file", async () => {
