@@ -387,6 +387,21 @@ describe("postComment", () => {
     expect(calls[1].body).toEqual({ action: "reviewer", name: "Ada" });
   });
 
+  it("takes the name from a top-level displayName when the reply has no reviewer", async () => {
+    const { postComment } = await load();
+    const calls = mockFetch((call) => {
+      const action = (call.body as { action?: string }).action;
+      if (action === "enter") return entered();
+      if (action === "reviewer") return json({ displayName: "Canonical" });
+      return json({ resultId: "result:1" });
+    });
+    expect(await postComment({ ...input, name: "Requested" })).toEqual({ resultId: "result:1", as: "Canonical" });
+    expect(calls[1].body).toEqual({ action: "reviewer", name: "Requested" });
+    const sent = calls[2].body as { review: string; result: string };
+    expect(JSON.parse(sent.review).by).toBe("person:Canonical");
+    expect(JSON.parse(sent.result).actor).toBe("person:Canonical");
+  });
+
   it("re-enters once on a refused CSRF token and retries with the new one", async () => {
     const { postComment } = await load();
     let enters = 0;

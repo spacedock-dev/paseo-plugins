@@ -7,6 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import { PAIRING } from "../shared/features";
 import { type PairOverview, pairOverviewSubscription, pairStartRpc } from "../shared/pair";
 import { hasShareShape, type HomeRow, homeRpc, originsRpc, REVIEW_ORIGIN } from "../shared/review";
+import { SHARE_PREFIX } from "../shared/review-paths";
 import { copyShareLink } from "./copy-link";
 import { checkTypedLink } from "./links";
 import { PairBlock } from "./pair-card";
@@ -42,7 +43,7 @@ export function Row({
   compact?: boolean;
 }) {
   const c = look.theme.colors;
-  const shareId = row.shareUrl.split("/r/")[1] ?? row.shareUrl;
+  const shareId = row.shareUrl.split(SHARE_PREFIX)[1] ?? row.shareUrl;
   // The facts line is the file name, then the age and the expiry, which never shrink. On a compact Home
   // each of the three is its own item in a wrapping row: what does not fit moves whole to the next line,
   // so at the narrowest the age and the expiry each take a line, and the file name keeps the first.

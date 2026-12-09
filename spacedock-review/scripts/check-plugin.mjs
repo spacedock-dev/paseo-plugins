@@ -3,7 +3,7 @@
 // resolve (bundled with esbuild, host-provided modules left external), and the client bundle pulls
 // in only modules the Paseo app provides, never Node built-ins or server code.
 import { Buffer } from "node:buffer";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -159,6 +159,25 @@ async function check(kind, entry, platform) {
 
 if (entries.client) await check("client", entries.client, "neutral");
 if (entries.server) await check("server", entries.server, "node");
+
+// ------------------------------------------------------------------ shared and client stay off server/
+// Paseo refuses a shared or client module that imports from server/, a type-only import included. esbuild
+// drops type imports, so the bundles above cannot see one; the source is read instead.
+function sourcesUnder(dir) {
+  if (!existsSync(join(root, dir))) return [];
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? sourcesUnder(`${dir}/${entry.name}`) : /\.(ts|tsx)$/.test(entry.name) ? [`${dir}/${entry.name}`] : [],
+  );
+}
+for (const file of [...sourcesUnder("shared"), ...sourcesUnder("client"), ...(entries.client ? [entries.client] : [])]) {
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']*)["']/g)) {
+    const target = relative(root, resolve(root, dirname(file), match[1]));
+    if (target === "server" || target.startsWith("server/") || target.startsWith("index.server")) {
+      fail(`${file} imports ${match[1]}: shared and client code may not import from server/, types included`);
+    }
+  }
+}
 
 if (problems.length) {
   console.error(`\ncheck-plugin: ${problems.length} problem(s) in ${relative(process.cwd(), root) || "."}`);

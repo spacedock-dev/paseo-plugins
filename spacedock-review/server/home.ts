@@ -10,7 +10,8 @@ import type { HomeList, HomeRow, ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl } from "../shared/review";
 import { CredentialError, loadCredential } from "./credential";
 import { readPublishRecords } from "./publish";
-import { readBinding } from "./review-api";
+import { isText, readBinding } from "./review-api";
+import { PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
 import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
@@ -127,13 +128,16 @@ interface DeviceBriefing {
   revokedAt: string | null;
 }
 
+type BriefingsReply = NonNullable<ReplyBody<"GET", typeof PATHS.briefings>>;
+type ListedBriefing = NonNullable<BriefingsReply["briefings"]>[number];
+
 async function deviceBriefings(origin: string, paired: readonly string[]): Promise<DeviceBriefing[] | null> {
   const credential = await deviceCredential(origin);
   if (!credential) return null;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 10_000);
   // request() refuses an HTTP redirect with a plain error, which Home shows as its list error.
-  const response = await request(`${origin}/api/briefings`, {
+  const response = await request(reviewUrl(origin, "GET", PATHS.briefings), {
     headers: {
       accept: "application/json",
       authorization: `Bearer ${credential.secret}`,
@@ -144,9 +148,9 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
   if (!response.ok) {
     throw new Error(`${origin} answered ${response.status}: ${await errorText(response, [credential.secret])}`);
   }
-  const body = (await response.json()) as { briefings?: Array<Partial<DeviceBriefing>> };
+  const body = await replyJson(response, "GET", PATHS.briefings);
   return (body.briefings ?? [])
-    .filter((b): b is DeviceBriefing => typeof b.shareUrl === "string" && isShareUrl(b.shareUrl, paired))
+    .filter((b): b is ListedBriefing & { shareUrl: string } => isText(b.shareUrl) && isShareUrl(b.shareUrl, paired))
     .map((b) => ({
       shareUrl: b.shareUrl,
       createdAt: b.createdAt ?? null,

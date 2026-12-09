@@ -163,6 +163,13 @@ describe("listHome", () => {
     expect((await listHome()).listError).toBe(`${ORIGIN} answered 401: device unknown`);
   });
 
+  it("sets listError for a listing whose briefings is not a list", async () => {
+    await writeCredential(state.dir, ORIGIN);
+    const { listHome } = await load();
+    mockFetch(() => json({ briefings: {} }));
+    expect((await listHome()).listError).toBe("(body.briefings ?? []).filter is not a function");
+  });
+
   it("skips a credential file that is not a credential", async () => {
     await writeCredential(state.dir, ORIGIN, { deviceId: "dev_1" });
     const { listHome } = await load();

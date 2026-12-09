@@ -30,8 +30,9 @@ import {
 } from "./credential";
 import { acquireLock, LockBusy, privateDir } from "./lock";
 import { stateDir } from "./relay";
-import { ApiError, apiCall, type ApiReply, errorCode, form, readBinding } from "./review-api";
+import { ApiError, apiCall, errorCode, form, isFlag, isShape, isText, oneOf, readBinding, type Reply } from "./review-api";
 import { isObject } from "./strict-json";
+import { PATHS } from "../shared/review-paths";
 
 export class PairError extends Error {}
 
@@ -187,66 +188,64 @@ interface Metadata {
 
 /** The service's pairing metadata, every endpoint checked to be on the same origin before any is used. */
 async function fetchMetadata(origin: string): Promise<Metadata> {
-  const reply = await apiCall(`${origin}/.well-known/oauth-authorization-server`, {});
+  const reply = await apiCall(origin, "GET", PATHS.pairingMetadata, {});
   const m = reply.body;
-  if (reply.status !== 200 || !isObject(m)) throw new PairError(NOTICE.noPairing);
-  const endpoint = (value: unknown): value is string =>
+  if (reply.status !== 200 || !isShape(m)) throw new PairError(NOTICE.noPairing);
+  const endpoint = (value: string | undefined): value is string =>
     typeof value === "string" && value.startsWith(`${origin}/`) && !/[?#@]/.test(value);
-  const list = (value: unknown, item: string) => Array.isArray(value) && value.includes(item);
+  const list = (value: readonly string[] | undefined, item: string) => Array.isArray(value) && value.includes(item);
   const caps = m.subspace_pairing_capabilities_supported;
-  const ok =
-    m.issuer === origin &&
-    endpoint(m.device_authorization_endpoint) &&
-    endpoint(m.token_endpoint) &&
-    endpoint(m.revocation_endpoint) &&
-    endpoint(m.binding_endpoint) &&
-    list(m.grant_types_supported, "urn:ietf:params:oauth:grant-type:device_code") &&
-    list(m.scopes_supported, "pair") &&
-    list(m.token_endpoint_auth_methods_supported, "subspace_device_credential") &&
-    Array.isArray(caps) &&
-    caps.every((c) => typeof c === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(c) && c.length <= 128) &&
-    new Set(caps).size === caps.length &&
-    caps.includes(CAPABILITY);
-  if (!ok) throw new PairError(NOTICE.noPairing);
-  return {
-    device: m.device_authorization_endpoint as string,
-    token: m.token_endpoint as string,
-    revocation: m.revocation_endpoint as string,
-    binding: m.binding_endpoint as string,
-  };
+  const { device_authorization_endpoint: device, token_endpoint: token, revocation_endpoint: revocation, binding_endpoint: binding } = m;
+  if (
+    !(
+      m.issuer === origin &&
+      endpoint(device) &&
+      endpoint(token) &&
+      endpoint(revocation) &&
+      endpoint(binding) &&
+      list(m.grant_types_supported, "urn:ietf:params:oauth:grant-type:device_code") &&
+      list(m.scopes_supported, "pair") &&
+      list(m.token_endpoint_auth_methods_supported, "subspace_device_credential") &&
+      Array.isArray(caps) &&
+      caps.every((c) => typeof c === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(c) && c.length <= 128) &&
+      new Set(caps).size === caps.length &&
+      caps.includes(CAPABILITY)
+    )
+  ) {
+    throw new PairError(NOTICE.noPairing);
+  }
+  return { device, token, revocation, binding };
 }
 
-const intOf = (value: unknown, min: number, max: number): number | null =>
+const intOf = (value: number | undefined, min: number, max: number): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
 
 /** The create reply, checked as /pair.md lists. Null when anything is off. */
-function intentOf(origin: string, body: unknown): PairRecord["intent"] | null {
-  if (!isObject(body)) return null;
+function intentOf(origin: string, body: Reply<"POST", typeof PATHS.pairIntent>["body"]): PairRecord["intent"] | null {
+  if (!isShape(body)) return null;
   const expiresIn = intOf(body.expires_in, 1, 600);
   const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
-  const uri = body.intent_uri;
-  const ok =
-    body.pairing_mode === CAPABILITY &&
-    typeof body.intent_handle === "string" &&
-    /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(body.intent_handle) &&
-    typeof uri === "string" &&
-    uri.startsWith(`${origin}/pair/intent/`) &&
-    /^[A-Za-z0-9_-]{32}$/.test(uri.slice(`${origin}/pair/intent/`.length)) &&
-    typeof body.user_code === "string" &&
-    /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(body.user_code) &&
-    expiresIn !== null &&
-    interval !== null &&
-    body.terminal === false &&
-    body.deadline_phase === "approval" &&
-    ["awaiting_start", "armed", "awaiting_approval", "approved"].includes(body.status as string);
-  if (!ok) return null;
-  return {
-    handle: body.intent_handle as string,
-    uri: uri as string,
-    code: body.user_code as string,
-    expiresAt: Date.now() + expiresIn! * 1000,
-    interval: interval!,
-  };
+  const { intent_handle: handle, intent_uri: uri, user_code: code } = body;
+  if (
+    !(
+      body.pairing_mode === CAPABILITY &&
+      isText(handle) &&
+      /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(handle) &&
+      isText(uri) &&
+      uri.startsWith(`${origin}/pair/intent/`) &&
+      /^[A-Za-z0-9_-]{32}$/.test(uri.slice(`${origin}/pair/intent/`.length)) &&
+      isText(code) &&
+      /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(code) &&
+      expiresIn !== null &&
+      interval !== null &&
+      body.terminal === false &&
+      body.deadline_phase === "approval" &&
+      oneOf(body.status, ["awaiting_start", "armed", "awaiting_approval", "approved"])
+    )
+  ) {
+    return null;
+  }
+  return { handle, uri, code, expiresAt: Date.now() + expiresIn * 1000, interval };
 }
 
 type StatusAnswer =
@@ -257,23 +256,23 @@ type StatusAnswer =
   | { kind: "unknown" };
 
 /** One status reply as a state, checking the whole status/terminal/phase/reason combination. */
-function statusOf(body: unknown): StatusAnswer {
-  if (!isObject(body)) return { kind: "unknown" };
+function statusOf(body: Reply<"POST", typeof PATHS.pairIntentStatus>["body"]): StatusAnswer {
+  if (!isShape(body)) return { kind: "unknown" };
   const { status, terminal, deadline_phase: phase, reason } = body;
   const expiresIn = intOf(body.expires_in, 0, 600);
   const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
   if (terminal === false && reason === undefined && expiresIn !== null && interval !== null) {
-    if (phase === "approval" && ["awaiting_start", "armed", "awaiting_approval"].includes(status as string)) {
+    if (phase === "approval" && oneOf(status, ["awaiting_start", "armed", "awaiting_approval"])) {
       return { kind: "waiting", expiresIn, interval };
     }
     if (phase === "binding" && status === "approved") return { kind: "approved", expiresIn, interval };
   }
   if (terminal !== true) return { kind: "unknown" };
   if (status === "bound" && reason === "bound") return { kind: "bound" };
-  if (status === "cancelled" && ["browser_cancelled", "client_stopped", "client_declined"].includes(reason as string)) {
+  if (status === "cancelled" && oneOf(reason, ["browser_cancelled", "client_stopped", "client_declined"])) {
     return { kind: "ended", state: "cancelled" };
   }
-  if (status === "expired" && ["approval_deadline", "binding_deadline"].includes(reason as string)) {
+  if (status === "expired" && oneOf(reason, ["approval_deadline", "binding_deadline"])) {
     return { kind: "ended", state: "expired" };
   }
   if (status === "changed") return { kind: "ended", state: "ended", notice: NOTICE.changed };
@@ -606,10 +605,9 @@ export class PairSessions {
         await this.wait(session, (notBefore - Date.now()) / 1000 / PAIR_TIMING.scale);
         continue;
       }
-      let reply: ApiReply | null = null;
+      let reply: Reply<"POST", typeof PATHS.pairIntent> | null = null;
       try {
-        reply = await apiCall(`${origin}/api/pair/intent`, {
-          method: "POST",
+        reply = await apiCall(origin, "POST", PATHS.pairIntent, {
           credential,
           headers: { "Idempotency-Key": record.key },
           body: form({ ...record.tuple }),
@@ -668,8 +666,7 @@ export class PairSessions {
   }
 
   private async status(origin: string, credential: DeviceCredential, handle: string): Promise<StatusAnswer & { slowDown?: boolean; retryAfter?: number | null }> {
-    const reply = await apiCall(`${origin}/api/pair/intent/status`, {
-      method: "POST",
+    const reply = await apiCall(origin, "POST", PATHS.pairIntentStatus, {
       credential,
       body: form({ intent_handle: handle }),
     });
@@ -751,8 +748,7 @@ export class PairSessions {
     const handle = record.intent!.handle;
     // The person pressed Pair: the code and link are no longer needed on the card.
     this.update(session, { state: "pending", code: undefined, link: undefined, notice: undefined });
-    const child = await apiCall(metadata.device, {
-      method: "POST",
+    const child = await apiCall({ discovered: metadata.device }, "POST", PATHS.pairDeviceAuthorization, {
       credential,
       body: form({ intent_handle: handle, ...record.tuple }),
     });
@@ -760,12 +756,12 @@ export class PairSessions {
     const c = child.body;
     if (
       child.status !== 200 ||
-      !isObject(c) ||
+      !isShape(c) ||
       c.pairing_mode !== CAPABILITY ||
       c.intent_handle !== handle ||
       c.user_code !== record.intent!.code ||
       c.verification_uri !== `${origin}/pair` ||
-      typeof c.device_code !== "string" ||
+      !isText(c.device_code) ||
       !c.device_code ||
       intOf(c.expires_in, 1, 600) === null ||
       intOf(c.interval, 5, Number.MAX_SAFE_INTEGER) === null ||
@@ -777,13 +773,12 @@ export class PairSessions {
     const deviceCode = c.device_code;
     let wait = Math.max(intOf(c.interval, 5, Number.MAX_SAFE_INTEGER)!, interval);
     const deadline = performance.now() + intOf(c.expires_in, 1, 600)! * 1000 * PAIR_TIMING.scale;
-    let token: ApiReply | null = null;
+    let token: Reply<"POST", typeof PATHS.pairToken> | null = null;
     for (;;) {
       if (performance.now() + wait * 1000 * PAIR_TIMING.scale >= deadline) break;
       await this.wait(session, wait);
       try {
-        token = await apiCall(metadata.token, {
-          method: "POST",
+        token = await apiCall({ discovered: metadata.token }, "POST", PATHS.pairToken, {
           credential,
           body: form({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode }),
         });
@@ -814,31 +809,31 @@ export class PairSessions {
       return;
     }
     if (
-      !isObject(t) ||
+      !isShape(t) ||
       t.pairing_mode !== CAPABILITY ||
       "for" in t ||
       t.intent_handle !== handle ||
       t.token_type !== "Bearer" ||
       t.scope !== "pair" ||
-      typeof t.access_token !== "string" ||
+      !isText(t.access_token) ||
       !t.access_token ||
       intOf(t.expires_in, 1, Number.MAX_SAFE_INTEGER) === null ||
-      !isObject(t.account) ||
-      typeof t.account.email !== "string" ||
+      !isShape(t.account) ||
+      !isText(t.account.email) ||
       !t.account.email ||
-      typeof t.account.name !== "string"
+      !isText(t.account.name)
     ) {
       this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
       return;
     }
     const account = t.account.email;
-    let bind: ApiReply | null = null;
+    let bind: Reply<"POST", typeof PATHS.deviceBinding> | null = null;
     try {
-      bind = await apiCall(metadata.binding, { method: "POST", credential, body: form({ access_token: t.access_token }) });
+      bind = await apiCall({ discovered: metadata.binding }, "POST", PATHS.deviceBinding, { credential, body: form({ access_token: t.access_token }) });
     } catch {
       bind = null;
     }
-    if (bind?.status === 200 && isObject(bind.body) && bind.body.bound === true && typeof bind.body.already === "boolean") {
+    if (bind?.status === 200 && isShape(bind.body) && bind.body.bound === true && isFlag(bind.body.already)) {
       await dropRecord(origin);
       this.update(session, { state: "paired", account });
       return;
@@ -853,9 +848,9 @@ export class PairSessions {
   }
 
   private async cancelAt(metadata: Metadata | null, credential: DeviceCredential, handle: string, origin?: string): Promise<boolean> {
-    const url = metadata?.revocation ?? `${origin}/api/pair/cancel`;
-    const reply = await apiCall(url, { method: "POST", credential, body: form({ intent_handle: handle, reason: "stopped" }) });
-    return reply.status === 200 && isObject(reply.body) && reply.body.ok === true;
+    const at = metadata ? { discovered: metadata.revocation } : origin!;
+    const reply = await apiCall(at, "POST", PATHS.pairCancel, { credential, body: form({ intent_handle: handle, reason: "stopped" }) });
+    return reply.status === 200 && isShape(reply.body) && reply.body.ok === true;
   }
 
   /** Reads the binding and the request's status to see which outcome won. Read-only. */

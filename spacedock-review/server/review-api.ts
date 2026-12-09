@@ -5,6 +5,7 @@
 import type { DeviceCredential } from "./credential";
 import { request } from "./relay";
 import { isObject, parseStrict } from "./strict-json";
+import { type Method, type PathOf, type PathParams, PATHS, type ReplyBody, reviewUrl } from "../shared/review-paths";
 
 /** A refused, unreadable or unreachable call. Its message never holds a credential or a reply body. */
 export class ApiError extends Error {
@@ -21,11 +22,37 @@ export class ApiError extends Error {
   }
 }
 
-export interface ApiReply {
+export interface ApiReply<Body = unknown> {
   status: number;
   /** The reply's JSON value, checked by parseStrict; null when the body is empty or not strict JSON. */
-  body: unknown;
+  body: Body | null;
   retryAfter: number | null;
+}
+
+/** The reply of one operation of the service's OpenAPI document: its fields are the ones the document names. */
+export type Reply<M extends Method, P extends PathOf<M>> = ApiReply<ReplyBody<M, P>>;
+
+interface CallInit {
+  credential?: DeviceCredential;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+  timeoutMs?: number;
+}
+
+/**
+ * Calls one operation of the service: `method` and `path` must be in its OpenAPI document, and the reply's
+ * fields are typed from it. `at` is the origin; `{ discovered }` is the full address the service's own
+ * metadata gave for this operation, used as it is.
+ */
+export function apiCall<M extends Method, P extends PathOf<M>>(
+  at: string | { discovered: string },
+  method: M,
+  path: P,
+  init: CallInit,
+  ...params: PathParams<M, P>
+): Promise<Reply<M, P>> {
+  const url = typeof at === "string" ? reviewUrl(at, method, path, ...params) : at.discovered;
+  return send(url, { ...init, method }) as Promise<Reply<M, P>>;
 }
 
 export function credentialHeaders(credential: DeviceCredential): Record<string, string> {
@@ -41,16 +68,13 @@ function retryAfterOf(response: Response): number | null {
 }
 
 /** Sends one request and reads its reply privately. A network failure or redirect throws ApiError(status null). */
-export async function apiCall(
-  url: string,
-  init: { method?: string; credential?: DeviceCredential; headers?: Record<string, string>; body?: string | Uint8Array; timeoutMs?: number },
-): Promise<ApiReply> {
+async function send(url: string, init: CallInit & { method: Method }): Promise<ApiReply> {
   let response: Response;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), init.timeoutMs ?? 10_000);
   try {
     response = await request(url, {
-      method: init.method ?? "GET",
+      method: init.method,
       headers: {
         accept: "application/json",
         ...(init.credential ? credentialHeaders(init.credential) : {}),
@@ -83,18 +107,47 @@ export async function apiCall(
   return { status: response.status, body, retryAfter: retryAfterOf(response) };
 }
 
+/** `typeof value === "string"` for a reply field the document types as a string; another type there fails `tsc`. */
+export const isText = (value: string | null | undefined): value is string => typeof value === "string";
+
+/** `typeof value === "boolean"` for a reply field the document types as a boolean; another type there fails `tsc`. */
+export const isFlag = (value: boolean | null | undefined): value is boolean => typeof value === "boolean";
+
+/** `typeof value === "number"` for a reply field the document types as a number; another type there fails `tsc`. */
+export const isCount = (value: number | null | undefined): value is number => typeof value === "number";
+
+/** Whether a reply value is an object (not null, not a list), for a value the document types as an object. */
+export const isShape = <T extends object>(value: T | null | undefined): value is T => isObject(value);
+
+/** Whether a reply field the document types as a string is one of `allowed`. */
+export const oneOf = (value: string | undefined, allowed: readonly string[]): boolean =>
+  typeof value === "string" && allowed.includes(value);
+
+/** The fields a refusal is read from, as the document types them. */
+export interface ErrorFields {
+  code?: string;
+  error?: string;
+}
+
+/**
+ * A reply a refusal can be read from. The document must name `error` for the operation, as a string, and
+ * `code`, where it names one, as a string too: a reply without `error`, or with either retyped, fails `tsc`
+ * at the call.
+ */
+export type RefusalReply<Body extends ErrorFields> = ApiReply<Body> & ("error" extends keyof Body ? unknown : never);
+
 /** The reply's error code: `code`, else `error` when it is a short code-like token. Never free text. */
-export function errorCode(reply: ApiReply): string | null {
-  if (!isObject(reply.body)) return null;
+export function errorCode<Body extends ErrorFields>(reply: RefusalReply<Body>): string | null {
+  if (!isShape(reply.body)) return null;
   const { code, error } = reply.body;
-  if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
-  if (typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error)) return error;
+  if (isText(code) && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
+  if (isText(error) && /^[a-z0-9_]{1,64}$/.test(error)) return error;
   return null;
 }
 
 /** The reply's `error` sentence, only when it is a short plain line from a fixed set the caller expects. */
-export function errorSentence(reply: ApiReply): string | null {
-  if (!isObject(reply.body) || typeof reply.body.error !== "string") return null;
+export function errorSentence<Body extends ErrorFields>(reply: RefusalReply<Body>): string | null {
+  if (!isShape(reply.body) || !isText(reply.body.error)) return null;
   return reply.body.error.length <= 120 ? reply.body.error : null;
 }
 
@@ -103,12 +156,12 @@ export function errorSentence(reply: ApiReply): string | null {
  * `{bound: boolean}` from a 200 answers; a refusal, timeout or malformed reply throws (it is not "false").
  */
 export async function readBinding(origin: string, credential: DeviceCredential): Promise<boolean> {
-  const reply = await apiCall(`${origin}/api/device/binding`, { credential });
+  const reply = await apiCall(origin, "GET", PATHS.deviceBinding, { credential });
   if (reply.status === 401 && errorCode(reply) === "device_credential_revoked") {
     throw new ApiError("This computer's device credential was revoked at Spacedock Review.", 401, "device_credential_revoked");
   }
   if (reply.status !== 200) throw new ApiError(`Spacedock Review refused the binding check (${reply.status}).`, reply.status, errorCode(reply));
-  if (!isObject(reply.body) || typeof reply.body.bound !== "boolean") {
+  if (!isShape(reply.body) || !isFlag(reply.body.bound)) {
     throw new ApiError("Spacedock Review answered the binding check in an unexpected form.", 200);
   }
   return reply.body.bound;
