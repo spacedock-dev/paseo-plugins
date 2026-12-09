@@ -61,12 +61,17 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.plugin }}/package-lock.json
       - run: npm ci
-      # A plugin with generated API types: regenerate them from its pinned OpenAPI document; any difference
-      # from the committed file fails.
+      # A plugin with generated API types: regenerate them from its pinned OpenAPI document. Any difference
+      # from what is committed fails, a generated file that was never committed included.
       - name: generated API types are current
         run: |
           npm run gen:api --if-present
-          git diff --exit-code -- .
+          changed="$(git status --porcelain --untracked-files=all -- .)"
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            git diff -- . | head -100
+            exit 1
+          fi
       # typecheck, lint, unit tests, and the package/bundle check
       - run: npm run ci
       # Installs the plugin as committed (a git clone of HEAD, as a Git install gets it) into a

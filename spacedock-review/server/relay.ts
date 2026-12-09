@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isBlankQuote, MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
-import { PATHS, type ReplyBody, reviewUrl } from "../shared/review-paths";
+import { PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
 
 /**
  * One review's Room session, stored under the share link the person opened. When the service redirected
@@ -220,7 +220,7 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
     if (!response.ok) {
       throw new ReviewError(`Could not open the review: ${await errorText(response, sessionSecrets(sent))}`);
     }
-    const answer = (await response.json()) as RoomReply;
+    const answer = await replyJson(response, "POST", PATHS.room);
     if (answer.redirect) {
       url = `${new URL(answer.redirect).origin}${new URL(link).pathname}`;
       continue;
@@ -260,7 +260,7 @@ async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
       },
       body: JSON.stringify(body),
     });
-    if (response.ok) return (await response.json()) as RoomReply;
+    if (response.ok) return replyJson(response, "POST", PATHS.room);
     const text = await errorText(response, sessionSecrets(held));
     // Re-enter only for a refused CSRF token, as the Room page does; a revoked session is not
     // silently replaced.
@@ -279,9 +279,14 @@ async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
  * retypes the field fails `tsc` at the call.
  */
 function sentAsTrue(earlierVersion: number | undefined): boolean {
-  const value: unknown = earlierVersion;
-  return value === true;
+  return typeof earlierVersion === "boolean" && earlierVersion;
 }
+
+/** Whether a reply field the document types as a boolean is set. */
+const isSet = (value: boolean | undefined): boolean => Boolean(value);
+
+/** A reply field the document types as a string, encoded for a path segment. */
+const encoded = (value: string): string => encodeURIComponent(value);
 
 function digestOf(value: string | undefined): string | null {
   return value && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : null;
@@ -364,13 +369,13 @@ async function publisherRead(
   const list = await request(reviewUrl(origin, "GET", PATHS.briefingResults, { b: briefingId }), { headers });
   if (list.status === 401 || list.status === 403 || list.status === 404) return null;
   if (!list.ok) throw new ReviewError(`Could not list comments: ${await errorText(list, [credential.secret])}`);
-  const { results } = (await list.json()) as NonNullable<ReplyBody<"GET", typeof PATHS.briefingResults>>;
+  const { results } = await replyJson(list, "GET", PATHS.briefingResults);
   const comments: ReviewComment[] = [];
   let decision: ReviewSnapshot["decision"] = null;
   const settled = await Promise.allSettled(
     results!.map(async (summary) => {
       const response = await request(
-        reviewUrl(origin, "GET", PATHS.briefingResultJson, { b: briefingId, r: encodeURIComponent(summary.resultId!) }),
+        reviewUrl(origin, "GET", PATHS.briefingResultJson, { b: briefingId, r: encoded(summary.resultId!) }),
         { headers },
       );
       if (!response.ok) return null;
@@ -393,7 +398,7 @@ async function publisherRead(
       comments.push({
         id: annotation.id ?? null,
         author,
-        authorKind: summary.owner ? "owner" : kind,
+        authorKind: isSet(summary.owner) ? "owner" : kind,
         body: annotation.body ?? "",
         quote: annotation.selectors?.find((s) => s.type === "TextQuoteSelector")?.exact ?? null,
         receivedAt: summary.receivedAt!,
@@ -402,7 +407,7 @@ async function publisherRead(
       });
     }
     // Only a Resolution whose envelope says owner is the owner's decision.
-    if (result.resolution?.decision && summary.owner) {
+    if (result.resolution?.decision && isSet(summary.owner)) {
       decision = {
         decision: result.resolution.decision,
         reason: result.resolution.reason ?? null,
@@ -466,11 +471,11 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     comments.sort((a, b) => (a.receivedAt ?? "").localeCompare(b.receivedAt ?? ""));
   } else {
     comments = own;
-    if (read.feedbackSharing?.peersAvailable) {
+    if (isSet(read.feedbackSharing?.peersAvailable)) {
       try {
         const peers = await roomAction(link, { action: "reviewer-feedback", after: null });
         for (const peer of peers.feedback ?? []) {
-          if (peer.mine) continue;
+          if (isSet(peer.mine)) continue;
           const { author, kind } = authorOf(peer.by);
           comments.push({
             id: peer.id ?? null,
@@ -543,8 +548,9 @@ export async function postComment(input: {
       name: wanted,
     });
     // The document names the stored name as `reviewer.displayName`. A top-level `displayName`, which it does
-    // not name, is still read when that one is absent, as before.
-    label = set.reviewer?.displayName ?? (set as { displayName?: string }).displayName ?? wanted;
+    // not name, is still read when that one is absent.
+    const topLevel = "displayName" in set && typeof set.displayName === "string" ? set.displayName : undefined;
+    label = set.reviewer?.displayName ?? topLevel ?? wanted;
   }
   if (!label) throw new ReviewError("Review gave this session no name.");
 

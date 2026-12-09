@@ -113,18 +113,41 @@ export const isText = (value: string | null | undefined): value is string => typ
 /** `typeof value === "boolean"` for a reply field the document types as a boolean; another type there fails `tsc`. */
 export const isFlag = (value: boolean | null | undefined): value is boolean => typeof value === "boolean";
 
+/** `typeof value === "number"` for a reply field the document types as a number; another type there fails `tsc`. */
+export const isCount = (value: number | null | undefined): value is number => typeof value === "number";
+
+/** Whether a reply value is an object (not null, not a list), for a value the document types as an object. */
+export const isShape = <T extends object>(value: T | null | undefined): value is T => isObject(value);
+
+/** Whether a reply field the document types as a string is one of `allowed`. */
+export const oneOf = (value: string | undefined, allowed: readonly string[]): boolean =>
+  typeof value === "string" && allowed.includes(value);
+
+/** The fields a refusal is read from, as the document types them. */
+export interface ErrorFields {
+  code?: string;
+  error?: string;
+}
+
+/**
+ * A reply a refusal can be read from. The document must name `error` for the operation, as a string, and
+ * `code`, where it names one, as a string too: a reply without `error`, or with either retyped, fails `tsc`
+ * at the call.
+ */
+export type RefusalReply<Body extends ErrorFields> = ApiReply<Body> & ("error" extends keyof Body ? unknown : never);
+
 /** The reply's error code: `code`, else `error` when it is a short code-like token. Never free text. */
-export function errorCode(reply: ApiReply): string | null {
-  if (!isObject(reply.body)) return null;
+export function errorCode<Body extends ErrorFields>(reply: RefusalReply<Body>): string | null {
+  if (!isShape(reply.body)) return null;
   const { code, error } = reply.body;
-  if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
-  if (typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error)) return error;
+  if (isText(code) && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
+  if (isText(error) && /^[a-z0-9_]{1,64}$/.test(error)) return error;
   return null;
 }
 
 /** The reply's `error` sentence, only when it is a short plain line from a fixed set the caller expects. */
-export function errorSentence(reply: ApiReply): string | null {
-  if (!isObject(reply.body) || typeof reply.body.error !== "string") return null;
+export function errorSentence<Body extends ErrorFields>(reply: RefusalReply<Body>): string | null {
+  if (!isShape(reply.body) || !isText(reply.body.error)) return null;
   return reply.body.error.length <= 120 ? reply.body.error : null;
 }
 
@@ -138,7 +161,7 @@ export async function readBinding(origin: string, credential: DeviceCredential):
     throw new ApiError("This computer's device credential was revoked at Spacedock Review.", 401, "device_credential_revoked");
   }
   if (reply.status !== 200) throw new ApiError(`Spacedock Review refused the binding check (${reply.status}).`, reply.status, errorCode(reply));
-  if (!isObject(reply.body) || !isFlag(reply.body.bound)) {
+  if (!isShape(reply.body) || !isFlag(reply.body.bound)) {
     throw new ApiError("Spacedock Review answered the binding check in an unexpected form.", 200);
   }
   return reply.body.bound;

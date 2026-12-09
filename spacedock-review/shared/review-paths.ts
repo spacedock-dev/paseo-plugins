@@ -72,6 +72,14 @@ export type Loose<U> =
 export type ReplyBody<M extends Method, P extends PathOf<M>> = Loose<P extends unknown ? JsonBodyOf<paths[P & keyof paths][Lowercase<M>]> : never>;
 
 /**
+ * A reply's JSON as the shape the document gives the operation. `method` and `path` are checked like any other
+ * use. Parsed JSON has no type of its own; here, and in `apiCall`, is where it gets the generated one.
+ */
+export async function replyJson<M extends Method, P extends PathOf<M>>(response: Response, _method: M, _path: P): Promise<NonNullable<ReplyBody<M, P>>> {
+  return (await response.json()) as NonNullable<ReplyBody<M, P>>;
+}
+
+/**
  * The path of an operation with its parameters filled in. A value goes in exactly as given: the service takes a
  * Briefing id with its colon and refuses a percent-encoded one, so encoding is the caller's choice.
  */

@@ -11,7 +11,7 @@ import { REVIEW_ORIGIN } from "../shared/review";
 import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
 import { acquireLockWait, LockBusy, privateDir } from "./lock";
 import { redact, ReviewError, stateDir, stateHome } from "./relay";
-import { ApiError, apiCall, type ApiReply, errorCode, errorSentence, isText, readBinding, type Reply } from "./review-api";
+import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, type ErrorFields, isText, readBinding, type RefusalReply, type Reply } from "./review-api";
 import { isObject } from "./strict-json";
 import { PATHS, SHARE_PREFIX } from "../shared/review-paths";
 
@@ -324,30 +324,41 @@ async function prepare(
   return txn;
 }
 
-/** The reply to a publish or a revise: the fields of both. */
-type SendReply = Reply<"POST", typeof PATHS.briefing | typeof PATHS.roomBriefing>;
+type PublishReply = Reply<"POST", typeof PATHS.briefing>;
+type ReviseReply = Reply<"POST", typeof PATHS.roomBriefing>;
 type Acceptance = NonNullable<Reply<"GET", typeof PATHS.briefingAcceptance>["body"]>;
 
-/** Sends the saved request, retrying an unanswered or busy send with the same bytes and key only. */
-async function send(txn: Transaction, credential: DeviceCredential): Promise<SendReply | null> {
+/** What one send carries: the saved bytes, their Content-Type and the saved key. */
+interface SendInit {
+  credential: DeviceCredential;
+  headers: Record<string, string>;
+  body: Uint8Array;
+  timeoutMs: number;
+}
+
+/**
+ * Sends the saved request with `call` (the publish or the revise operation), retrying an unanswered or busy
+ * send with the same bytes and key only. The reply keeps the type of the operation that was called.
+ */
+async function send<R extends { status: number; retryAfter: number | null }>(
+  txn: Transaction,
+  credential: DeviceCredential,
+  call: (init: SendInit) => Promise<R>,
+): Promise<R | null> {
   const body = await readFile(join(txnDir(), `${txn.id}.bin`));
   for (let attempt = 1; ; attempt += 1) {
     // The service's wait holds across calls and restarts: nothing is sent before it ends.
     const left = (txn.notBefore ?? 0) - Date.now();
     if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
     if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
-    let reply: SendReply | null = null;
-    const init = {
-      credential,
-      headers: { "Content-Type": txn.contentType, "Idempotency-Key": txn.key },
-      body,
-      timeoutMs: PUBLISH_TIMING.timeoutMs,
-    };
+    let reply: R | null = null;
     try {
-      reply =
-        txn.kind === "publish"
-          ? await apiCall(txn.origin, "POST", PATHS.briefing, init)
-          : await apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` });
+      reply = await call({
+        credential,
+        headers: { "Content-Type": txn.contentType, "Idempotency-Key": txn.key },
+        body,
+        timeoutMs: PUBLISH_TIMING.timeoutMs,
+      });
     } catch (error) {
       // A refused redirect is an answer: the request was not delivered there.
       if (error instanceof ApiError && /redirect/i.test(error.message)) throw new ReviewError(error.message);
@@ -381,100 +392,128 @@ const UNSURE =
 async function acceptance(origin: string, credential: DeviceCredential, briefingId: string): Promise<Acceptance | null> {
   const reply = await apiCall(origin, "GET", PATHS.briefingAcceptance, { credential }, { b: briefingId });
   if (reply.status === 404) return null;
-  if (reply.status !== 200 || !isObject(reply.body)) throw new ReviewError(UNSURE);
+  if (reply.status !== 200 || !isShape(reply.body)) throw new ReviewError(UNSURE);
   return reply.body;
 }
 
 const shareOk = (origin: string, value: string | undefined): value is string =>
   typeof value === "string" && value.startsWith(`${origin}${SHARE_PREFIX}`) && /^[a-z2-7]{16}$/.test(value.slice(`${origin}${SHARE_PREFIX}`.length));
 
-/** Turns an accepted send into the file's record. Throws when the answer does not fit the request. */
-async function accept(txn: Transaction, credential: DeviceCredential, reply: SendReply): Promise<PublishRecord> {
-  const r = reply.body;
-  if (!isObject(r) || r.briefingId !== txn.briefingId || !shareOk(txn.origin, r.shareUrl)) throw new ReviewError(UNSURE);
-  let roomId: string;
-  let version: number;
-  if (txn.kind === "revise") {
-    const base = txn.base!;
-    if (r.roomId !== txn.roomId || r.baseBriefingId !== base.briefingId || r.shareUrl !== base.shareUrl || r.version !== base.version + 1) {
-      throw new ReviewError(UNSURE);
-    }
-    roomId = txn.roomId!;
-    version = base.version + 1;
-  } else {
-    // The publisher-authenticated readback confirms the Room, the version and the exact manifest.
-    const a = await acceptance(txn.origin, credential, txn.briefingId);
-    if (
-      !a ||
-      a.briefingId !== txn.briefingId ||
-      a.shareUrl !== r.shareUrl ||
-      !isText(a.roomId) ||
-      !/^room_[a-z2-7]+$/.test(a.roomId) ||
-      a.version !== 1 ||
-      a.baseBriefingId !== null ||
-      !sameJson(a.manifest, txn.manifest)
-    ) {
-      throw new ReviewError(UNSURE);
-    }
-    roomId = a.roomId;
-    version = 1;
-  }
+/** The file's record of an accepted send. */
+function recordOf(txn: Transaction, shareUrl: string, roomId: string, version: number, expiresAt: string | undefined): PublishRecord {
   return {
     origin: txn.origin,
     path: txn.path,
-    shareUrl: r.shareUrl as string,
+    shareUrl,
     roomId,
     briefingId: txn.briefingId,
     version,
     question: txn.question,
     documentName: txn.documentName,
     publishedAt: new Date().toISOString(),
-    expiresAt: isText(r.expiresAt) ? r.expiresAt : null,
+    expiresAt: isText(expiresAt) ? expiresAt : null,
   };
 }
 
+/** Turns an accepted publish into the file's record. Throws when the answer does not fit the request. */
+async function acceptPublish(txn: Transaction, credential: DeviceCredential, reply: PublishReply): Promise<PublishRecord> {
+  const r = reply.body;
+  if (!isShape(r) || r.briefingId !== txn.briefingId) throw new ReviewError(UNSURE);
+  const { shareUrl } = r;
+  if (!shareOk(txn.origin, shareUrl)) throw new ReviewError(UNSURE);
+  // The publisher-authenticated readback confirms the Room, the version and the exact manifest.
+  const a = await acceptance(txn.origin, credential, txn.briefingId);
+  if (!a) throw new ReviewError(UNSURE);
+  const manifest: object | undefined = a.manifest;
+  if (
+    a.briefingId !== txn.briefingId ||
+    a.shareUrl !== shareUrl ||
+    !isText(a.roomId) ||
+    !/^room_[a-z2-7]+$/.test(a.roomId) ||
+    a.version !== 1 ||
+    a.baseBriefingId !== null ||
+    !sameJson(manifest, txn.manifest)
+  ) {
+    throw new ReviewError(UNSURE);
+  }
+  return recordOf(txn, shareUrl, a.roomId, 1, r.expiresAt);
+}
+
+/** Turns an accepted revise into the file's record. Throws when the answer does not fit the request. */
+function acceptRevise(txn: Transaction, reply: ReviseReply): PublishRecord {
+  const r = reply.body;
+  if (!isShape(r) || r.briefingId !== txn.briefingId) throw new ReviewError(UNSURE);
+  const { shareUrl } = r;
+  if (!shareOk(txn.origin, shareUrl)) throw new ReviewError(UNSURE);
+  const base = txn.base!;
+  if (r.roomId !== txn.roomId || r.baseBriefingId !== base.briefingId || shareUrl !== base.shareUrl || r.version !== base.version + 1) {
+    throw new ReviewError(UNSURE);
+  }
+  return recordOf(txn, shareUrl, txn.roomId!, base.version + 1, r.expiresAt);
+}
+
 /** A link the service no longer revises: revoked, disabled, expired or unknown. */
-function linkGone(reply: ApiReply): boolean {
+function linkGone(reply: ReviseReply): boolean {
   if (reply.status === 410 || reply.status === 404) return true;
   const sentence = errorSentence(reply);
   return reply.status === 403 && (sentence === "room is revoked" || sentence === "room is disabled");
 }
 
-/** Sends `txn` and settles it. Returns the record, or "gone" when a revise found its link no longer live. */
-async function complete(txn: Transaction, credential: DeviceCredential): Promise<PublishRecord | "gone"> {
-  const reply = await send(txn, credential);
+/** The reply when the service answered; throws when it did not, or asked to wait. */
+function answered<R extends { status: number; retryAfter: number | null }>(reply: R | null): R {
   if (!reply || reply.status >= 500 || reply.status === 429) {
     if (reply?.retryAfter) throw new ReviewError(askedToWait(reply.retryAfter * 1000));
     throw new ReviewError(UNSURE);
   }
-  if (reply.status === 200 || reply.status === 201) {
-    const record = await accept(txn, credential, reply);
-    await saveRecord(record);
-    await dropTxn(txn);
-    return record;
-  }
-  // A definite refusal: this request is not sent again.
+  return reply;
+}
+
+/** Saves an accepted send's record and drops the saved request. */
+async function keep(txn: Transaction, record: PublishRecord): Promise<PublishRecord> {
+  await saveRecord(record);
   await dropTxn(txn);
-  const code = errorCode(reply);
-  if (txn.kind === "revise" && reply.status === 409 && code === "STALE_BASE") {
-    const latest = isObject(reply.body) && isObject(reply.body.latest) ? reply.body.latest.version : null;
-    throw new ReviewError(
-      `${txn.base!.shareUrl} has a newer version${typeof latest === "number" ? ` (version ${latest})` : ""} than the one ` +
-        "this computer last sent, so nothing was sent and nothing was overwritten. Open the review to see the latest.",
-    );
-  }
-  if (txn.kind === "revise" && linkGone(reply)) return "gone";
-  if (reply.status === 422 && code === "device_secret_in_content") {
-    throw new ReviewError(
+  return record;
+}
+
+/** The error for a definite refusal that no earlier rule explained. */
+function refusal<Body extends ErrorFields>(txn: Transaction, credential: DeviceCredential, reply: RefusalReply<Body>): ReviewError {
+  if (reply.status === 422 && errorCode(reply) === "device_secret_in_content") {
+    return new ReviewError(
       "The document contains this computer's device credential, so it was not sent. Remove it from the file; " +
         "then end and redo this computer's pairing, since the credential may be exposed.",
     );
   }
-  if (reply.status === 401) throw new ReviewError(notPaired(txn.origin));
+  if (reply.status === 401) return new ReviewError(notPaired(txn.origin));
   const why = errorSentence(reply);
-  throw new ReviewError(
+  return new ReviewError(
     `Spacedock Review refused the upload (${reply.status})${why ? `: ${redact(why, [credential.secret, credential.deviceId])}` : "."}`,
   );
+}
+
+/** Sends `txn` and settles it. Returns the record, or "gone" when a revise found its link no longer live. */
+async function complete(txn: Transaction, credential: DeviceCredential): Promise<PublishRecord | "gone"> {
+  if (txn.kind === "publish") {
+    const reply = answered(await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.briefing, init)));
+    if (reply.status === 200 || reply.status === 201) return keep(txn, await acceptPublish(txn, credential, reply));
+    // A definite refusal: this request is not sent again.
+    await dropTxn(txn);
+    throw refusal(txn, credential, reply);
+  }
+  const reply = answered(
+    await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` })),
+  );
+  if (reply.status === 200 || reply.status === 201) return keep(txn, acceptRevise(txn, reply));
+  // A definite refusal: this request is not sent again.
+  await dropTxn(txn);
+  if (reply.status === 409 && errorCode(reply) === "STALE_BASE") {
+    const latest = isShape(reply.body) && isShape(reply.body.latest) ? reply.body.latest.version : null;
+    throw new ReviewError(
+      `${txn.base!.shareUrl} has a newer version${isCount(latest) ? ` (version ${latest})` : ""} than the one ` +
+        "this computer last sent, so nothing was sent and nothing was overwritten. Open the review to see the latest.",
+    );
+  }
+  if (linkGone(reply)) return "gone";
+  throw refusal(txn, credential, reply);
 }
 
 /** Calls for one origin and file, queued in this process; the per-file lock covers other processes. */

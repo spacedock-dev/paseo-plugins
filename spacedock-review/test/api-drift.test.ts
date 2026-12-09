@@ -45,6 +45,10 @@ async function generate(name: string, edit: (spec: Spec) => void): Promise<strin
 
 interface Failure {
   file: string;
+  /** Where in the file the error starts. */
+  start: number;
+  /** The whole file. */
+  text: string;
   /** The source line the error is on. */
   line: string;
   message: string;
@@ -76,6 +80,8 @@ function typecheck(generated: string): Failure[] {
     const text = file?.text ?? "";
     return {
       file: file ? relative(root, file.fileName) : "",
+      start,
+      text,
       line: text.slice(text.lastIndexOf("\n", start - 1) + 1, text.indexOf("\n", start) === -1 ? undefined : text.indexOf("\n", start)).trim(),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
     };
@@ -96,12 +102,13 @@ describe("the committed types", () => {
   it("are what the pinned document generates, and the plugin typechecks against them", async () => {
     const generated = await generate("pinned", () => {});
     expect(generated).toBe(await readFile(GENERATED, "utf8"));
-    expect(typecheck(generated)).toEqual([]);
+    expect(typecheck(generated).map(({ file, line, message }) => ({ file, line, message }))).toEqual([]);
   }, 240_000);
 });
 
 describe("a changed document fails the typecheck where the plugin uses what changed", () => {
-  const cases: Array<{ name: string; edit: (spec: Spec) => void; file: string; line: RegExp }> = [
+  /** `within` names the function the error must be in, by the text its declaration starts with. */
+  const cases: Array<{ name: string; edit: (spec: Spec) => void; file: string; line: RegExp; within?: string; notWithin?: string }> = [
     {
       name: "a reply field is renamed (binding check)",
       edit: (spec) => {
@@ -147,7 +154,7 @@ describe("a changed document fails the typecheck where the plugin uses what chan
         schema.required = schema.required.map((key: string) => (key === "token_endpoint" ? "token_url" : key));
       },
       file: "server/pair.ts",
-      line: /m\.token_endpoint/,
+      line: /token_endpoint: token/,
     },
     {
       name: "a path is renamed",
@@ -178,13 +185,81 @@ describe("a changed document fails the typecheck where the plugin uses what chan
         spec.components.schemas.BriefingCreated.properties.shareUrl = { type: "integer" };
       },
       file: "server/publish.ts",
-      line: /shareOk\(txn\.origin, r\.shareUrl\)/,
+      line: /shareOk\(txn\.origin, shareUrl\)/,
+      within: "async function acceptPublish(",
+      notWithin: "function acceptRevise(",
+    },
+    {
+      name: "a publish reply field is renamed, while the revise reply keeps it",
+      edit: (spec) => {
+        const schema = spec.components.schemas.BriefingCreated;
+        rename(schema.properties, "shareUrl", "shareLink");
+        schema.required = schema.required.map((key: string) => (key === "shareUrl" ? "shareLink" : key));
+        expect(JSON.stringify(spec.paths["/api/room/{roomId}/briefing"].post.responses["200"])).toContain('"shareUrl"');
+        expect(JSON.stringify(spec.paths["/api/room/{roomId}/briefing"].post.responses["200"])).not.toContain("BriefingCreated");
+      },
+      file: "server/publish.ts",
+      line: /const \{ shareUrl \} = r;/,
+      within: "async function acceptPublish(",
+      notWithin: "function acceptRevise(",
+    },
+    {
+      name: "a result id is retyped to an integer",
+      edit: (spec) => {
+        spec.components.schemas.ResultList.properties.results.items.properties.resultId = { type: "integer" };
+      },
+      file: "server/relay.ts",
+      line: /encoded\(summary\.resultId!\)/,
+    },
+    {
+      name: "a result's owner flag is retyped",
+      edit: (spec) => {
+        spec.components.schemas.ResultList.properties.results.items.properties.owner = { type: "string" };
+      },
+      file: "server/relay.ts",
+      line: /isSet\(summary\.owner\)/,
+    },
+    {
+      name: "a pairing status is retyped",
+      edit: (spec) => {
+        let found = 0;
+        const walk = (node: Spec) => {
+          if (!node || typeof node !== "object") return;
+          if (node.properties?.status) {
+            node.properties.status = { type: "integer" };
+            found += 1;
+          }
+          Object.values(node).forEach(walk);
+        };
+        walk(json(spec, "/api/pair/intent/status", "post", "200"));
+        expect(found).toBeGreaterThan(0);
+      },
+      file: "server/pair.ts",
+      line: /oneOf\(status, /,
+    },
+    {
+      name: "a metadata endpoint is retyped",
+      edit: (spec) => {
+        spec.components.schemas.AuthorizationServerMetadata.properties.binding_endpoint = { type: "integer" };
+      },
+      file: "server/pair.ts",
+      line: /endpoint\(binding\)/,
+    },
+    {
+      name: "the error sentence of every refusal is renamed",
+      edit: (spec) => {
+        // Every refusal shape of the document, so no reply of any operation names `error`.
+        const renamed = JSON.parse(JSON.stringify(spec).replaceAll('"error"', '"message"')) as Spec;
+        for (const key of Object.keys(spec)) spec[key] = renamed[key];
+      },
+      file: "server/publish.ts",
+      line: /errorSentence\(reply\)/,
     },
     {
       name: "the share address path is moved",
       edit: (spec) => rename(spec.paths, "/r/{s}", "/room/{s}"),
       file: "server/relay.ts",
-      line: /typeof PATHS\.room/,
+      line: /replyJson\(response, "POST", PATHS\.room\)/,
     },
     {
       name: "a Room reply field is renamed",
@@ -235,12 +310,23 @@ describe("a changed document fails the typecheck where the plugin uses what chan
     },
   ];
 
-  it.each(cases)("$name", async ({ name, edit, file, line }) => {
+  it.each(cases)("$name", async ({ name, edit, file, line, within, notWithin }) => {
     const generated = await generate(name.replace(/\W+/g, "-"), edit);
     expect(generated).not.toBe(await readFile(GENERATED, "utf8"));
     const failures = typecheck(generated);
     expect(failures.length).toBeGreaterThan(0);
-    expect(failures.filter((failure) => failure.file === file && line.test(failure.line))).not.toEqual([]);
+    const at = failures.filter((failure) => failure.file === file && line.test(failure.line));
+    expect(at, failures.map((failure) => `${failure.file}: ${failure.line}`).join("\n")).not.toEqual([]);
+    /** The function a failure is in: the last of the two declarations that starts before it. */
+    const inside = (failure: Failure, declaration: string) => {
+      const from = failure.text.indexOf(declaration);
+      const next = failure.text.indexOf("\nfunction ", from + 1);
+      const nextAsync = failure.text.indexOf("\nasync function ", from + 1);
+      const end = Math.min(...[next, nextAsync].filter((index) => index !== -1), failure.text.length);
+      return from !== -1 && failure.start > from && failure.start < end;
+    };
+    if (within) expect(at.some((failure) => inside(failure, within))).toBe(true);
+    if (notWithin) expect(failures.some((failure) => failure.file === file && inside(failure, notWithin))).toBe(false);
   }, 240_000);
 });
 

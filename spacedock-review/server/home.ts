@@ -11,7 +11,7 @@ import { hasShareShape, isShareUrl } from "../shared/review";
 import { CredentialError, loadCredential } from "./credential";
 import { readPublishRecords } from "./publish";
 import { isText, readBinding } from "./review-api";
-import { PATHS, type ReplyBody, reviewUrl } from "../shared/review-paths";
+import { PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
 import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
@@ -148,7 +148,7 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
   if (!response.ok) {
     throw new Error(`${origin} answered ${response.status}: ${await errorText(response, [credential.secret])}`);
   }
-  const body = (await response.json()) as BriefingsReply;
+  const body = await replyJson(response, "GET", PATHS.briefings);
   return (body.briefings ?? [])
     .filter((b): b is ListedBriefing & { shareUrl: string } => isText(b.shareUrl) && isShareUrl(b.shareUrl, paired))
     .map((b) => ({
