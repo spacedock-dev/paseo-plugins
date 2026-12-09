@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultQuote, type DocBlock, plainText, splitBlocks } from "../client/blocks";
+import { defaultQuote, type DocBlock, plainText, quoteIsWholeBlock, splitBlocks } from "../client/blocks";
 
 describe("splitBlocks", () => {
   it("splits headings, paragraphs and lists and tracks the heading above", () => {
@@ -101,5 +101,31 @@ describe("defaultQuote", () => {
 
   it("quotes a heading block's own text", () => {
     expect(defaultQuote(block("## Steps", "heading", "Steps"))).toBe("Steps");
+  });
+});
+
+describe("quoteIsWholeBlock", () => {
+  it("is true for a one-sentence paragraph whose comment quotes all of it", () => {
+    const [block] = splitBlocks("The **whole** sentence is   the passage.");
+    expect(quoteIsWholeBlock(block, defaultQuote(block))).toBe(true);
+    expect(quoteIsWholeBlock(block, "The whole sentence is\nthe passage.")).toBe(true);
+  });
+
+  it("is false when the quote is one sentence of a longer paragraph", () => {
+    const [block] = splitBlocks("The first sentence is here. The second one follows it.");
+    expect(quoteIsWholeBlock(block, defaultQuote(block))).toBe(false);
+    expect(quoteIsWholeBlock(block, "The second one follows it.")).toBe(false);
+  });
+
+  it("is false for a quote of one table row", () => {
+    const [block] = splitBlocks("| Name | Value |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |");
+    expect(block.kind).toBe("table");
+    expect(quoteIsWholeBlock(block, "alpha 1")).toBe(false);
+  });
+
+  it("is false with no quote", () => {
+    const [block] = splitBlocks("Some text.");
+    expect(quoteIsWholeBlock(block, null)).toBe(false);
+    expect(quoteIsWholeBlock(block, "")).toBe(false);
   });
 });

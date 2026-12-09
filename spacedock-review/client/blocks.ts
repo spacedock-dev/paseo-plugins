@@ -469,6 +469,16 @@ function tableText(rows: string[]): string {
 const isSpace = (c: string | undefined) => c === " " || c === "\t" || c === "\n";
 const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
 
+/**
+ * Whether a comment's quote is the whole visible text of the block it sits under, so the document
+ * view need not print it again in the comment's card. Whitespace runs count as one space.
+ */
+export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
+  if (!quote) return false;
+  const exact = collapse(quote).trim();
+  return exact !== "" && exact === collapse(blockText(block)).trim();
+}
+
 /** Review Web's text for one document, built once per list of blocks. */
 interface AnchorModel {
   text: string;
