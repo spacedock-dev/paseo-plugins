@@ -1,4 +1,4 @@
-// Review Home for this computer: the reviews its rr device published, plus the ones opened here.
+// Review Home for this computer: the reviews its device published, plus the ones opened here.
 // Relay's GET /api/briefings lists the device's shares but carries no titles, so titles come from
 // rr's own local publish records and from reviews this plugin has opened. The device credential is
 // read per request, sent only to its own origin, and never logged.
@@ -7,6 +7,8 @@ import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import type { HomeList, HomeRow, ReviewSnapshot } from "../shared/review";
 import { hasShareShape, isShareUrl } from "../shared/review";
+import { CredentialError, loadCredential } from "./credential";
+import { readBinding } from "./review-api";
 import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
@@ -146,15 +148,34 @@ function stateOf(expiresAt: string | null, revokedAt: string | null): HomeRow["s
   return "active";
 }
 
+/**
+ * Whether this computer's credential for `origin` is bound to an account. A credential that is unsafe or
+ * that the service says is unbound is not; when the service cannot be asked, it counts, as before.
+ */
+async function isBound(origin: string): Promise<boolean> {
+  let credential;
+  try {
+    credential = await loadCredential(origin);
+  } catch (error) {
+    if (error instanceof CredentialError) return false;
+    throw error;
+  }
+  if (!credential) return false;
+  return readBinding(origin, credential).catch(() => true);
+}
+
 export async function listHome(): Promise<HomeList> {
-  const [paired, local, opened] = await Promise.all([pairedOrigins(), localPublishes(), readOpened()]);
+  // `known`: origins with a credential file, whose links count. `paired`: those bound to an account.
+  const [known, local, opened] = await Promise.all([pairedOrigins(), localPublishes(), readOpened()]);
+  const boundFlags = await Promise.all(known.map((origin) => isBound(origin).catch(() => true)));
+  const paired = known.filter((_, i) => boundFlags[i]);
   const openedBy = new Map(opened.map((o) => [o.shareUrl, o]));
   const errors: string[] = [];
   const listed = new Map<string, DeviceBriefing>();
   await Promise.all(
-    paired.map(async (origin) => {
+    known.map(async (origin) => {
       try {
-        for (const b of (await deviceBriefings(origin, paired)) ?? []) listed.set(b.shareUrl, b);
+        for (const b of (await deviceBriefings(origin, known)) ?? []) listed.set(b.shareUrl, b);
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
       }
@@ -197,11 +218,11 @@ export async function listHome(): Promise<HomeList> {
       state: "active",
     });
   }
-  // Only review links count: review.spacedock.md and the origins rr is paired with now.
+  // Only review links count: review.spacedock.md and the origins this computer has a credential for now.
   const at = (r: HomeRow) => r.createdAt ?? r.openedAt ?? "";
   return {
     rows: [...rows.values()]
-      .filter((row) => isShareUrl(row.shareUrl, paired))
+      .filter((row) => isShareUrl(row.shareUrl, known))
       .sort((a, b) => at(b).localeCompare(at(a)) || a.shareUrl.localeCompare(b.shareUrl)),
     paired,
     listError: errors.length ? errors.join("; ") : null,

@@ -99,7 +99,7 @@ export function PairBlock({
                     icon="ExternalLink"
                     label="Open Spacedock Review to pair"
                     onPress={() => {
-                      if (!openPairLink(shown, openExternalUrl)) setError("rr gave an unexpected address; nothing was opened.");
+                      if (!openPairLink(shown, openExternalUrl)) setError("Spacedock Review gave an unexpected address; nothing was opened.");
                     }}
                   />
                 );

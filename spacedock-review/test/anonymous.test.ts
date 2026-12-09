@@ -6,8 +6,8 @@ import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PAIRING_AND_DECIDING } from "../shared/features";
-import { DEMO_ORIGIN, ev, installFakeRr } from "./fake-rr";
+import { DECIDING, PAIRING } from "../shared/features";
+import { MOCK_ORIGIN as DEMO_ORIGIN, MockReview } from "./mock-review";
 import { enterAnswer, json, mockFetch, roomCookie, tempState, writeCredential } from "./helpers";
 
 // ------------------------------------------------------------------ host stand-ins
@@ -73,12 +73,17 @@ vi.mock("@getpaseo/plugin/client", () => ({
   openExternalUrl: vi.fn(async () => {}),
 }));
 
-/** Loads `path` in a fresh module graph with the switch set to `pairing`. */
-async function withSwitch<T>(pairing: boolean, path: string): Promise<T> {
+/**
+ * Loads `path` in a fresh module graph with both switches set to `on` (the off and on paths of the code),
+ * or with the two switches given (what ships: pairing on, deciding off).
+ */
+async function withSwitch<T>(on: boolean | { PAIRING: boolean; DECIDING: boolean }, path: string): Promise<T> {
   vi.resetModules();
-  vi.doMock("../shared/features", () => ({ PAIRING_AND_DECIDING: pairing }));
+  const flags = typeof on === "boolean" ? { PAIRING: on, DECIDING: on } : on;
+  vi.doMock("../shared/features", () => flags);
   return (await import(path)) as T;
 }
+const SHIPPED = { PAIRING: true, DECIDING: false };
 
 // ------------------------------------------------------------------ drawing
 const look = {
@@ -128,8 +133,9 @@ afterEach(async () => {
   await state.cleanup();
 });
 
-it("ships with pairing and deciding off", () => {
-  expect(PAIRING_AND_DECIDING).toBe(false);
+it("ships with pairing on and deciding off", () => {
+  expect(PAIRING).toBe(true);
+  expect(DECIDING).toBe(false);
 });
 
 // ------------------------------------------------------------------ case 1: Home
@@ -229,6 +235,13 @@ describe("case 2: the review panel shows no Decide control", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("as shipped (pairing on), the owner still gets no Decide button", async () => {
+    const { DecisionRow } = await withSwitch<PanelModule>(SHIPPED, "../client/review-panel");
+    const { DECIDE_LABEL } = await import("../client/decide");
+    const drawn = draw(DecisionRow({ look, snapshot: snapshotOf(`${SHARE}#decide`), open: vi.fn() }));
+    expect(drawn.buttons).not.toContain(DECIDE_LABEL);
+  });
+
   it("keeps the decision pill exactly as with deciding on", async () => {
     const off = await withSwitch<PanelModule>(false, "../client/review-panel");
     const on = await withSwitch<PanelModule>(true, "../client/review-panel");
@@ -280,7 +293,7 @@ function fakeServer() {
 type ServerModule = typeof import("../index.server");
 const PAIR_NAMES = ["pair.start", "pair.watch", "pair.overview", "pair.cancel", "pair.check", "pair.again"];
 
-describe("case 3: agents get no pairing tool, and direct pair calls never run rr", () => {
+describe("case 3: with pairing off, agents get no pairing tool, and direct pair calls start nothing", () => {
   it("fresh, reopened and reloaded agents get spacedock_review_show and nothing about pairing", async () => {
     for (let reload = 0; reload < 2; reload += 1) {
       const { default: contribute } = await withSwitch<ServerModule>(false, "../index.server");
@@ -300,11 +313,9 @@ describe("case 3: agents get no pairing tool, and direct pair calls never run rr
     dispose();
   });
 
-  it("start, watch, overview, cancel, check and again, with live, ended and stale ids, never run rr", async () => {
-    const rr = await installFakeRr(state.dir, {
-      runs: [[{ out: ev.started() }, { hold: true }]],
-      status: { stdout: "{}" },
-    });
+  it("start, watch, overview, cancel, check and again, with live, ended and stale ids, send nothing", async () => {
+    const mock = new MockReview();
+    await mock.start();
     const { default: contribute } = await withSwitch<ServerModule>(false, "../index.server");
     const { pairSessions } = await import("../server/pair");
     const daemon = fakeServer();
@@ -315,7 +326,9 @@ describe("case 3: agents get no pairing tool, and direct pair calls never run rr
     const live = await pairSessions.start(DEMO_ORIGIN);
     const watching = new AbortController();
     pairSessions.watch(live.sessionId, DEMO_ORIGIN, () => {}, watching.signal);
-    await vi.waitFor(async () => expect((await rr.calls()).length).toBe(1));
+    await vi.waitFor(() => expect(mock.calls("POST /api/pair/intent")).toHaveLength(1));
+    const sentBefore = () => mock.requests.length;
+    let own = sentBefore();
     const tryAll = async (sessionId: string) => {
       const inputs: Record<string, unknown> = {
         "pair.start": { origin: DEMO_ORIGIN },
@@ -328,14 +341,19 @@ describe("case 3: agents get no pairing tool, and direct pair calls never run rr
       for (const name of PAIR_NAMES) await expect(daemon.call(name, inputs[name])).rejects.toThrow(`no handler for ${name}`);
     };
     await tryAll(live.sessionId);
+    expect(mock.requests.length).toBe(own);
     await pairSessions.cancel(live.sessionId);
+    own = sentBefore();
     await tryAll(live.sessionId); // now ended
     await tryAll("pair-stale-0000");
     watching.abort();
     await new Promise((resolve) => setTimeout(resolve, 200));
-    // Only the daemon's own start ran rr; no client call added a run or a status check.
-    expect(await rr.calls()).toHaveLength(1);
+    // Only the daemon's own start and cancel sent anything; no client call added a request.
+    expect(mock.requests.length).toBe(own);
+    expect(mock.calls("POST /api/pair/intent")).toHaveLength(1);
     dispose();
+    vi.unstubAllGlobals();
+    await mock.stop();
   });
 });
 
@@ -415,18 +433,17 @@ describe("case 4: stored pairing cards draw nothing and follow no session", () =
 describe("case 5: OVERVIEW and BRIEFING describe what ships", () => {
   const doc = (name: string) => readFile(join(__dirname, "..", name), "utf8");
 
-  it("say 0.1.0 is anonymous, and promise no pairing or deciding in the plugin while the switch is off", async () => {
-    expect(PAIRING_AND_DECIDING).toBe(false);
+  it("say pairing ships in the plugin, and promise no deciding while that switch is off", async () => {
+    expect(PAIRING).toBe(true);
+    expect(DECIDING).toBe(false);
     const overview = await doc("OVERVIEW.md");
     const briefing = await doc("BRIEFING.md");
-    expect(overview).toMatch(/0\.1\.0 is anonymous only/);
-    expect(briefing).toMatch(/0\.1\.0 is anonymous only/);
-    // The tool list names no pairing tool; nothing tells the person to press a pairing or Decide button.
+    expect(overview).toMatch(/\*\*Pairing is in the plugin; deciding is not\.\*\*/);
+    // The tool list names the pairing tool; nothing tells the person to press a Decide button.
     const toolLine = overview.split("\n").find((line) => line.startsWith("- the `spacedock_review_show` tool"));
-    expect(toolLine).toBeDefined();
-    expect(toolLine).not.toMatch(/`spacedock_review_pair` tool \(see/);
+    expect(toolLine).toMatch(/`spacedock_review_pair` tool \(see Pairing\)/);
     for (const text of [overview, briefing]) {
-      expect(text).not.toMatch(/Press \*\*Pair this computer\*\*/);
+      expect(text).not.toMatch(/pair `rr` in a terminal/);
       expect(text).not.toMatch(/the view shows one button, \*\*Decide on the page\*\*/);
       expect(text).not.toMatch(/UI -\. Decide on the page/);
     }

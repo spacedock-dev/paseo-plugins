@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewSnapshot } from "../shared/review";
@@ -10,6 +10,7 @@ async function load() {
 }
 
 const url = (id: string) => `${ORIGIN}/r/${id}`;
+const VALID = { deviceId: `dev_${"a".repeat(26)}`, secret: `sec_${"b".repeat(51)}a` };
 const FUTURE = "2099-01-01T00:00:00Z";
 const PAST = "2001-01-01T00:00:00Z";
 
@@ -77,16 +78,19 @@ const listing = () =>
 
 describe("listHome", () => {
   it("merges the device listing, rr's records and opened reviews, newest first", async () => {
-    await writeCredential(state.dir, ORIGIN, { deviceId: "dev_1", secret: "sec_1" });
+    await writeCredential(state.dir, ORIGIN, VALID);
+    await chmod(rrDir(state.dir), 0o700);
+    await chmod(join(rrDir(state.dir), "https%3A%2F%2Freview.spacedock.md.json"), 0o600);
     await seedLocal();
     const { listHome } = await load();
-    const calls = mockFetch(() => listing());
+    const calls = mockFetch((call) => (call.url.endsWith("/api/device/binding") ? json({ bound: true }) : listing()));
     const list = await listHome();
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe(`${ORIGIN}/api/briefings`);
-    expect(calls[0].headers.authorization).toBe("Bearer sec_1");
-    expect(calls[0].headers["x-subspace-device"]).toBe("dev_1");
+    // The binding check (paired means bound to an account), then the device's listing.
+    expect(calls.map((c) => c.url).sort()).toEqual([`${ORIGIN}/api/briefings`, `${ORIGIN}/api/device/binding`]);
+    const listCall = calls.find((c) => c.url.endsWith("/api/briefings"))!;
+    expect(listCall.headers.authorization).toBe(`Bearer ${VALID.secret}`);
+    expect(listCall.headers["x-subspace-device"]).toBe(VALID.deviceId);
     expect(list.paired).toEqual([ORIGIN]);
     expect(list.listError).toBeNull();
     expect(list.rows.map((r) => [r.shareUrl.slice(ORIGIN.length + 3), r.source, r.state])).toEqual([
@@ -165,8 +169,21 @@ describe("listHome", () => {
     const calls = mockFetch(() => listing());
     const list = await listHome();
     expect(calls).toHaveLength(0);
-    expect(list.paired).toEqual([ORIGIN]);
+    // Not a usable credential, so not paired: Home offers Pair this computer.
+    expect(list.paired).toEqual([]);
     expect(list.listError).toBeNull();
+  });
+
+  it("a credential that is not bound to an account is not paired, though its links still count", async () => {
+    await writeCredential(state.dir, ORIGIN, VALID);
+    await chmod(rrDir(state.dir), 0o700);
+    await chmod(join(rrDir(state.dir), "https%3A%2F%2Freview.spacedock.md.json"), 0o600);
+    await writeSource("one.json", { accepted: { shareUrl: url("one"), expiresAt: FUTURE } });
+    const { listHome } = await load();
+    mockFetch((call) => (call.url.endsWith("/api/device/binding") ? json({ bound: false }) : json({ briefings: [] })));
+    const list = await listHome();
+    expect(list.paired).toEqual([]);
+    expect(list.rows.map((r) => r.shareUrl)).toEqual([url("one")]);
   });
 
   it("ignores credential files for origins that are not https origins", async () => {

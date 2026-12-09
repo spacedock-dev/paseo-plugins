@@ -1,0 +1,122 @@
+// Authenticated calls to a Review service's API with this computer's device credential: the binding check,
+// pairing and publishing. Every call goes through request() (an HTTP redirect is refused, never followed),
+// reaches only the origin it names, and keeps its reply private: no reply body is printed or put in an
+// error, only a validated error code. The credential is sent as headers and never put in a URL.
+import type { DeviceCredential } from "./credential";
+import { request } from "./relay";
+import { isObject, parseStrict } from "./strict-json";
+
+/** A refused, unreadable or unreachable call. Its message never holds a credential or a reply body. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    /** HTTP status, or null when no answer came (network, timeout, redirect). */
+    readonly status: number | null = null,
+    /** The reply's error code (`code`, else `error` when it is a short token), when it had one. */
+    readonly code: string | null = null,
+    /** Seconds from Retry-After, when given. */
+    readonly retryAfter: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+export interface ApiReply {
+  status: number;
+  /** The reply's JSON value, checked by parseStrict; null when the body is empty or not strict JSON. */
+  body: unknown;
+  retryAfter: number | null;
+}
+
+export function credentialHeaders(credential: DeviceCredential): Record<string, string> {
+  return { "X-Subspace-Device": credential.deviceId, Authorization: `Bearer ${credential.secret}` };
+}
+
+function retryAfterOf(response: Response): number | null {
+  const raw = response.headers.get("retry-after");
+  if (!raw) return null;
+  if (/^\d+$/.test(raw.trim())) return Number(raw.trim());
+  const at = Date.parse(raw);
+  return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - Date.now()) / 1000));
+}
+
+/** Sends one request and reads its reply privately. A network failure or redirect throws ApiError(status null). */
+export async function apiCall(
+  url: string,
+  init: { method?: string; credential?: DeviceCredential; headers?: Record<string, string>; body?: string | Uint8Array; timeoutMs?: number },
+): Promise<ApiReply> {
+  let response: Response;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), init.timeoutMs ?? 10_000);
+  try {
+    response = await request(url, {
+      method: init.method ?? "GET",
+      headers: {
+        accept: "application/json",
+        ...(init.credential ? credentialHeaders(init.credential) : {}),
+        // A string body is a form (pairing); bytes carry their own Content-Type (publishing).
+        ...(typeof init.body === "string" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+        ...init.headers,
+      },
+      body: init.body as RequestInit["body"],
+      signal: abort.signal,
+    });
+  } catch (error) {
+    clearTimeout(timer);
+    const redirect = error instanceof Error && /redirect/i.test(error.message);
+    throw new ApiError(redirect ? error.message : "Spacedock Review could not be reached.");
+  }
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    throw new ApiError("The reply from Spacedock Review was cut off.", response.status);
+  } finally {
+    clearTimeout(timer);
+  }
+  let body: unknown = null;
+  try {
+    body = text ? parseStrict(text) : null;
+  } catch {
+    body = null;
+  }
+  return { status: response.status, body, retryAfter: retryAfterOf(response) };
+}
+
+/** The reply's error code: `code`, else `error` when it is a short code-like token. Never free text. */
+export function errorCode(reply: ApiReply): string | null {
+  if (!isObject(reply.body)) return null;
+  const { code, error } = reply.body;
+  if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return code;
+  if (typeof error === "string" && /^[a-z0-9_]{1,64}$/.test(error)) return error;
+  return null;
+}
+
+/** The reply's `error` sentence, only when it is a short plain line from a fixed set the caller expects. */
+export function errorSentence(reply: ApiReply): string | null {
+  if (!isObject(reply.body) || typeof reply.body.error !== "string") return null;
+  return reply.body.error.length <= 120 ? reply.body.error : null;
+}
+
+/**
+ * Whether this computer's credential is bound to a person's account at `origin`. Only an exact
+ * `{bound: boolean}` from a 200 answers; a refusal, timeout or malformed reply throws (it is not "false").
+ */
+export async function readBinding(origin: string, credential: DeviceCredential): Promise<boolean> {
+  const reply = await apiCall(`${origin}/api/device/binding`, { credential });
+  if (reply.status === 401 && errorCode(reply) === "device_credential_revoked") {
+    throw new ApiError("This computer's device credential was revoked at Spacedock Review.", 401, "device_credential_revoked");
+  }
+  if (reply.status !== 200) throw new ApiError(`Spacedock Review refused the binding check (${reply.status}).`, reply.status, errorCode(reply));
+  if (!isObject(reply.body) || typeof reply.body.bound !== "boolean") {
+    throw new ApiError("Spacedock Review answered the binding check in an unexpected form.", 200);
+  }
+  return reply.body.bound;
+}
+
+/** Form-encodes fields for a pairing request; values stay out of every URL. */
+export function form(fields: Record<string, string>): string {
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) body.append(key, value);
+  return body.toString();
+}

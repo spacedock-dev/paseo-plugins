@@ -12,7 +12,7 @@ export const SHARE = `${ORIGIN}/r/share_ONE`;
 export async function tempState(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), "sdr-test-"));
   vi.stubEnv("XDG_STATE_HOME", dir);
-  return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
+  return { dir, cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }) };
 }
 
 export function rrDir(state: string): string {

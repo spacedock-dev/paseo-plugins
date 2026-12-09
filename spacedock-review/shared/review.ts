@@ -17,7 +17,7 @@ export function normalOrigin(origin: string): string | null {
   }
 }
 
-/** The origins whose share links count: review.spacedock.md and every origin rr here is paired with. */
+/** The origins whose share links count: review.spacedock.md and every origin this computer holds a device credential for. */
 export function allowedOrigins(paired: readonly string[]): Set<string> {
   const out = new Set([REVIEW_ORIGIN]);
   for (const origin of paired) {
@@ -252,7 +252,7 @@ export type HomeRow = z.output<typeof homeRow>;
 
 const homeList = z.object({
   rows: z.array(homeRow),
-  /** Review origins this computer's rr is paired with. Empty means not paired. */
+  /** Review origins this computer's device credential is bound to an account at. Empty means not paired. */
   paired: z.array(z.string()),
   /** Set when the device listing failed; rows then hold only what this computer knows. */
   listError: z.string().nullable(),
@@ -263,11 +263,11 @@ export type HomeList = z.output<typeof homeList>;
 export const homeRpc = defineRpc({ name: "review.home", input: z.object({}), output: homeList });
 
 const originsEvent = z.object({
-  /** Review origins this computer's rr is paired with, besides review.spacedock.md. */
+  /** Review origins this computer holds a device credential for, besides review.spacedock.md. */
   paired: z.array(z.string()),
 });
 
-/** The paired origins now, read from rr's credential folder on the daemon host. */
+/** The origins with a device credential now, read from the credential folder (shared with rr) on the daemon host. */
 export const originsRpc = defineRpc({ name: "review.origins", input: z.object({}), output: originsEvent });
 
 /**

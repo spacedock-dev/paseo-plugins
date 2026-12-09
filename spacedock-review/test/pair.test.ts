@@ -1,7 +1,7 @@
-// Pairing from the plugin, against a fake rr that prints the placeholder JSON events. Demo values only:
-// code ABCD-1234, link https://review.example/pair/demo, account demo@example.com.
-import { readFile } from "node:fs/promises";
-import { writeFile } from "node:fs/promises";
+// Pairing from the plugin over the service's API, against a local mock Review server (test/mock-review.ts).
+// XDG_STATE_HOME is a temp folder; nothing reaches a real service. Demo values only.
+import { spawnSync } from "node:child_process";
+import { chmod, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,25 +10,34 @@ import {
   MAX_TIMER_MS,
   offersNewLink,
   openPairLink,
-  pairedLine,
   retryDelay,
   timerStep,
 } from "../client/pair-view";
-import { PAIR_TIMING, PairError, PairSessions } from "../server/pair";
+import { credentialPath, escapeOrigin, loadCredential } from "../server/credential";
+import { processStart } from "../server/lock";
+import { linkFits, PAIR_TIMING, PAIR_TUPLE, PairError, PairSessions } from "../server/pair";
 import { flushPairCards, PAIR_TOOL_TEXT, pairTool } from "../server/pair-tool";
-import { pairedOrigins } from "../server/relay";
-import { PAIR_EVENT_NAMES, pairArgs, parsePairLine, startsPairing, statusArgs } from "../server/rr-pair-events";
 import { pairCardSchema, type PairOverview, type PairView } from "../shared/pair";
-import { DEMO_CODE, DEMO_EMAIL, DEMO_LINK, DEMO_ORIGIN, ev, installFakeRr, type Scenario } from "./fake-rr";
+import { PLUGIN_VERSION } from "../shared/version";
 import { tempState } from "./helpers";
+import { MOCK_ORIGIN as ORIGIN, MockReview } from "./mock-review";
+
+const CODE = "BCDF-GHJK";
+const VALID = { deviceId: `dev_${"a".repeat(26)}`, secret: `sec_${"b".repeat(51)}a` };
 
 let state: Awaited<ReturnType<typeof tempState>>;
 let sessions: PairSessions;
+let mock: MockReview;
 let output: string[];
+const timing = { ...PAIR_TIMING };
 
 beforeEach(async () => {
   state = await tempState();
   sessions = new PairSessions();
+  mock = new MockReview();
+  await mock.start();
+  // 5 s intervals become 5 ms; the 610 s create window becomes 0.61 s.
+  PAIR_TIMING.scale = 0.001;
   output = [];
   const record = (...args: unknown[]) => output.push(args.map(String).join(" "));
   for (const level of ["log", "warn", "error", "info", "debug", "trace"] as const) {
@@ -37,16 +46,19 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   sessions.dispose();
+  Object.assign(PAIR_TIMING, timing);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  await mock.stop();
   await state.cleanup();
 });
 
 /** Watches a session; `until` resolves with the first view that matches. */
-function watch(sessionId: string, origin = DEMO_ORIGIN) {
+function watch(sessionId: string, origin = ORIGIN, on: PairSessions = sessions) {
   const views: PairView[] = [];
   const waiters: Array<{ test: (v: PairView) => boolean; resolve: (v: PairView) => void }> = [];
   const abort = new AbortController();
-  sessions.watch(
+  on.watch(
     sessionId,
     origin,
     (view) => {
@@ -70,685 +82,440 @@ function watch(sessionId: string, origin = DEMO_ORIGIN) {
   return { views, until, last: () => views.at(-1)!, stop: () => abort.abort() };
 }
 
-const state_ = (s: PairView["state"]) => (v: PairView) => v.state === s;
-const gate = (name: string) => join(state.dir, name);
-const open = (name: string) => writeFile(gate(name), "");
+const is = (s: PairView["state"]) => (v: PairView) => v.state === s;
+const pairingDir = () => join(state.dir, "paseo-spacedock-review", "pairing");
+const recordFile = () => join(pairingDir(), `pair-${escapeOrigin(ORIGIN)}`);
+const lockDir = () => `${recordFile()}.lock`;
+/** Waits until no run holds the origin's pairing lock (a run releases it just after its last update). */
+const lockGone = () => vi.waitFor(() => expect(readdir(pairingDir()).catch(() => [])).resolves.not.toContain(`pair-${escapeOrigin(ORIGIN)}.lock`));
 
-async function fake(scenario: Scenario) {
-  return installFakeRr(state.dir, scenario);
+async function placeCredential(body = JSON.stringify(VALID), mode = 0o600) {
+  const dir = join(state.dir, "subspace", "relay");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
+  await writeFile(credentialPath(ORIGIN), body, { mode });
+  await chmod(credentialPath(ORIGIN), mode);
 }
 
-describe("case 1: start from the agent tool or Home; the agent sees no code and no link", () => {
-  it("returns a fixed sentence, and the row holds only { sessionId, origin }", async () => {
-    await fake({ runs: [[{ out: ev.started() }, { hold: true }]] });
-    const tool = pairTool(sessions);
-    const result = await tool.execute({ origin: DEMO_ORIGIN }, { agent: { id: "agent-1" } } as never);
-    expect(result).toEqual({ text: PAIR_TOOL_TEXT, structuredContent: { shown: true } });
-    const rows: unknown[] = [];
-    await flushPairCards("agent-1", async (row) => rows.push(row));
-    expect(rows).toHaveLength(1);
-    const row = rows[0] as { kind: string; data: Record<string, unknown> };
-    expect(row.kind).toBe("spacedock-review-pair");
-    expect(Object.keys(row.data).sort()).toEqual(["origin", "sessionId"]);
-    expect(pairCardSchema.parse(row.data)).toEqual(row.data);
-    expect(row.data.origin).toBe(DEMO_ORIGIN);
+async function startWaiting() {
+  const { sessionId } = await sessions.start(ORIGIN);
+  const w = watch(sessionId);
+  const view = await w.until(is("waiting"));
+  return { sessionId, w, view };
+}
 
-    // Once rr has printed the code and link, neither the result nor the row has them.
-    const w = watch(row.data.sessionId as string);
-    const waiting = await w.until(state_("waiting"));
-    expect(waiting.code).toBe(DEMO_CODE);
-    for (const text of [JSON.stringify(result), JSON.stringify(rows), output.join("\n")]) {
-      expect(text).not.toContain(DEMO_CODE);
-      expect(text).not.toContain(DEMO_LINK);
-      expect(text).not.toContain("/pair/");
-    }
+describe("start: the agent sees no code and no link, and nothing is sent until a card watches", () => {
+  it("the tool returns a fixed sentence, and the row holds only { sessionId, origin }", async () => {
+    const tool = pairTool(sessions);
+    const result = await tool.execute({ origin: ORIGIN }, { agent: { id: "agent-1" } } as never);
+    expect(result.text).toBe(PAIR_TOOL_TEXT);
+    const rows: unknown[] = [];
+    await flushPairCards("agent-1", async (row) => void rows.push(row));
+    expect(rows).toHaveLength(1);
+    const data = (rows[0] as { data: unknown }).data;
+    expect(Object.keys(data as object).sort()).toEqual(["origin", "sessionId"]);
+    expect(pairCardSchema.parse(data).origin).toBe(ORIGIN);
+    expect(mock.requests).toEqual([]);
   });
 
-  it("Home's start (pair.start) answers only ids, and rr runs only once a client watches", async () => {
-    const rr = await fake({ runs: [[{ out: ev.started() }, { hold: true }]] });
-    const started = await sessions.start(DEMO_ORIGIN);
-    expect(Object.keys(started).sort()).toEqual(["origin", "reused", "sessionId"]);
-    expect(started.sessionId).toMatch(/^ps_/);
-    expect(await rr.calls()).toEqual([]);
-    const w = watch(started.sessionId);
-    await w.until(state_("waiting"));
-    expect(await rr.calls()).toEqual([pairArgs(DEMO_ORIGIN)]);
+  it("start answers ids only; the first request goes out once a client watches", async () => {
+    const { sessionId } = await sessions.start(ORIGIN);
+    expect(mock.requests).toEqual([]);
+    watch(sessionId);
+    await vi.waitFor(() => expect(mock.requests.length).toBeGreaterThan(0));
   });
 
   it("refuses an origin that is not https", async () => {
-    await expect(sessions.start("http://review.example")).rejects.toThrow(PairError);
-    const result = await pairTool(sessions).execute({ origin: "nope" }, { agent: { id: "a" } } as never);
-    expect(result).toMatchObject({ isError: true });
+    await expect(sessions.start("http://review.example")).rejects.toBeInstanceOf(PairError);
+  });
+
+  it("two starts share one session and one pairing request", async () => {
+    const a = await sessions.start(ORIGIN);
+    const b = await sessions.start(ORIGIN);
+    expect(b).toEqual({ ...a, reused: true });
+    await watch(a.sessionId).until(is("waiting"));
+    watch(b.sessionId);
+    expect(mock.calls("POST /api/pair/intent")).toHaveLength(1);
   });
 });
 
-describe("case 2: the card shows the code; the link only opens the browser", () => {
-  it("shows ABCD-1234 and opens exactly the link, on the session's origin", async () => {
-    await fake({ runs: [[{ out: ev.started() }, { hold: true }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const view = await watch(sessionId).until(state_("waiting"));
+describe("the whole path: credential, binding check, metadata, request, approval, token, bind", () => {
+  it("creates rr's credential file, shows the code, and pairs once Pair is pressed", async () => {
+    const { sessionId, w, view } = await startWaiting();
+    // The credential is at rr's path, private, in rr's format.
+    const credential = await loadCredential(ORIGIN);
+    expect(credential?.deviceId).toMatch(/^dev_/);
+    expect((await lstat(credentialPath(ORIGIN))).mode & 0o777).toBe(0o600);
+    // The card shows the code; the link opens only in the browser.
+    expect(view.code).toBe(CODE);
+    expect(linkFits(view.link!, ORIGIN)).toBe(true);
     const display = describePair(view);
-    expect(display.code).toBe(DEMO_CODE);
+    expect(display.code).toBe(CODE);
     expect(display.actions).toEqual(["open", "cancel"]);
-    expect(display.hint).toMatch(/Ends in about 9 min/);
-    // The link is never text the card shows.
-    expect(JSON.stringify(display)).not.toContain(DEMO_LINK);
-    const opener = vi.fn(async (_url: string) => {});
-    expect(openPairLink(view, opener)).toBe(true);
-    expect(opener).toHaveBeenCalledExactlyOnceWith(DEMO_LINK);
-    expect(new URL(opener.mock.calls[0][0]).origin).toBe(view.origin);
-  });
+    expect(JSON.stringify(display)).not.toContain(view.link!);
 
-  it("opens nothing when the link is on another origin", () => {
-    const opener = vi.fn(async (_url: string) => {});
-    const base = { sessionId: "ps_x", origin: DEMO_ORIGIN, state: "waiting" as const, code: DEMO_CODE };
-    expect(openPairLink({ ...base, link: "https://evil.example/pair/demo" }, opener)).toBe(false);
-    expect(openPairLink({ ...base, link: "http://review.example/pair/demo" }, opener)).toBe(false);
-    expect(opener).not.toHaveBeenCalled();
-  });
+    // The request: honest tuple, a 32-byte base64url key, the credential in headers only.
+    const [create] = mock.calls("POST /api/pair/intent");
+    const sent = Object.fromEntries(new URLSearchParams(create.body.toString("utf8")));
+    expect(sent).toEqual({ ...PAIR_TUPLE, version: PLUGIN_VERSION });
+    expect(sent).not.toHaveProperty("for");
+    expect(String(create.headers["idempotency-key"])).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(create.headers["x-subspace-device"]).toBe(credential!.deviceId);
+    for (const r of mock.requests) expect(r.path).not.toContain(credential!.secret);
 
-  it("the server drops a started event whose link is off-origin, and shows no code", async () => {
-    await fake({ runs: [[{ out: ev.started("https://evil.example/pair/demo") }, { hold: true }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const view = await watch(sessionId).until(state_("uncertain"));
-    expect(view.notice).toBe("rr gave an unexpected address; nothing was opened.");
-    expect(view.code).toBeUndefined();
-    expect(view.link).toBeUndefined();
-  });
-});
-
-describe("case 3: paired shows the account on the card, Home and the paired list", () => {
-  it("reads Paired as demo@example.com with no agent action", async () => {
-    await fake({
-      runs: [[{ out: ev.started() }, { waitFile: gate("press") }, { credential: DEMO_ORIGIN }, { out: ev.paired() }, { exit: 0 }]],
-    });
+    mock.approve();
+    const paired = await w.until(is("paired"));
+    expect(paired.account).toBe("demo@example.com");
+    expect(paired).not.toHaveProperty("code");
+    expect(paired).not.toHaveProperty("link");
+    expect(mock.bound.get(credential!.deviceId)).toBe("demo@example.com");
+    // Spent material is deleted.
+    await expect(readFile(recordFile())).rejects.toThrow();
+    // Home learns the account.
     const overviews: PairOverview[] = [];
-    const abort = new AbortController();
-    sessions.watchOverview((o) => overviews.push(o), abort.signal);
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("waiting"));
-    await open("press"); // the person pressed Pair in the browser
-    const paired = await w.until(state_("paired"));
-    expect(paired.account).toBe(DEMO_EMAIL);
-    expect(paired.code).toBeUndefined();
-    expect(paired.link).toBeUndefined();
-    // Card.
-    expect(describePair(paired).status).toBe("Paired as demo@example.com on review.example");
-    expect(describePair(paired).actions).toEqual(["home"]);
-    // Home: the live block shows the same view; the overview carries the account.
-    const overview = overviews.at(-1)!;
-    expect(overview.current?.sessionId).toBe(sessionId);
-    expect(overview.accounts).toEqual([{ origin: DEMO_ORIGIN, email: DEMO_EMAIL }]);
-    // The paired-origins list, read from rr's credential folder as always.
-    const list = await pairedOrigins();
-    expect(list).toContain(DEMO_ORIGIN);
-    expect(pairedLine(list, overview.accounts)).toBe("This computer · paired with review.example as demo@example.com");
-    expect(JSON.stringify(overviews)).not.toContain(DEMO_CODE);
-    abort.abort();
-  });
-
-  it("a computer already paired gets no code and no rr run", async () => {
-    const rr = await fake({ runs: [] });
-    await installCredential(DEMO_ORIGIN);
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const view = await watch(sessionId).until(state_("already_paired"));
-    expect(describePair(view).status).toBe("This computer is already paired with review.example.");
-    expect(await rr.calls()).toEqual([]);
-  });
-});
-
-async function installCredential(origin: string) {
-  const { writeCredential } = await import("./helpers");
-  await writeCredential(state.dir, origin);
-}
-
-describe("case 4 (still usable): a pending request keeps the same link, and no new one is offered", () => {
-  it("keeps the first link when rr reports the request pending", async () => {
-    await fake({
-      runs: [
-        [
-          { out: ev.started() },
-          { waitFile: gate("again") },
-          { out: ev.pending({ link: "https://review.example/pair/other", code: "ZZZZ-9999" }) },
-          { out: ev.pending() },
-          { hold: true },
-        ],
-      ],
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("waiting"));
-    const before = w.views.length;
-    await open("again");
-    await vi.waitFor(() => expect(w.views.length).toBeGreaterThanOrEqual(before + 2));
-    for (const view of w.views.slice(before)) {
-      expect(view.state).toBe("waiting");
-      expect(view.link).toBe(DEMO_LINK);
-      expect(view.code).toBe(DEMO_CODE);
-      expect(describePair(view).actions).not.toContain("again");
-      expect(offersNewLink(view)).toBe(false);
-    }
-  });
-
-  it("a pending request rr gives no link for says so and offers only Check again", async () => {
-    await fake({ runs: [[{ out: ev.pending({ expires_at: "2026-12-07T10:42:00Z" }) }, { hold: true }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const view = await watch(sessionId).until(state_("pending"));
-    const display = describePair(view);
-    expect(display.status).toMatch(/still open until \d\d:\d\d/);
-    expect(display.actions).toEqual(["check"]);
-    await expect(sessions.again(sessionId)).rejects.toThrow(PairError);
-  });
-});
-
-describe("case 5 (confirmed ended): Get a new link appears only after expired or cancelled", () => {
-  for (const [name, line] of [
-    ["expired", ev.expired()],
-    ["cancelled", ev.cancelled()],
-  ] as const) {
-    it(`after ${name}, Get a new link starts a new session`, async () => {
-      const rr = await fake({
-        runs: [
-          [{ out: ev.started() }, { waitFile: gate("end") }, { out: line }, { exit: 0 }],
-          [{ out: ev.started(DEMO_LINK, "WXYZ-5678") }, { hold: true }],
-        ],
-      });
-      const { sessionId } = await sessions.start(DEMO_ORIGIN);
-      const w = watch(sessionId);
-      const waiting = await w.until(state_("waiting"));
-      expect(describePair(waiting).actions).not.toContain("again");
-      await expect(sessions.again(sessionId)).rejects.toThrow("only once the last one has ended");
-      await open("end");
-      const ended = await w.until(state_(name));
-      expect(describePair(ended).actions).toEqual(["again"]);
-      expect(ended.code).toBeUndefined();
-
-      const next = await sessions.again(sessionId);
-      expect(next.sessionId).not.toBe(sessionId);
-      // The old card follows the new session.
-      await w.until((v) => v.nextSessionId === next.sessionId);
-      const second = await watch(next.sessionId).until(state_("waiting"));
-      expect(second.code).toBe("WXYZ-5678");
-      expect((await rr.calls()).filter(startsPairing)).toHaveLength(2);
-    });
-  }
-
-  it("Cancel on the card asks rr to cancel; rr's confirmation makes it cancelled", async () => {
-    await fake({ runs: [[{ out: ev.started() }, { hold: true }]], onTerm: [ev.cancelled()] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("waiting"));
-    sessions.cancel(sessionId);
-    await w.until(state_("cancelled"));
-  });
-
-  it("Cancel that rr does not confirm is uncertain, not cancelled", async () => {
-    await fake({ runs: [[{ out: ev.started() }, { hold: true }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("waiting"));
-    sessions.cancel(sessionId);
-    const view = await w.until(state_("uncertain"));
-    expect(describePair(view).actions).toEqual(["check"]);
-  });
-});
-
-describe("case 6 (uncertain): rr exits without a final event; only Check again, read-only", () => {
-  it("shows Check again only, and the check never starts a pairing", async () => {
-    const rr = await fake({
-      runs: [[{ out: ev.started() }, { err: `note: ${DEMO_LINK} ${DEMO_CODE}` }, { exit: 3 }]],
-      status: { stdout: JSON.stringify({ state: "none" }) },
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    const uncertain = await w.until(state_("uncertain"));
-    const display = describePair(uncertain);
-    expect(display.actions).toEqual(["check"]);
-    expect(display.status).toBe("Not sure whether this computer was paired.");
-    expect(uncertain.code).toBeUndefined();
-    await expect(sessions.again(sessionId)).rejects.toThrow(PairError);
-    // A second start hands back the same uncertain session: no resubmit.
-    expect((await sessions.start(DEMO_ORIGIN)).sessionId).toBe(sessionId);
-
-    const callsBefore = (await rr.calls()).length;
-    expect(await sessions.check(sessionId)).toEqual({ state: "ended" });
-    const after = (await rr.calls()).slice(callsBefore);
-    expect(after).toEqual([statusArgs(DEMO_ORIGIN)]);
-    expect(after.some(startsPairing)).toBe(false);
-    expect(w.views.some((v) => v.state === "checking")).toBe(true);
-    expect(describePair(w.last()).actions).toEqual(["again"]);
-  });
-
-  it("a check that finds the request still usable returns to the same link", async () => {
-    await fake({
-      runs: [[{ out: ev.started() }, { exit: 0 }]],
-      status: { stdout: JSON.stringify({ state: "pending", usable: true, expires_at: "2026-12-07T10:42:00Z" }) },
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("uncertain"));
-    expect(await sessions.check(sessionId)).toEqual({ state: "waiting" });
-    expect(w.last().link).toBe(DEMO_LINK);
-    expect(describePair(w.last()).actions).toEqual(["open", "cancel"]);
-  });
-
-  it("a check that finds this computer paired shows it paired", async () => {
-    await fake({
-      runs: [[{ exit: 0 }]],
-      status: { stdout: JSON.stringify({ state: "paired", account: { email: DEMO_EMAIL } }) },
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("uncertain"));
-    await sessions.check(sessionId);
-    expect(describePair(w.last()).status).toBe("Paired as demo@example.com on review.example");
-  });
-
-  it("a check that fails stays uncertain and starts nothing", async () => {
-    const rr = await fake({ runs: [[{ exit: 0 }]], status: { stdout: "", exit: 2 } });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("uncertain"));
-    expect(await sessions.check(sessionId)).toEqual({ state: "uncertain" });
-    expect(w.last().notice).toBe("Could not check. Nothing new was started.");
-    expect((await rr.calls()).filter(startsPairing)).toHaveLength(1);
-  });
-
-  it("an unknown event is uncertain too", async () => {
-    await fake({ runs: [[{ out: JSON.stringify({ event: "pair.something_new" }) }, { hold: true }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    await watch(sessionId).until(state_("uncertain"));
-  });
-
-  it("after a daemon restart a card's session is uncertain, never restarted", async () => {
-    const rr = await fake({ runs: [] });
-    const w = watch("ps_from_before_restart");
-    const view = await w.until(state_("uncertain"));
-    expect(view.notice).toBe("This pairing request is no longer tracked here.");
-    expect(await rr.calls()).toEqual([]);
-  });
-});
-
-describe("case 7: the server refuses a second start while a session is live", () => {
-  it("two starts share one session and one rr run", async () => {
-    const rr = await fake({ runs: [[{ out: ev.started() }, { hold: true }]] });
-    const [a, b] = await Promise.all([sessions.start(DEMO_ORIGIN), sessions.start(DEMO_ORIGIN)]);
-    expect(b.sessionId).toBe(a.sessionId);
-    const w = watch(a.sessionId);
-    await w.until(state_("waiting"));
-    const c = await sessions.start(DEMO_ORIGIN);
-    expect(c).toEqual({ sessionId: a.sessionId, origin: DEMO_ORIGIN, reused: true });
-    watch(c.sessionId);
-    await new Promise((r) => setTimeout(r, 100));
-    expect((await rr.calls()).filter(startsPairing)).toHaveLength(1);
-    await expect(sessions.again(a.sessionId)).rejects.toThrow(PairError);
-  });
-
-  it("two agents asking get one card each for the same session", async () => {
-    await fake({ runs: [[{ hold: true }]] });
-    const tool = pairTool(sessions);
-    await tool.execute({ origin: DEMO_ORIGIN }, { agent: { id: "a1" } } as never);
-    await tool.execute({ origin: DEMO_ORIGIN }, { agent: { id: "a2" } } as never);
-    const rows: Array<{ data: { sessionId: string } }> = [];
-    await flushPairCards("a1", async (row) => rows.push(row));
-    await flushPairCards("a2", async (row) => rows.push(row));
-    expect(rows[0].data.sessionId).toBe(rows[1].data.sessionId);
-  });
-});
-
-describe("case 8: event names live in one adapter module, marked as placeholders", () => {
-  it("the adapter is the only file that names the events or the rr pair argv", async () => {
-    const adapter = await readFile(join(__dirname, "..", "server", "rr-pair-events.ts"), "utf8");
-    expect(adapter).toMatch(/PLACEHOLDER/);
-    const others = ["server/pair.ts", "server/pair-tool.ts", "shared/pair.ts", "client/pair-view.ts", "client/pair-card.tsx"];
-    for (const file of others) {
-      const text = await readFile(join(__dirname, "..", file), "utf8");
-      for (const name of Object.values(PAIR_EVENT_NAMES)) expect(text, file).not.toContain(`"${name}"`);
-      expect(text, file).not.toContain('"--json"');
-      expect(text, file).not.toContain('"--status"');
-    }
-  });
-
-  it("parses each placeholder event and ignores non-JSON text", () => {
-    expect(parsePairLine(ev.started())).toMatchObject({ type: "started", link: DEMO_LINK, code: DEMO_CODE });
-    expect(parsePairLine(ev.paired())).toEqual({ type: "paired", account: { email: DEMO_EMAIL, name: "Demo" } });
-    expect(parsePairLine(ev.expired())).toEqual({ type: "expired" });
-    expect(parsePairLine(ev.cancelled())).toEqual({ type: "cancelled" });
-    expect(parsePairLine(`Open ${DEMO_LINK} and enter ${DEMO_CODE}`)).toBeNull();
-    expect(parsePairLine(JSON.stringify({ event: PAIR_EVENT_NAMES.refused, created: false, retry_after: 30 }))).toEqual({
-      type: "refused",
-      retryAfterSeconds: 30,
-    });
-    // A refusal that does not say nothing was created is not trusted as one.
-    expect(parsePairLine(JSON.stringify({ event: PAIR_EVENT_NAMES.refused }))).toEqual({ type: "unknown" });
-  });
-});
-
-describe("hygiene: nothing from rr is logged", () => {
-  it("prints nothing, even when rr writes the code and link to stdout text and stderr", async () => {
-    await fake({
-      runs: [[{ out: `Open ${DEMO_LINK} and check ${DEMO_CODE}` }, { err: `${DEMO_LINK} ${DEMO_CODE}` }, { out: ev.started() }, { exit: 9 }]],
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("uncertain"));
-    expect(output).toEqual([]);
-    // Errors the plugin builds carry neither.
-    const errors = await Promise.allSettled([sessions.again(sessionId), sessions.again("ps_unknown")]);
-    for (const e of errors) expect(JSON.stringify(e) + String((e as PromiseRejectedResult).reason)).not.toMatch(/ABCD-1234|pair\/demo/);
-  });
-});
-
-/** True while a process with this PID exists. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-describe("fix round 1: rr is gone after every final event and when uncertain", () => {
-  const finals: Array<[string, string, PairView["state"]]> = [
-    ["paired", ev.paired(), "paired"],
-    ["expired", ev.expired(), "expired"],
-    ["cancelled", ev.cancelled(), "cancelled"],
-    ["an unknown event (uncertain)", JSON.stringify({ event: "pair.something_new" }), "uncertain"],
-  ];
-  for (const [name, line, final] of finals) {
-    it(`stops a still-running rr after ${name}`, async () => {
-      const rr = await fake({ runs: [[{ out: ev.started() }, { waitFile: gate("go") }, { out: line }, { hold: true }]] });
-      const { sessionId } = await sessions.start(DEMO_ORIGIN);
-      const w = watch(sessionId);
-      await w.until(state_("waiting"));
-      const [pid] = await rr.pids();
-      expect(alive(pid)).toBe(true);
-      await open("go");
-      await w.until(state_(final));
-      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 1500 });
-    });
-  }
-
-  it("uses SIGKILL when rr ignores SIGTERM", async () => {
-    const rr = await fake({ runs: [[{ out: ev.started() }, { out: ev.expired() }, { hold: true }]], ignoreTerm: true });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    await watch(sessionId).until(state_("expired"));
-    const [pid] = await rr.pids();
-    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 4000 });
-  });
-
-  it("a new link starts only once the old rr is gone", async () => {
-    const rr = await fake({
-      runs: [[{ out: ev.started() }, { out: ev.expired() }, { hold: true }], [{ out: ev.started() }, { hold: true }]],
-      ignoreTerm: true,
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    await watch(sessionId).until(state_("expired"));
-    const [oldPid] = await rr.pids();
-    const next = await sessions.again(sessionId);
-    expect(alive(oldPid)).toBe(false);
-    await watch(next.sessionId).until(state_("waiting"));
-    const pids = await rr.pids();
-    expect(pids).toHaveLength(2);
-    expect(alive(oldPid)).toBe(false);
-  }, 10_000);
-});
-
-describe("fix round 1: the first final event wins", () => {
-  it("expired, then paired: the card stays expired and claims no account", async () => {
-    await fake({ runs: [[{ out: ev.started() }, { out: ev.expired() }, { out: ev.paired("late@example.test") }, { exit: 0 }]] });
-    const overviews: PairOverview[] = [];
-    const abort = new AbortController();
-    sessions.watchOverview((o) => overviews.push(o), abort.signal);
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("expired"));
-    await new Promise((r) => setTimeout(r, 300));
-    expect(w.views.map((v) => v.state)).not.toContain("paired");
-    expect(w.last().state).toBe("expired");
-    expect(w.last().account).toBeUndefined();
-    expect(JSON.stringify(overviews)).not.toContain("late@example.test");
-    expect(describePair(w.last()).actions).toEqual(["again"]);
-    abort.abort();
-  });
-
-  it("paired, then expired: the card stays paired", async () => {
-    await fake({ runs: [[{ out: ev.started() }, { credential: DEMO_ORIGIN }, { out: ev.paired() }, { out: ev.expired() }, { exit: 0 }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("paired"));
-    await new Promise((r) => setTimeout(r, 300));
-    expect(w.views.map((v) => v.state)).not.toContain("expired");
-    expect(w.last()).toMatchObject({ state: "paired", account: DEMO_EMAIL });
-  });
-});
-
-describe("verify fix round 2: never two rr pair runs for one origin at once", () => {
-  it("a start right after a final event waits until the old rr has exited", async () => {
-    const rr = await fake({
-      runs: [
-        [{ out: ev.started() }, { waitFile: gate("go") }, { out: ev.cancelled() }, { hold: true }],
-        [{ out: ev.started(DEMO_LINK, "WXYZ-5678") }, { hold: true }],
-      ],
-      ignoreTerm: true,
-    });
-    const first = await sessions.start(DEMO_ORIGIN);
-    const a = watch(first.sessionId);
-    await a.until(state_("waiting"));
-    const [oldPid] = await rr.pids();
-    await open("go");
-    await a.until(state_("cancelled"));
-    expect(alive(oldPid)).toBe(true); // rr A ignores SIGTERM and still runs
-    // Ordinary starts at once, as from the tool, the card or Home; concurrent ones share one session.
-    const [b1, b2] = await Promise.all([sessions.start(DEMO_ORIGIN), sessions.start(DEMO_ORIGIN)]);
-    expect(b2.sessionId).toBe(b1.sessionId);
-    expect(b1.sessionId).not.toBe(first.sessionId);
-    const b = watch(b1.sessionId);
-    watch(b1.sessionId);
-    const waiting = await b.until(state_("waiting"));
-    expect(waiting.code).toBe("WXYZ-5678");
-    const pids = await rr.pids();
-    expect(pids).toHaveLength(2);
-    expect(pids.filter(alive)).toEqual([pids[1]]);
-  }, 10_000);
-
-  it("Cancel while the new run waits for the old one starts nothing", async () => {
-    const rr = await fake({
-      runs: [[{ out: ev.started() }, { out: ev.expired() }, { hold: true }], [{ out: ev.started() }, { hold: true }]],
-      ignoreTerm: true,
-    });
-    const first = await sessions.start(DEMO_ORIGIN);
-    await watch(first.sessionId).until(state_("expired"));
-    const next = await sessions.start(DEMO_ORIGIN);
-    const w = watch(next.sessionId);
-    expect(sessions.cancel(next.sessionId)).toEqual({ state: "cancelled" });
-    await vi.waitFor(() => expect(rr.pids().then((p) => p.filter(alive))).resolves.toEqual([]), { timeout: 4000 });
-    await new Promise((r) => setTimeout(r, 200));
-    expect(await rr.pids()).toHaveLength(1);
-    expect(w.last().state).toBe("cancelled");
-  }, 10_000);
-});
-
-describe("review fix round 1", () => {
-  const saved = { ...PAIR_TIMING };
-  beforeEach(() => {
-    PAIR_TIMING.killGraceMs = 200;
-    PAIR_TIMING.statusTimeoutMs = 300;
-  });
-  afterEach(() => {
-    Object.assign(PAIR_TIMING, saved);
-  });
-
-  it("F1: a paired result reached during a check is not reversed by the check's older answer", async () => {
-    await fake({
-      runs: [[{ out: ev.pending() }, { waitFile: gate("press") }, { credential: DEMO_ORIGIN }, { out: ev.paired() }, { hold: true }]],
-      status: { stdout: JSON.stringify({ state: "none" }), waitFile: gate("status") },
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("pending"));
-    const checking = sessions.check(sessionId);
-    await w.until(state_("checking"));
-    await open("press"); // the person finishes pairing while the check runs
-    await w.until(state_("paired"));
-    await open("status"); // the check now answers "none", from before the pairing
-    expect(await checking).toEqual({ state: "paired" });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(w.last()).toMatchObject({ state: "paired", account: DEMO_EMAIL });
-    expect(w.views.map((v) => v.state)).not.toContain("ended");
-  });
-
-  it("F3: restored cards that forward never block a new link, and nothing forwards in a cycle", async () => {
-    const rr = await fake({ runs: [[{ out: ev.started() }, { hold: true }]], status: { stdout: JSON.stringify({ state: "none" }) } });
-    const a = watch("ps_restored_a");
-    const b = watch("ps_restored_b");
-    await a.until(state_("uncertain"));
-    expect(b.last().nextSessionId).toBe("ps_restored_a");
-    expect(await sessions.check("ps_restored_a")).toEqual({ state: "ended" });
-    const next = await sessions.again("ps_restored_a");
-    expect(next.sessionId).not.toBe("ps_restored_a");
-    expect(next.sessionId).not.toBe("ps_restored_b");
-    const c = watch(next.sessionId);
-    await c.until(state_("waiting"));
-    expect(c.last().nextSessionId).toBeUndefined();
-    expect((await rr.calls()).filter(startsPairing)).toHaveLength(1);
-    // A start now reuses the new session, not a forwarding one.
-    expect((await sessions.start(DEMO_ORIGIN)).sessionId).toBe(next.sessionId);
-  });
-
-  it("F4: Cancel on an rr that ignores SIGTERM kills it and ends uncertain, not waiting forever", async () => {
-    const rr = await fake({ runs: [[{ out: ev.started() }, { hold: true }]], ignoreTerm: true });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("waiting"));
-    const [pid] = await rr.pids();
-    sessions.cancel(sessionId);
-    const view = await w.until(state_("uncertain"), 3000);
-    expect(view.code).toBeUndefined();
-    expect(alive(pid)).toBe(false);
-    expect(w.views.map((v) => v.state)).not.toContain("cancelled");
-  });
-
-  it("F5: a status check that ignores SIGTERM is killed at its timeout", async () => {
-    const rr = await fake({
-      runs: [[{ exit: 0 }]],
-      status: { stdout: JSON.stringify({ state: "none" }), waitFile: gate("never") },
-      ignoreTerm: true,
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const w = watch(sessionId);
-    await w.until(state_("uncertain"));
-    const result = await Promise.race([
-      sessions.check(sessionId),
-      new Promise((r) => setTimeout(() => r("still pending"), 3000)),
+    sessions.watchOverview((o) => overviews.push(o), new AbortController().signal);
+    expect(overviews[0].accounts).toEqual([{ origin: ORIGIN, email: "demo@example.com" }]);
+    expect(sessionId).toMatch(/^ps_/);
+    // Order of calls follows /pair.md.
+    expect(mock.requests.map((r) => `${r.method} ${r.path}`).filter((r, i, all) => all.indexOf(r) === i)).toEqual([
+      "GET /api/device/binding",
+      "GET /.well-known/oauth-authorization-server",
+      "POST /api/pair/intent",
+      "POST /api/pair/intent/status",
+      "POST /api/pair/device_authorization",
+      "POST /api/pair/token",
+      "POST /api/device/binding",
     ]);
-    expect(result).toEqual({ state: "uncertain" });
-    const [pid] = await rr.statusPids();
-    expect(alive(pid)).toBe(false);
   });
 
-  it("F5: dispose stops a running status check", async () => {
-    PAIR_TIMING.statusTimeoutMs = 60_000;
-    const rr = await fake({
-      runs: [[{ exit: 0 }]],
-      status: { stdout: JSON.stringify({ state: "none" }), waitFile: gate("never") },
-      ignoreTerm: true,
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    await watch(sessionId).until(state_("uncertain"));
-    void sessions.check(sessionId);
-    await vi.waitFor(async () => expect(await rr.statusPids()).toHaveLength(1));
-    const [pid] = await rr.statusPids();
+  it("reuses rr's existing credential, never rewriting it", async () => {
+    await placeCredential();
+    const before = await lstat(credentialPath(ORIGIN));
+    await startWaiting();
+    expect(mock.calls("POST /api/pair/intent")[0].headers["x-subspace-device"]).toBe(VALID.deviceId);
+    expect((await lstat(credentialPath(ORIGIN))).mtimeMs).toBe(before.mtimeMs);
+  });
+
+  it("a computer already bound gets no code and no request", async () => {
+    await placeCredential();
+    mock.bound.set(VALID.deviceId, "demo@example.com");
+    const { sessionId } = await sessions.start(ORIGIN);
+    await watch(sessionId).until(is("already_paired"));
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+  });
+
+  it("an unsafe credential file is refused and left as it is; nothing is sent", async () => {
+    await placeCredential(JSON.stringify(VALID), 0o644);
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("unavailable"));
+    expect(view.notice).toMatch(/mode 600/);
+    expect(mock.requests).toEqual([]);
+    expect(await readFile(credentialPath(ORIGIN), "utf8")).toBe(JSON.stringify(VALID));
+  });
+
+  it("a service without the unnamed pairing capability creates nothing", async () => {
+    mock.capabilities = ["browser-armed-agent-pairing-v1"];
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("ended"));
+    expect(view.notice).toBe("This Spacedock Review does not offer pairing from Paseo.");
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+  });
+
+  it("a status reply with a repeated field is not trusted: uncertain, never paired", async () => {
+    mock.on("POST /api/pair/intent/status", () => ({
+      status: 200,
+      raw: '{"status":"awaiting_approval","status":"approved","terminal":false,"deadline_phase":"approval","expires_in":500,"interval":5}',
+    }));
+    const { w } = await startWaiting();
+    await w.until(is("uncertain"));
+    expect(mock.calls("POST /api/pair/device_authorization")).toEqual([]);
+  });
+});
+
+describe("ended and cancelled requests", () => {
+  it("expired offers Get a new link, which starts a new request", async () => {
+    const { sessionId, w } = await startWaiting();
+    mock.endIntent("expired", "approval_deadline");
+    const view = await w.until(is("expired"));
+    expect(offersNewLink(view)).toBe(true);
+    const { sessionId: next } = await sessions.again(sessionId);
+    expect(next).not.toBe(sessionId);
+    await watch(next).until(is("waiting"));
+    expect(mock.calls("POST /api/pair/intent")).toHaveLength(2);
+  });
+
+  it("Get a new link is refused while a request is live", async () => {
+    const { sessionId } = await startWaiting();
+    await expect(sessions.again(sessionId)).rejects.toThrow("only once the last one has ended");
+  });
+
+  it("Cancel asks the service to cancel; its confirmed status makes it cancelled", async () => {
+    const { sessionId, w } = await startWaiting();
+    expect((await sessions.cancel(sessionId)).state).toBe("cancelled");
+    await w.until(is("cancelled"));
+    const [cancel] = mock.calls("POST /api/pair/cancel");
+    expect(new URLSearchParams(cancel.body.toString()).get("reason")).toBe("stopped");
+    await expect(readFile(recordFile())).rejects.toThrow();
+  });
+
+  it("Cancel the service does not confirm is uncertain, not cancelled", async () => {
+    const { sessionId } = await startWaiting();
+    mock.on("POST /api/pair/cancel", () => ({ status: 503, body: { error: "temporarily_unavailable" } }));
+    mock.on("POST /api/pair/intent/status", () => ({ status: 503, body: { error: "temporarily_unavailable" } }));
+    expect((await sessions.cancel(sessionId)).state).toBe("uncertain");
+  });
+
+  it("a request already open elsewhere for this computer is not replaced", async () => {
+    mock.on("POST /api/pair/intent", () => ({ status: 409, body: { error: "request_pending" } }));
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("ended"));
+    expect(view.notice).toMatch(/still open/);
+    expect(mock.calls("POST /api/pair/intent")).toHaveLength(1);
+  });
+});
+
+describe("uncertain outcomes: the same saved request and key, never a new one", () => {
+  it("an unanswered create is retried with the same key and the same bytes", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) => (n < 3 ? { status: 503, body: { error: "temporarily_unavailable" } } : undefined));
+    await startWaiting();
+    const creates = mock.calls("POST /api/pair/intent");
+    expect(creates).toHaveLength(3);
+    expect(new Set(creates.map((c) => String(c.headers["idempotency-key"]))).size).toBe(1);
+    expect(new Set(creates.map((c) => c.body.toString())).size).toBe(1);
+  });
+
+  it("a create never answered within the window is uncertain; Check again resends the same request", async () => {
+    let down = true;
+    mock.on("POST /api/pair/intent", () => (down ? { status: 503, body: { error: "temporarily_unavailable" } } : undefined));
+    const { sessionId } = await sessions.start(ORIGIN);
+    const w = watch(sessionId);
+    await w.until(is("uncertain"), 8000);
+    const record = JSON.parse(await readFile(recordFile(), "utf8")) as { key: string };
+    expect((await lstat(recordFile())).mode & 0o777).toBe(0o600);
+    down = false;
+    await sessions.check(sessionId);
+    await w.until(is("waiting"));
+    const keys = new Set(mock.calls("POST /api/pair/intent").map((c) => String(c.headers["idempotency-key"])));
+    expect(keys).toEqual(new Set([record.key]));
+  });
+
+  it("a refusal with a long wait keeps its deadline and never throws", async () => {
+    for (const seconds of [172_800, 1e20]) {
+      mock.on("POST /api/pair/intent", () => ({ status: 429, body: { error: "slow_down" }, headers: { "retry-after": String(seconds) } }));
+      const fresh = new PairSessions();
+      const before = Date.now();
+      const { sessionId } = await fresh.start(ORIGIN);
+      const view = await watch(sessionId, ORIGIN, fresh).until(is("refused"), 8000);
+      const at = Date.parse(view.retryAt ?? "");
+      expect(Number.isNaN(at)).toBe(false);
+      if (seconds === 172_800) expect(at - before).toBeGreaterThanOrEqual(172_800_000);
+      expect(describePair(view).againDisabled).toBe(true);
+      fresh.dispose();
+      await lockGone();
+    }
+  });
+
+  it("after a daemon restart, a card's session is uncertain; Check again returns to the same code", async () => {
+    const { view } = await startWaiting();
     sessions.dispose();
-    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000 });
+    await lockGone();
+    const restarted = new PairSessions();
+    const w = watch(view.sessionId, ORIGIN, restarted);
+    expect(w.last().state).toBe("uncertain");
+    await restarted.check(view.sessionId);
+    const again = await w.until(is("waiting"));
+    expect(again.code).toBe(CODE);
+    expect(again.link).toBe(view.link);
+    expect(mock.calls("POST /api/pair/intent")).toHaveLength(1);
+    mock.approve();
+    await w.until(is("paired"));
+    restarted.dispose();
   });
 
-  it("F7: an out-of-range retry delay neither throws nor breaks other listeners", async () => {
-    await fake({
-      runs: [[{ out: JSON.stringify({ event: PAIR_EVENT_NAMES.refused, created: false, retry_after: 1e20 }) }, { hold: true }]],
-    });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    // A listener that throws on every view does not stop the others.
-    sessions.watch(sessionId, DEMO_ORIGIN, () => {
-      throw new Error("listener failed");
-    }, new AbortController().signal);
-    const view = await watch(sessionId).until(state_("refused"));
-    expect(Number.isNaN(Date.parse(view.retryAt ?? ""))).toBe(false);
-    expect(describePair(view).againDisabled).toBe(true);
+  it("a lost token answer is not replayed: the request is cancelled and its outcome read", async () => {
+    mock.on("POST /api/pair/token", () => ({ status: 503, body: { error: "temporarily_unavailable" } }));
+    const { w } = await startWaiting();
+    mock.approve();
+    await w.until(is("cancelled"));
+    expect(mock.calls("POST /api/pair/token")).toHaveLength(1);
+    expect(mock.calls("POST /api/pair/cancel")).toHaveLength(1);
+    expect(mock.calls("POST /api/device/binding")).toEqual([]);
+  });
+});
+
+describe("fix round 1: private folders, the cross-process lock, the deadline and Retry-After", () => {
+  it("a pairing folder that is a symlink (here to rr's credential folder) is refused; nothing there is written or deleted", async () => {
+    await placeCredential();
+    const before = await readFile(credentialPath(ORIGIN), "utf8");
+    await mkdir(join(state.dir, "paseo-spacedock-review"), { recursive: true, mode: 0o700 });
+    await symlink(join(state.dir, "subspace", "relay"), pairingDir());
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("unavailable"));
+    expect(view.notice).toMatch(/state folder is not private/);
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+    expect(await readFile(credentialPath(ORIGIN), "utf8")).toBe(before);
+    expect((await readdir(join(state.dir, "subspace", "relay"))).sort()).toEqual([escapeOrigin(ORIGIN)]);
   });
 
-  it("F8: a refused card knows when Get a new link becomes pressable", () => {
+  it("clean-up deletes only a verified pairing record, never another file under its name", async () => {
+    await placeCredential();
+    mock.bound.set(VALID.deviceId, "demo@example.com");
+    await mkdir(pairingDir(), { recursive: true, mode: 0o700 });
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    await writeFile(recordFile(), JSON.stringify(VALID), { mode: 0o600 });
+    const { sessionId } = await sessions.start(ORIGIN);
+    await watch(sessionId).until(is("already_paired"));
+    await lockGone();
+    expect(await readFile(recordFile(), "utf8")).toBe(JSON.stringify(VALID));
+  });
+
+  it("a lock held by a live process stops a second pairing before any request", async () => {
+    await mkdir(lockDir(), { recursive: true, mode: 0o700 });
+    await chmod(pairingDir(), 0o700);
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    await writeFile(join(lockDir(), "owner"), JSON.stringify({ token: "other", pid: process.pid, start: await processStart(process.pid) }));
+    const { sessionId } = await sessions.start(ORIGIN);
+    const view = await watch(sessionId).until(is("uncertain"));
+    expect(view.notice).toMatch(/Another Paseo on this computer/);
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+    // Check again does not take it either.
+    await sessions.check(sessionId);
+    expect(mock.calls("POST /api/pair/intent")).toEqual([]);
+  });
+
+  it("a lock left by a process that is gone is taken over", async () => {
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    await mkdir(lockDir(), { recursive: true, mode: 0o700 });
+    await chmod(pairingDir(), 0o700);
+    await chmod(join(state.dir, "paseo-spacedock-review"), 0o700);
+    await writeFile(join(lockDir(), "owner"), JSON.stringify({ token: "other", pid: dead, start: null }));
+    await startWaiting();
+  });
+
+  it("stops polling at the deadline and keeps the record for Check again", async () => {
+    mock.intentExpiresIn = 30; // 30 ms at the test scale
+    const { sessionId, w } = await startWaiting();
+    const view = await w.until(is("uncertain"));
+    expect(view.notice).toMatch(/time is up/);
+    const polls = mock.calls("POST /api/pair/intent/status").length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.calls("POST /api/pair/intent/status")).toHaveLength(polls);
+    expect(JSON.parse(await readFile(recordFile(), "utf8"))).toHaveProperty("intent");
+    // The service still says waiting: Check again resumes the same request, nothing was deleted.
+    await lockGone();
+    mock.intentExpiresIn = 540;
+    await sessions.check(sessionId);
+    expect((await w.until(is("waiting"))).code).toBe(CODE);
+  });
+
+  it("waits out a Retry-After in full, past the 60 s back-off cap", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) =>
+      n === 1 ? { status: 503, body: { error: "temporarily_unavailable" }, headers: { "retry-after": "200" } } : undefined,
+    );
+    await startWaiting();
+    const [first, second] = mock.calls("POST /api/pair/intent");
+    // 200 s at the test scale is 200 ms; the old cap would have retried after 60 ms.
+    expect(second.at - first.at).toBeGreaterThanOrEqual(195);
+    expect(second.headers["idempotency-key"]).toBe(first.headers["idempotency-key"]);
+  });
+
+  it("a refusal to wait past the window keeps the saved request; the next try resends the same key", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) =>
+      n === 1 ? { status: 429, body: { error: "slow_down" }, headers: { "retry-after": "1" } } : undefined,
+    );
+    PAIR_TIMING.createWindowMs = 0;
+    const { sessionId } = await sessions.start(ORIGIN);
+    const refused = await watch(sessionId).until(is("refused"));
+    const saved = JSON.parse(await readFile(recordFile(), "utf8")) as { key: string };
+    await vi.waitFor(() => expect(retryDelay(refused)).toBeNull(), { timeout: 3000 });
+    await lockGone();
+    const { sessionId: next } = await sessions.again(sessionId);
+    await watch(next).until(is("waiting"));
+    const keys = mock.calls("POST /api/pair/intent").map((c) => String(c.headers["idempotency-key"]));
+    expect(new Set(keys)).toEqual(new Set([saved.key]));
+  });
+});
+
+describe("fix round 2: a Retry-After holds across calls and restarts", () => {
+  it("saves the wait with the request; a restarted plugin sends nothing before it", async () => {
+    mock.on("POST /api/pair/intent", (_req, n) =>
+      n === 1 ? { status: 429, body: { error: "slow_down" }, headers: { "retry-after": "300" } } : undefined,
+    );
+    PAIR_TIMING.createWindowMs = 0;
+    const { sessionId } = await sessions.start(ORIGIN);
+    await watch(sessionId).until(is("refused"));
+    const saved = JSON.parse(await readFile(recordFile(), "utf8")) as { retryNotBefore: number };
+    expect(saved.retryNotBefore).toBeGreaterThan(Date.now());
+    await lockGone();
+    // A new plugin process (same state folder) right away: refused again, with no request sent.
+    const restarted = new PairSessions();
+    try {
+      const { sessionId: again } = await restarted.start(ORIGIN);
+      await watch(again, ORIGIN, restarted).until(is("refused"));
+      expect(mock.calls("POST /api/pair/intent")).toHaveLength(1);
+      await lockGone();
+      // Once the saved time has passed, the same request is sent again.
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, saved.retryNotBefore - Date.now()) + 20));
+      const { sessionId: later } = await restarted.start(ORIGIN);
+      await watch(later, ORIGIN, restarted).until(is("waiting"));
+      expect(mock.calls("POST /api/pair/intent")).toHaveLength(2);
+    } finally {
+      restarted.dispose();
+    }
+  });
+});
+
+describe("hygiene: nothing private is logged or leaves the daemon", () => {
+  it("prints nothing, and the private files are mode 600", async () => {
+    const { w } = await startWaiting();
+    const intentFiles = await readdir(pairingDir());
+    // The record and, while the run holds it, the origin's lock; never a name a credential could have.
+    expect(intentFiles.sort()).toEqual([`pair-${escapeOrigin(ORIGIN)}`, `pair-${escapeOrigin(ORIGIN)}.lock`]);
+    expect((await lstat(recordFile())).mode & 0o777).toBe(0o600);
+    mock.approve();
+    await w.until(is("paired"));
+    expect(output).toEqual([]);
+  });
+});
+
+describe("the card (client helpers)", () => {
+  it("opens nothing when the link is on another origin or not https", () => {
+    const opener = vi.fn(async (_url: string) => {});
+    const base = { sessionId: "ps_x", origin: ORIGIN, state: "waiting" as const, code: CODE };
+    expect(openPairLink({ ...base, link: "https://evil.example/pair/intent/x" }, opener)).toBe(false);
+    expect(openPairLink({ ...base, link: "http://review.example/pair/intent/x" }, opener)).toBe(false);
+    expect(opener).not.toHaveBeenCalled();
+    expect(openPairLink({ ...base, link: `${ORIGIN}/pair/intent/x` }, opener)).toBe(true);
+  });
+
+  it("a refused card knows when Get a new link becomes pressable", () => {
     const now = Date.parse("2026-12-07T10:00:00Z");
-    const view: PairView = { sessionId: "ps_x", origin: DEMO_ORIGIN, state: "refused", retryAt: "2026-12-07T10:00:10Z" };
+    const view: PairView = { sessionId: "ps_x", origin: ORIGIN, state: "refused", retryAt: "2026-12-07T10:00:10Z" };
     expect(retryDelay(view, now)).toBe(10_000);
     expect(describePair(view, now).againDisabled).toBe(true);
     expect(retryDelay(view, now + 10_000)).toBeNull();
     expect(describePair(view, now + 10_000).againDisabled).toBe(false);
-    expect(retryDelay({ ...view, state: "waiting" }, now)).toBeNull();
-  });
-
-  it("F8 and F6: the pair block redraws at retryAt, and Home's block restarts on a new session", async () => {
-    const card = await readFile(join(__dirname, "..", "client", "pair-card.tsx"), "utf8");
-    expect(card).toMatch(/retryDelay\(shown, now\)/);
-    expect(card).toMatch(/clearTimeout\(timer\)/);
-    const home = await readFile(join(__dirname, "..", "client", "home-view.tsx"), "utf8");
-    expect(home).toMatch(/<PairBlock\s+key=\{pair\.current\.sessionId\}/);
-  });
-
-  it("F6: a block given another session starts over from it; following a new link keeps working", () => {
-    const start = { given: "ps_a", id: "ps_a" };
-    const followed = { given: "ps_a", id: "ps_a2" }; // after Get a new link
-    expect(blockSession(followed, "ps_a")).toBe(followed);
-    expect(blockSession(followed, "ps_b")).toEqual({ given: "ps_b", id: "ps_b" });
-    expect(blockSession(start, "ps_a")).toBe(start);
-  });
-});
-
-describe("review fix round 2", () => {
-  const refusedAfter = (seconds: number) =>
-    JSON.stringify({ event: PAIR_EVENT_NAMES.refused, created: false, retry_after: seconds });
-
-  it("F9: a 172800 s wait keeps its 2-day deadline", async () => {
-    await fake({ runs: [[{ out: refusedAfter(172_800) }, { hold: true }]] });
-    const before = Date.now();
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const view = await watch(sessionId).until(state_("refused"));
-    const at = Date.parse(view.retryAt ?? "");
-    expect(at - before).toBeGreaterThanOrEqual(172_800_000);
-    expect(at - Date.now()).toBeLessThanOrEqual(172_800_000);
-    expect(describePair(view).againDisabled).toBe(true);
-  });
-
-  it("F9: a 1e20 s wait still never throws, and keeps the button disabled", async () => {
-    await fake({ runs: [[{ out: refusedAfter(1e20) }, { hold: true }]] });
-    const { sessionId } = await sessions.start(DEMO_ORIGIN);
-    const view = await watch(sessionId).until(state_("refused"));
-    expect(Number.isNaN(Date.parse(view.retryAt ?? ""))).toBe(false);
-    expect(describePair(view).againDisabled).toBe(true);
-  });
-
-  it("F9: a long wait is armed in steps setTimeout can hold", () => {
-    expect(timerStep(10_000)).toBe(10_050);
-    expect(timerStep(2 * 86_400_000)).toBe(2 * 86_400_000 + 50);
-    expect(timerStep(30 * 86_400_000)).toBe(MAX_TIMER_MS);
-  });
-
-  it("F8: with one clock reading, a disabled button always has a redraw armed", () => {
-    const retryAt = Date.parse("2026-12-07T10:00:10Z");
-    const view: PairView = { sessionId: "ps_x", origin: DEMO_ORIGIN, state: "refused", retryAt: new Date(retryAt).toISOString() };
-    for (const now of [retryAt - 2, retryAt - 1, retryAt, retryAt + 1]) {
-      const disabled = describePair(view, now).againDisabled;
-      expect(disabled, `at ${now - retryAt} ms`).toBe(retryDelay(view, now) !== null);
+    for (const t of [now + 9_998, now + 9_999, now + 10_000, now + 10_001]) {
+      expect(describePair(view, t).againDisabled).toBe(retryDelay(view, t) !== null);
     }
   });
 
-  it("F8: the card reads the clock once for both helpers", async () => {
+  it("a long wait is armed in steps setTimeout can hold", () => {
+    expect(timerStep(10_000)).toBe(10_050);
+    expect(timerStep(30 * 86_400_000)).toBe(MAX_TIMER_MS);
+  });
+
+  it("a block given another session starts over from it", () => {
+    const followed = { given: "ps_a", id: "ps_a2" };
+    expect(blockSession(followed, "ps_a")).toBe(followed);
+    expect(blockSession(followed, "ps_b")).toEqual({ given: "ps_b", id: "ps_b" });
+  });
+
+  it("the card and Home redraw at retryAt and read the clock once", async () => {
     const card = await readFile(join(__dirname, "..", "client", "pair-card.tsx"), "utf8");
     expect(card).toMatch(/const now = Date\.now\(\);/);
-    expect(card).toMatch(/describePair\(shown, now\)/);
     expect(card).toMatch(/retryDelay\(shown, now\)/);
-    expect(card).toMatch(/setTick\(\(t\) => t \+ 1\), timerStep\(wait\)\)/);
+    const home = await readFile(join(__dirname, "..", "client", "home-view.tsx"), "utf8");
+    expect(home).toMatch(/<PairBlock\s+key=\{pair\.current\.sessionId\}/);
   });
 });

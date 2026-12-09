@@ -1,7 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { flushCards, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
-import { PAIRING_AND_DECIDING } from "./shared/features";
+import { PAIRING } from "./shared/features";
 import { pairSessions } from "./server/pair";
 import { flushPairCards, pairTool } from "./server/pair-tool";
 import { publishMarkdown } from "./server/publish";
@@ -33,9 +33,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(commentRpc, (input) => postComment(input));
   server.handle(publishRpc, ({ path, question }) => publishMarkdown(path, question));
 
-  // Pairing: the code and link go to the person's app over pair.watch only. With pairing off (0.1.0),
-  // none of these is answered, so no client can start or follow an rr pair run.
-  if (PAIRING_AND_DECIDING) {
+  // Pairing: the code and link go to the person's app over pair.watch only. With pairing off, none of
+  // these is answered, so no client can start or follow a pairing.
+  if (PAIRING) {
     server.handle(pairStartRpc, ({ origin }) => pairSessions.start(origin ?? REVIEW_ORIGIN));
     server.handle(pairWatchSubscription, ({ sessionId, origin }, { push, signal }) => {
       pairSessions.watch(sessionId, origin, (view) => void push(view).catch(() => {}), signal);
@@ -51,7 +51,7 @@ export default function contribute(server: PluginServerContext) {
   // Every agent gets spacedock_review_show, which puts a Review card in its chat, with a short
   // instruction saying when to call it; with pairing on, also spacedock_review_pair, which puts a
   // pairing card there.
-  const extraTools = PAIRING_AND_DECIDING ? [showReviewTool, pairTool()] : [showReviewTool];
+  const extraTools = PAIRING ? [showReviewTool, pairTool()] : [showReviewTool];
   server.addHook("agent.open.before", async ({ request }) => ({
     ...request,
     appendSystemPrompt: [...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS],
@@ -59,7 +59,7 @@ export default function contribute(server: PluginServerContext) {
   }));
   server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
     await flushCards(agent.id, (row) => paseo.agents.ref(agent.id).timeline.append(row));
-    if (PAIRING_AND_DECIDING) {
+    if (PAIRING) {
       await flushPairCards(agent.id, (row) => paseo.agents.ref(agent.id).timeline.append(row));
     }
   });

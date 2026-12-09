@@ -4,7 +4,7 @@ import { copyText, Icon, Loading, ScrollView, TextInput, useToast } from "@getpa
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { PAIRING_AND_DECIDING } from "../shared/features";
+import { PAIRING } from "../shared/features";
 import { type PairOverview, pairOverviewSubscription, pairStartRpc } from "../shared/pair";
 import { hasShareShape, type HomeRow, homeRpc, originsRpc, REVIEW_ORIGIN } from "../shared/review";
 import { copyShareLink } from "./copy-link";
@@ -140,7 +140,7 @@ export function accountLine(paired: readonly string[] | undefined, pairing: Pick
 }
 
 export function HomeView(props: HomeProps) {
-  return PAIRING_AND_DECIDING ? <PairingHome {...props} /> : <HomeLayout {...props} pairing={null} />;
+  return PAIRING ? <PairingHome {...props} /> : <HomeLayout {...props} pairing={null} />;
 }
 
 /** Home with pairing on: follows pair.overview for the live session's block and each origin's account. */
