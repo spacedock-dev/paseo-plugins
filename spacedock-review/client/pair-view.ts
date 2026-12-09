@@ -111,7 +111,7 @@ export function describePair(view: PairView, now: number = Date.now()): PairDisp
     case "ended":
       return ended(view.notice ?? "Nothing was paired.");
     case "unavailable":
-      return { ...base, status: view.notice ?? "rr is not available on this computer.", tone: "bad", actions: [] };
+      return { ...base, status: view.notice ?? "Pairing is not available on this computer.", tone: "bad", actions: [] };
   }
 }
 

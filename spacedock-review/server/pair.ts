@@ -1,13 +1,15 @@
-// Pairing sessions: runs `rr pair` on this computer and hands its code and link to the person's Paseo
-// app over `pair.watch`, and to nothing else. The code and link live in this process's memory only, and
-// only while a session waits for the person to press Pair. Nothing from rr is logged: not its stdout,
-// not its stderr, not its exit text.
+// Pairing sessions: pairs this computer's device credential with the person's Spacedock Review account over
+// the service's own API (/pair.md), and hands the comparison code and pairing link to the person's Paseo app
+// over `pair.watch`, and to nothing else. Code and link live in this process's memory, and in the private
+// pairing record in the plugin's state folder while a request may still be resumed. Nothing from the
+// service is logged.
 //
 // Failure rules: a request that is still usable sends the person back to the same link; a request
-// confirmed ended offers a new link; anything uncertain is checked first, read-only, and never resubmitted.
-import { type ChildProcess, spawn } from "node:child_process";
+// confirmed ended offers a new link; anything uncertain is checked first, read-only, and never resubmitted
+// with new values: a retry sends the same saved request and key.
 import { randomBytes } from "node:crypto";
-import { createInterface } from "node:readline";
+import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   DONE_STATES,
   ENDED_STATES,
@@ -16,32 +18,37 @@ import {
   type PairView,
 } from "../shared/pair";
 import { normalOrigin } from "../shared/review";
-import { findRr } from "./publish";
-import { pairedOrigins } from "./relay";
-import { type PairEvent, pairArgs, parsePairLine, parsePairStatus, startsPairing, statusArgs } from "./rr-pair-events";
+import { PLUGIN_VERSION } from "../shared/version";
+import { canonicalOrigin, CredentialError, credentialHash, type DeviceCredential, ensureCredential, escapeOrigin } from "./credential";
+import { stateDir } from "./relay";
+import { ApiError, apiCall, type ApiReply, errorCode, form, readBinding } from "./review-api";
+import { isObject } from "./strict-json";
 
 export class PairError extends Error {}
 
+/** The capability this plugin pairs with: the person compares a code and presses Pair on the web page. */
+export const CAPABILITY = "browser-unnamed-agent-pairing-v1";
+
 /**
- * How long the status check may run, and how long rr gets to exit after SIGTERM before SIGKILL. Tests
- * may shorten them.
+ * Waits, scaled for tests (`scale` 1 in the plugin). `createWindowMs` bounds retries of an unanswered
+ * create: the original creation time plus 610 s, as the guide says.
  */
-export const PAIR_TIMING = { statusTimeoutMs: 30_000, killGraceMs: 2_000 };
+export const PAIR_TIMING = { scale: 1, createWindowMs: 610_000, maxBackoffMs: 60_000 };
 
 /** The latest time a Date can hold; a refusal's wait past it (or not a number) is clamped to it. */
 const MAX_DATE_MS = 8.64e15;
 
-/** SIGTERM now, SIGKILL after the grace period if the child is still running. */
-function killWithGrace(child: ChildProcess): void {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  }, PAIR_TIMING.killGraceMs);
-  child.once("close", () => clearTimeout(timer));
-}
+/** What this client tells the pairing page about itself. Honest names only: Paseo runs this plugin. */
+export const PAIR_TUPLE = {
+  client_id: "rr",
+  host: "Paseo",
+  agent: "spacedock-review",
+  version: PLUGIN_VERSION,
+  agent_name: "Paseo",
+  controller: "user",
+} as const;
 
-/** Calls `push` and swallows what it throws: one failing listener never stops rr's line handling. */
+/** Calls `push` and swallows what it throws: one failing listener never stops the pairing. */
 function safely<T>(push: (value: T) => void, value: T): void {
   try {
     push(value);
@@ -51,13 +58,173 @@ function safely<T>(push: (value: T) => void, value: T): void {
 }
 
 const NOTICE = {
-  unexpectedAddress: "rr gave an unexpected address; nothing was opened.",
+  unexpectedAddress: "Spacedock Review gave an unexpected address; nothing was opened.",
   noFinal: "Not sure whether this computer was paired.",
   untracked: "This pairing request is no longer tracked here.",
   checkFailed: "Could not check. Nothing new was started.",
   nothingPaired: "Nothing was paired.",
-  noRr: "Update rr (subspace-relay-client) on this computer to pair from Paseo.",
+  unreachable: "Could not reach Spacedock Review. Nothing was started.",
+  noPairing: "This Spacedock Review does not offer pairing from Paseo.",
+  otherPending:
+    "Another pairing request for this computer is still open. Finish it in its browser tab, or wait until it ends.",
+  changed: "The pairing request changed on the page, so it ended. Nothing was paired.",
+  failed: "Spacedock Review could not finish pairing. Nothing was paired.",
 } as const;
+
+/** The private pairing record: the frozen request, its key, and the service's answer once there is one. */
+interface PairRecord {
+  origin: string;
+  capability: string;
+  credentialHash: string;
+  tuple: typeof PAIR_TUPLE;
+  key: string;
+  createdAt: number;
+  intent?: { handle: string; uri: string; code: string; expiresAt: number; interval: number };
+}
+
+const recordDir = () => join(stateDir(), "pairing");
+const recordFile = (origin: string) => join(recordDir(), escapeOrigin(origin));
+
+async function loadRecord(origin: string): Promise<PairRecord | null> {
+  try {
+    const raw = JSON.parse(await readFile(recordFile(origin), "utf8")) as PairRecord;
+    return raw && raw.origin === origin && typeof raw.key === "string" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Creates the record only when none exists (`wx`): an existing one is reconciled, never replaced. */
+async function createRecord(record: PairRecord): Promise<boolean> {
+  await mkdir(recordDir(), { recursive: true, mode: 0o700 });
+  try {
+    const handle = await open(recordFile(record.origin), "wx", 0o600);
+    try {
+      await handle.writeFile(JSON.stringify(record));
+    } finally {
+      await handle.close();
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+async function saveRecord(record: PairRecord): Promise<void> {
+  const file = recordFile(record.origin);
+  const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
+  await rename(tmp, file);
+}
+
+/** Spent or ended material is deleted once no recovery needs it. */
+async function dropRecord(origin: string): Promise<void> {
+  await unlink(recordFile(origin)).catch(() => {});
+}
+
+interface Metadata {
+  device: string;
+  token: string;
+  revocation: string;
+  binding: string;
+}
+
+/** The service's pairing metadata, every endpoint checked to be on the same origin before any is used. */
+async function fetchMetadata(origin: string): Promise<Metadata> {
+  const reply = await apiCall(`${origin}/.well-known/oauth-authorization-server`, {});
+  const m = reply.body;
+  if (reply.status !== 200 || !isObject(m)) throw new PairError(NOTICE.noPairing);
+  const endpoint = (value: unknown): value is string =>
+    typeof value === "string" && value.startsWith(`${origin}/`) && !/[?#@]/.test(value);
+  const list = (value: unknown, item: string) => Array.isArray(value) && value.includes(item);
+  const caps = m.subspace_pairing_capabilities_supported;
+  const ok =
+    m.issuer === origin &&
+    endpoint(m.device_authorization_endpoint) &&
+    endpoint(m.token_endpoint) &&
+    endpoint(m.revocation_endpoint) &&
+    endpoint(m.binding_endpoint) &&
+    list(m.grant_types_supported, "urn:ietf:params:oauth:grant-type:device_code") &&
+    list(m.scopes_supported, "pair") &&
+    list(m.token_endpoint_auth_methods_supported, "subspace_device_credential") &&
+    Array.isArray(caps) &&
+    caps.every((c) => typeof c === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(c) && c.length <= 128) &&
+    new Set(caps).size === caps.length &&
+    caps.includes(CAPABILITY);
+  if (!ok) throw new PairError(NOTICE.noPairing);
+  return {
+    device: m.device_authorization_endpoint as string,
+    token: m.token_endpoint as string,
+    revocation: m.revocation_endpoint as string,
+    binding: m.binding_endpoint as string,
+  };
+}
+
+const intOf = (value: unknown, min: number, max: number): number | null =>
+  typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
+
+/** The create reply, checked as /pair.md lists. Null when anything is off. */
+function intentOf(origin: string, body: unknown): PairRecord["intent"] | null {
+  if (!isObject(body)) return null;
+  const expiresIn = intOf(body.expires_in, 1, 600);
+  const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
+  const uri = body.intent_uri;
+  const ok =
+    body.pairing_mode === CAPABILITY &&
+    typeof body.intent_handle === "string" &&
+    /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(body.intent_handle) &&
+    typeof uri === "string" &&
+    uri.startsWith(`${origin}/pair/intent/`) &&
+    /^[A-Za-z0-9_-]{32}$/.test(uri.slice(`${origin}/pair/intent/`.length)) &&
+    typeof body.user_code === "string" &&
+    /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(body.user_code) &&
+    expiresIn !== null &&
+    interval !== null &&
+    body.terminal === false &&
+    body.deadline_phase === "approval" &&
+    ["awaiting_start", "armed", "awaiting_approval", "approved"].includes(body.status as string);
+  if (!ok) return null;
+  return {
+    handle: body.intent_handle as string,
+    uri: uri as string,
+    code: body.user_code as string,
+    expiresAt: Date.now() + expiresIn! * 1000,
+    interval: interval!,
+  };
+}
+
+type StatusAnswer =
+  | { kind: "waiting"; expiresIn: number; interval: number }
+  | { kind: "approved"; expiresIn: number; interval: number }
+  | { kind: "bound" }
+  | { kind: "ended"; state: PairState; notice?: string }
+  | { kind: "unknown" };
+
+/** One status reply as a state, checking the whole status/terminal/phase/reason combination. */
+function statusOf(body: unknown): StatusAnswer {
+  if (!isObject(body)) return { kind: "unknown" };
+  const { status, terminal, deadline_phase: phase, reason } = body;
+  const expiresIn = intOf(body.expires_in, 0, 600);
+  const interval = intOf(body.interval, 5, Number.MAX_SAFE_INTEGER);
+  if (terminal === false && reason === undefined && expiresIn !== null && interval !== null) {
+    if (phase === "approval" && ["awaiting_start", "armed", "awaiting_approval"].includes(status as string)) {
+      return { kind: "waiting", expiresIn, interval };
+    }
+    if (phase === "binding" && status === "approved") return { kind: "approved", expiresIn, interval };
+  }
+  if (terminal !== true) return { kind: "unknown" };
+  if (status === "bound" && reason === "bound") return { kind: "bound" };
+  if (status === "cancelled" && ["browser_cancelled", "client_stopped", "client_declined"].includes(reason as string)) {
+    return { kind: "ended", state: "cancelled" };
+  }
+  if (status === "expired" && ["approval_deadline", "binding_deadline"].includes(reason as string)) {
+    return { kind: "ended", state: "expired" };
+  }
+  if (status === "changed") return { kind: "ended", state: "ended", notice: NOTICE.changed };
+  if (status === "failed") return { kind: "ended", state: "ended", notice: NOTICE.failed };
+  return { kind: "unknown" };
+}
 
 interface Session {
   id: string;
@@ -70,13 +237,12 @@ interface Session {
   notice?: string;
   retryAt?: string;
   next?: string;
-  /** rr was started for this session (it is started once, when the first client watches). */
-  spawned: boolean;
-  child?: ChildProcess;
-  /** Resolves once the rr child has exited (at once when there is none). */
-  exited: Promise<void>;
-  /** Set on the first final event (or once rr is stopped): later lines from rr are ignored. */
-  ignoring: boolean;
+  /** The run was started for this session (once, when the first client watches). */
+  started: boolean;
+  /** Stops this session's waits and requests. */
+  abort: AbortController;
+  /** Resolves once the session's run has stopped (at once when there is none). */
+  done: Promise<void>;
   /** Bumped by each status check; a check's answer applies only while its own revision is current. */
   checkRev: number;
   createdAt: number;
@@ -86,6 +252,8 @@ type Listener = (view: PairView) => void;
 
 const LIVE: ReadonlySet<PairState> = new Set(["starting", "waiting", "pending", "checking", "uncertain"]);
 
+class Stopped extends Error {}
+
 /** Every pairing session of this daemon, at most one live per origin. */
 export class PairSessions {
   private readonly sessions = new Map<string, Session>();
@@ -93,10 +261,8 @@ export class PairSessions {
   private readonly overviewListeners = new Set<(overview: PairOverview) => void>();
   private readonly accounts = new Map<string, string>();
   private latest: string | null = null;
-  /** Set by dispose(): no run spawns rr after it, even one whose lookup was pending. */
+  /** Set by dispose(): no request is sent after it. */
   private disposed = false;
-  /** Running status checks, so dispose() can stop them. */
-  private readonly statusChildren = new Set<ChildProcess>();
 
   /** The view a client may see. Code and link only while waiting. */
   view(id: string): PairView | null {
@@ -131,30 +297,29 @@ export class PairSessions {
   }
 
   /**
-   * Starts a pairing for `origin`, or hands back the live one: a second start while a session is live
-   * never starts a second `rr pair`. rr itself runs only once a client watches the session.
+   * Starts a pairing for `origin`, or hands back the live one: a second start while a session is live never
+   * starts a second request. Nothing is sent until a client watches the session.
    */
   async start(originInput: string): Promise<{ sessionId: string; origin: string; reused: boolean }> {
     const origin = normalOrigin(originInput.trim());
-    if (!origin) throw new PairError("Give the Spacedock Review address as https://<host>.");
+    if (!origin || !canonicalOrigin(origin)) throw new PairError("Give the Spacedock Review address as https://<host>.");
     const live = this.liveFor(origin);
     if (live) return { sessionId: live.id, origin, reused: true };
     const session = this.create(origin);
-    if ((await pairedOrigins()).includes(origin)) {
-      // Already paired: no code is created.
-      this.update(session, { state: "already_paired", account: this.accounts.get(origin) });
-    }
-    // Another start may have created a live session while the paired check ran: keep only one.
-    const other = this.liveFor(origin);
-    if (other && other.id !== session.id && session.state === "starting") {
-      this.sessions.delete(session.id);
-      return { sessionId: other.id, origin, reused: true };
-    }
     return { sessionId: session.id, origin, reused: false };
   }
 
   private create(origin: string, id: string = `ps_${randomBytes(12).toString("base64url")}`): Session {
-    const session: Session = { id, origin, state: "starting", spawned: false, exited: Promise.resolve(), ignoring: false, checkRev: 0, createdAt: Date.now() };
+    const session: Session = {
+      id,
+      origin,
+      state: "starting",
+      started: false,
+      abort: new AbortController(),
+      done: Promise.resolve(),
+      checkRev: 0,
+      createdAt: Date.now(),
+    };
     this.sessions.set(id, session);
     this.latest = id;
     this.emitOverview();
@@ -162,9 +327,9 @@ export class PairSessions {
   }
 
   /**
-   * Sends the session's view now and on every change, until `signal` aborts. The first watch of a
-   * starting session runs rr. A session this daemon does not know (it restarted) is uncertain: it is
-   * checked, never restarted.
+   * Sends the session's view now and on every change, until `signal` aborts. The first watch of a starting
+   * session runs it. A session this daemon does not know (it restarted) is uncertain: it is checked, never
+   * restarted.
    */
   watch(sessionId: string, originInput: string, push: (view: PairView) => void, signal: AbortSignal): void {
     if (signal.aborted) return;
@@ -177,9 +342,9 @@ export class PairSessions {
         origin,
         state: "uncertain",
         notice: NOTICE.untracked,
-        spawned: true,
-        exited: Promise.resolve(),
-        ignoring: true,
+        started: true,
+        abort: new AbortController(),
+        done: Promise.resolve(),
         checkRev: 0,
         createdAt: Date.now(),
       };
@@ -193,7 +358,7 @@ export class PairSessions {
     signal.addEventListener("abort", () => set.delete(push), { once: true });
     const view = this.view(sessionId);
     if (view) safely(push, view);
-    if (session.state === "starting" && !session.spawned) void this.run(session);
+    if (session.state === "starting" && !session.started) this.begin(session, () => this.run(session));
   }
 
   watchOverview(push: (overview: PairOverview) => void, signal: AbortSignal): void {
@@ -210,190 +375,510 @@ export class PairSessions {
 
   private update(session: Session, patch: Partial<Session>): void {
     Object.assign(session, patch);
-    // Once nothing is live, the code and link are no use to anyone: drop them from memory. While a live
-    // session is uncertain they stay here, unseen, so a check that finds the request usable can send the
-    // person back to the same link.
+    // Once nothing is live, the code and link are no use to anyone: drop them from memory.
     if (!LIVE.has(session.state)) {
       delete session.code;
       delete session.link;
+      session.abort.abort();
     }
-    // The first final event wins: rr is stopped and anything it prints later is ignored. An uncertain
-    // session stops rr too; only the read-only check settles it.
-    if (!LIVE.has(session.state) || session.state === "uncertain") this.stop(session);
     if (DONE_STATES.has(session.state) && session.account) this.accounts.set(session.origin, session.account);
     const view = this.view(session.id);
     if (view) for (const push of this.listeners.get(session.id) ?? []) safely(push, view);
     this.emitOverview();
   }
 
+  /** Runs `work` as this session's one run; an unexpected failure makes it uncertain. */
+  private begin(session: Session, work: () => Promise<void>): void {
+    session.started = true;
+    session.done = work().catch(() => {
+      if (LIVE.has(session.state) && !session.abort.signal.aborted) {
+        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      }
+    });
+  }
+
+  /** Throws Stopped once the session was cancelled, ended or the plugin stopped. */
+  private guard(session: Session): void {
+    if (this.disposed || session.abort.signal.aborted) throw new Stopped();
+  }
+
+  /** Waits `seconds` (scaled), or stops early when the session stops. */
+  private async wait(session: Session, seconds: number): Promise<void> {
+    this.guard(session);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, seconds * 1000 * PAIR_TIMING.scale);
+      session.abort.signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+    });
+    this.guard(session);
+  }
+
   private async run(session: Session): Promise<void> {
-    session.spawned = true;
-    // Never two rr pair runs for one origin at once. This is the only place a run starts, so every entry
-    // point (the tool, the card, Home, "Get a new link") waits here until each earlier run for this origin
-    // has exited, after stop()'s SIGTERM-then-SIGKILL. Starts in the meantime share this session.
-    const rr = await findRr();
-    for (;;) {
-      const earlier = [...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin);
-      for (const s of earlier) if (s.ignoring || !LIVE.has(s.state)) this.stop(s);
-      const running = earlier.filter((s) => s.child && s.child.exitCode === null && s.child.signalCode === null);
-      if (running.length === 0) break;
-      await Promise.all(running.map((s) => s.exited));
+    // Never two runs for one origin at once: earlier sessions for it are stopped and waited for first.
+    for (const s of this.sessions.values()) {
+      if (s !== session && s.origin === session.origin && (s.next || !LIVE.has(s.state))) s.abort.abort();
     }
-    // From this check to the spawn there is no await: a session cancelled or replaced during any wait
-    // above never runs rr.
+    await Promise.all([...this.sessions.values()].filter((s) => s !== session && s.origin === session.origin).map((s) => s.done));
     if (this.disposed || session.state !== "starting" || this.liveFor(session.origin) !== session) return;
-    const args = pairArgs(session.origin);
-    let child: ChildProcess;
+    const { origin } = session;
+
+    let credential: DeviceCredential;
     try {
-      child = spawn(rr, args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
-    } catch {
-      this.update(session, { state: "unavailable", notice: NOTICE.noRr });
+      credential = await ensureCredential(origin);
+    } catch (error) {
+      const why = error instanceof CredentialError ? error.message : "The device credential could not be prepared.";
+      this.update(session, { state: "unavailable", notice: `${why} Nothing was started.` });
       return;
     }
-    session.child = child;
-    session.exited = new Promise<void>((resolve) => {
-      child.once("close", () => resolve());
-      child.once("error", () => resolve());
-    });
-    // rr's stderr is read and dropped: it may hold the code or the link.
-    child.stderr?.resume();
-    let finished = false;
-    const finish = () => {
-      finished = true;
-      session.child = undefined;
-    };
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (finished) return;
-      finish();
-      if (error.code === "ENOENT") this.update(session, { state: "unavailable", notice: NOTICE.noRr });
-      else this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
-    });
-    const lines = createInterface({ input: child.stdout! });
-    lines.on("line", (line) => {
-      if (finished || session.ignoring) return;
-      const event = parsePairLine(line);
-      if (!event) return;
+    this.guard(session);
+    let bound: boolean;
+    try {
+      bound = await readBinding(origin, credential);
+    } catch (error) {
+      this.update(session, { state: "ended", notice: error instanceof ApiError && error.status ? error.message : NOTICE.unreachable });
+      return;
+    }
+    this.guard(session);
+    if (bound) {
+      await dropRecord(origin);
+      this.update(session, { state: "already_paired", account: this.accounts.get(origin) });
+      return;
+    }
+    let metadata: Metadata;
+    try {
+      metadata = await fetchMetadata(origin);
+    } catch (error) {
+      this.update(session, { state: "ended", notice: error instanceof PairError ? error.message : NOTICE.unreachable });
+      return;
+    }
+    this.guard(session);
+
+    const hash = await credentialHash(origin);
+    let record = await loadRecord(origin);
+    // A record made with another credential cannot be resumed with this one.
+    if (record && (record.credentialHash !== hash || record.capability !== CAPABILITY)) {
+      await dropRecord(origin);
+      record = null;
+    }
+    if (record?.intent) {
+      // A request from before: resume it while it is still usable; start over only once it has ended.
+      const answer = await this.status(origin, credential, record.intent.handle).catch(() => null);
+      this.guard(session);
+      if (answer?.kind === "waiting") {
+        record.intent.expiresAt = Date.now() + answer.expiresIn * 1000;
+        await this.waitForApproval(session, credential, metadata, record);
+        return;
+      }
+      if (answer?.kind === "approved") {
+        await this.finish(session, credential, metadata, record, answer.interval);
+        return;
+      }
+      if (answer?.kind === "bound") {
+        await dropRecord(origin);
+        this.update(session, { state: "paired", account: this.accounts.get(origin) });
+        return;
+      }
+      if (answer === null || answer.kind === "unknown") {
+        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+        return;
+      }
+      await dropRecord(origin);
+      record = null;
+    }
+    if (!record) {
+      record = {
+        origin,
+        capability: CAPABILITY,
+        credentialHash: hash,
+        tuple: { ...PAIR_TUPLE },
+        key: randomBytes(32).toString("base64url"),
+        createdAt: Date.now(),
+      };
+      if (!(await createRecord(record))) {
+        // Another run made one between the load and now: reconcile it on the next try, never replace it.
+        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+        return;
+      }
+    }
+    await this.createIntent(session, credential, metadata, record);
+  }
+
+  /** POST /api/pair/intent with the saved tuple and key; retried only with the same, within the window. */
+  private async createIntent(session: Session, credential: DeviceCredential, metadata: Metadata, record: PairRecord): Promise<void> {
+    const { origin } = session;
+    let backoff = 5;
+    for (;;) {
+      this.guard(session);
+      let reply: ApiReply | null = null;
       try {
-        this.apply(session, event);
+        reply = await apiCall(`${origin}/api/pair/intent`, {
+          method: "POST",
+          credential,
+          headers: { "Idempotency-Key": record.key },
+          body: form({ ...record.tuple }),
+        });
       } catch {
-        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+        reply = null;
       }
-    });
-    child.on("close", () => {
-      lines.close();
-      if (finished) return;
-      finish();
-      if (session.ignoring) return;
-      // rr ended without a final event: whether a request exists is not known.
-      if (LIVE.has(session.state) && session.state !== "pending") {
-        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
-      }
-    });
-  }
-
-  /** Stops reading rr and makes sure its child is gone: SIGTERM, then SIGKILL after the grace period. */
-  private stop(session: Session): void {
-    session.ignoring = true;
-    if (session.child) killWithGrace(session.child);
-  }
-
-  private apply(session: Session, event: PairEvent): void {
-    switch (event.type) {
-      case "started":
-      case "pending": {
-        // Rule: a request still usable keeps the same link. A link already held is never replaced.
-        if (session.link && session.code) {
-          this.update(session, { state: "waiting", expiresAt: event.expiresAt ?? session.expiresAt, notice: undefined });
-          return;
-        }
-        if (!event.link || !event.code) {
-          // Pending, but rr did not give the link again: the person finishes in the tab already open.
-          this.update(session, { state: "pending", expiresAt: event.expiresAt ?? undefined, notice: undefined });
-          return;
-        }
-        if (!linkMatches(event.link, session.origin)) {
-          this.stop(session);
+      this.guard(session);
+      if (reply && (reply.status === 200 || reply.status === 201)) {
+        const intent = intentOf(origin, reply.body);
+        if (!intent) {
           this.update(session, { state: "uncertain", notice: NOTICE.unexpectedAddress });
           return;
         }
-        this.update(session, {
-          state: "waiting",
-          code: event.code,
-          link: event.link,
-          expiresAt: event.expiresAt ?? undefined,
-          notice: undefined,
-        });
+        record.intent = intent;
+        await saveRecord(record);
+        await this.waitForApproval(session, credential, metadata, record);
         return;
       }
-      case "paired":
-        this.update(session, { state: "paired", account: event.account?.email ?? this.accounts.get(session.origin), notice: undefined });
-        return;
-      case "already_paired":
-        this.update(session, { state: "already_paired", account: event.account?.email ?? this.accounts.get(session.origin) });
-        return;
-      case "expired":
-        this.update(session, { state: "expired", notice: undefined });
-        return;
-      case "cancelled":
-        this.update(session, { state: "cancelled", notice: undefined });
-        return;
-      case "refused": {
-        let retryAt: string | undefined;
-        if (event.retryAfterSeconds !== null) {
-          // Any deadline a Date can hold is kept as given; only one beyond it is clamped, so nothing throws.
-          const at = Date.now() + event.retryAfterSeconds * 1000;
-          retryAt = new Date(Number.isFinite(at) && at <= MAX_DATE_MS ? at : MAX_DATE_MS).toISOString();
+      const code = reply ? errorCode(reply) : null;
+      const retryable = !reply || reply.status >= 500 || reply.status === 429;
+      if (!retryable && reply) {
+        // A definite refusal: nothing was created with this key.
+        await dropRecord(origin);
+        if (code === "request_pending") {
+          this.update(session, { state: "ended", notice: NOTICE.otherPending });
+        } else if (code === "idempotency_key_reused" || code === "invalid_grant") {
+          this.update(session, { state: "ended", notice: NOTICE.nothingPaired });
+        } else {
+          this.update(session, { state: "refused" });
         }
-        this.update(session, { state: "refused", retryAt });
         return;
       }
-      case "unknown":
-        this.stop(session);
-        this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      const wait = Math.min(Math.max(reply?.retryAfter ?? backoff, 5), PAIR_TIMING.maxBackoffMs / 1000);
+      if (Date.now() + wait * 1000 * PAIR_TIMING.scale > record.createdAt + PAIR_TIMING.createWindowMs * PAIR_TIMING.scale) {
+        if (reply?.status === 429 && reply.retryAfter !== null) {
+          await dropRecord(origin);
+          const at = Date.now() + reply.retryAfter * 1000;
+          this.update(session, {
+            state: "refused",
+            retryAt: new Date(Number.isFinite(at) && at <= MAX_DATE_MS ? at : MAX_DATE_MS).toISOString(),
+          });
+        } else {
+          // Create may have succeeded with its answer lost: keep the record for an explicit resume.
+          this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+        }
         return;
+      }
+      await this.wait(session, wait);
+      backoff = Math.min(backoff * 2, PAIR_TIMING.maxBackoffMs / 1000);
     }
   }
 
-  /** Cancel: asks rr to cancel. Only rr's confirmation makes it cancelled; else it is uncertain. */
-  cancel(sessionId: string): { state: PairState } {
+  private async status(origin: string, credential: DeviceCredential, handle: string): Promise<StatusAnswer & { slowDown?: boolean }> {
+    const reply = await apiCall(`${origin}/api/pair/intent/status`, {
+      method: "POST",
+      credential,
+      body: form({ intent_handle: handle }),
+    });
+    if (reply.status === 200) return statusOf(reply.body);
+    const code = errorCode(reply);
+    if (code === "slow_down") return { kind: "unknown", slowDown: true };
+    if (code === "invalid_grant") return { kind: "ended", state: "ended", notice: NOTICE.nothingPaired };
+    throw new ApiError("status refused", reply.status, code);
+  }
+
+  /** Shows the code and link, then polls status no sooner than each interval, within the original deadline. */
+  private async waitForApproval(session: Session, credential: DeviceCredential, metadata: Metadata, record: PairRecord): Promise<void> {
+    const intent = record.intent!;
+    const deadline = intent.expiresAt;
+    if (!linkFits(intent.uri, session.origin)) {
+      this.update(session, { state: "uncertain", notice: NOTICE.unexpectedAddress });
+      return;
+    }
+    this.update(session, {
+      state: "waiting",
+      code: intent.code,
+      link: intent.uri,
+      expiresAt: new Date(deadline).toISOString(),
+      notice: undefined,
+    });
+    let interval = intent.interval;
+    for (;;) {
+      if (Date.now() + interval * 1000 * PAIR_TIMING.scale >= deadline) {
+        // The deadline passes before the next look: check once more, then it has expired.
+        const last = await this.status(session.origin, credential, intent.handle).catch(() => null);
+        this.guard(session);
+        if (last?.kind === "approved") return this.finish(session, credential, metadata, record, last.interval);
+        if (last?.kind === "ended" || last?.kind === "waiting") {
+          await dropRecord(session.origin);
+          this.update(session, { state: "expired", notice: undefined });
+        } else {
+          this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+        }
+        return;
+      }
+      await this.wait(session, interval);
+      let answer;
+      try {
+        answer = await this.status(session.origin, credential, intent.handle);
+      } catch {
+        // A refused or lost poll is tried again at the next interval, within the deadline.
+        continue;
+      }
+      this.guard(session);
+      if (answer.slowDown) {
+        interval += 5;
+        continue;
+      }
+      switch (answer.kind) {
+        case "waiting":
+          interval = Math.max(answer.interval, interval);
+          continue;
+        case "approved":
+          return this.finish(session, credential, metadata, record, answer.interval);
+        case "bound":
+          await dropRecord(session.origin);
+          this.update(session, { state: "paired", account: this.accounts.get(session.origin) });
+          return;
+        case "ended":
+          await dropRecord(session.origin);
+          this.update(session, { state: answer.state, notice: answer.notice });
+          return;
+        default:
+          this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+          return;
+      }
+    }
+  }
+
+  /** After approval: the child request, one token exchange, one bind. Anything ambiguous is uncertain. */
+  private async finish(
+    session: Session,
+    credential: DeviceCredential,
+    metadata: Metadata,
+    record: PairRecord,
+    interval: number,
+  ): Promise<void> {
+    const { origin } = session;
+    const handle = record.intent!.handle;
+    // The person pressed Pair: the code and link are no longer needed on the card.
+    this.update(session, { state: "pending", code: undefined, link: undefined, notice: undefined });
+    const child = await apiCall(metadata.device, {
+      method: "POST",
+      credential,
+      body: form({ intent_handle: handle, ...record.tuple }),
+    });
+    this.guard(session);
+    const c = child.body;
+    if (
+      child.status !== 200 ||
+      !isObject(c) ||
+      c.pairing_mode !== CAPABILITY ||
+      c.intent_handle !== handle ||
+      c.user_code !== record.intent!.code ||
+      c.verification_uri !== `${origin}/pair` ||
+      typeof c.device_code !== "string" ||
+      !c.device_code ||
+      intOf(c.expires_in, 1, 600) === null ||
+      intOf(c.interval, 5, Number.MAX_SAFE_INTEGER) === null ||
+      c.deadline_phase !== "binding"
+    ) {
+      this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      return;
+    }
+    const deviceCode = c.device_code;
+    let wait = Math.max(intOf(c.interval, 5, Number.MAX_SAFE_INTEGER)!, interval);
+    const deadline = Date.now() + intOf(c.expires_in, 1, 600)! * 1000 * PAIR_TIMING.scale;
+    let token: ApiReply | null = null;
+    for (;;) {
+      if (Date.now() + wait * 1000 * PAIR_TIMING.scale >= deadline) break;
+      await this.wait(session, wait);
+      try {
+        token = await apiCall(metadata.token, {
+          method: "POST",
+          credential,
+          body: form({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode }),
+        });
+      } catch {
+        token = null;
+        break;
+      }
+      this.guard(session);
+      const code = errorCode(token);
+      if (token.status === 400 && code === "authorization_pending") continue;
+      if (token.status === 400 && code === "slow_down") {
+        wait += 5;
+        continue;
+      }
+      break;
+    }
+    const t = token?.body;
+    if (!token || token.status >= 500 || token.status === 429) {
+      // A lost or ambiguous token answer is not replayed: cancel the request and see which outcome won.
+      await this.cancelAt(metadata, credential, handle).catch(() => {});
+      await this.settle(session, credential, handle);
+      return;
+    }
+    if (token.status !== 200) {
+      await dropRecord(origin);
+      const code = errorCode(token);
+      this.update(session, { state: code === "expired_token" ? "expired" : code === "access_denied" ? "cancelled" : "ended", notice: undefined });
+      return;
+    }
+    if (
+      !isObject(t) ||
+      t.pairing_mode !== CAPABILITY ||
+      "for" in t ||
+      t.intent_handle !== handle ||
+      t.token_type !== "Bearer" ||
+      t.scope !== "pair" ||
+      typeof t.access_token !== "string" ||
+      !t.access_token ||
+      intOf(t.expires_in, 1, Number.MAX_SAFE_INTEGER) === null ||
+      !isObject(t.account) ||
+      typeof t.account.email !== "string" ||
+      !t.account.email ||
+      typeof t.account.name !== "string"
+    ) {
+      this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      return;
+    }
+    const account = t.account.email;
+    let bind: ApiReply | null = null;
+    try {
+      bind = await apiCall(metadata.binding, { method: "POST", credential, body: form({ access_token: t.access_token }) });
+    } catch {
+      bind = null;
+    }
+    if (bind?.status === 200 && isObject(bind.body) && bind.body.bound === true && typeof bind.body.already === "boolean") {
+      await dropRecord(origin);
+      this.update(session, { state: "paired", account });
+      return;
+    }
+    if (bind && bind.status < 500 && bind.status !== 429 && bind.status !== 200) {
+      await dropRecord(origin);
+      this.update(session, { state: "ended", notice: NOTICE.failed });
+      return;
+    }
+    // Ambiguous: read the binding, never bind again.
+    await this.settle(session, credential, handle, account);
+  }
+
+  private async cancelAt(metadata: Metadata | null, credential: DeviceCredential, handle: string, origin?: string): Promise<boolean> {
+    const url = metadata?.revocation ?? `${origin}/api/pair/cancel`;
+    const reply = await apiCall(url, { method: "POST", credential, body: form({ intent_handle: handle, reason: "stopped" }) });
+    return reply.status === 200 && isObject(reply.body) && reply.body.ok === true;
+  }
+
+  /** Reads the binding and the request's status to see which outcome won. Read-only. */
+  private async settle(session: Session, credential: DeviceCredential, handle: string, account?: string): Promise<void> {
+    const { origin } = session;
+    const bound = await readBinding(origin, credential).catch(() => null);
+    if (bound === true) {
+      await dropRecord(origin);
+      this.update(session, { state: "paired", account: account ?? this.accounts.get(origin) });
+      return;
+    }
+    const answer = await this.status(origin, credential, handle).catch(() => null);
+    if (bound === false && answer?.kind === "ended") {
+      await dropRecord(origin);
+      this.update(session, { state: answer.state, notice: answer.notice });
+      return;
+    }
+    this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+  }
+
+  /** Cancel: asks the service to cancel. Only its confirmed status makes it cancelled; else it is uncertain. */
+  async cancel(sessionId: string): Promise<{ state: PairState }> {
     const session = this.must(sessionId);
-    if (session.state === "starting" && !session.child) {
-      // Nothing was created at the service yet.
-      this.update(session, { state: "cancelled" });
-    } else if (session.child && LIVE.has(session.state)) {
-      // rr's "cancelled" makes it cancelled. If rr exits without it (or is killed after the grace
-      // period), the close handler makes it uncertain.
-      killWithGrace(session.child);
+    if (!LIVE.has(session.state)) return { state: session.state };
+    const record = await loadRecord(session.origin);
+    if (!record?.intent) {
+      if (session.state === "starting" || !record) {
+        // Nothing was created at the service yet (or nothing is known to be).
+        session.abort.abort();
+        await session.done;
+        if (record && !record.intent) await dropRecord(session.origin);
+        this.update(session, { state: "cancelled" });
+        return { state: session.state };
+      }
+    }
+    session.abort.abort();
+    await session.done;
+    session.abort = new AbortController();
+    let credential: DeviceCredential | null = null;
+    try {
+      credential = await ensureCredential(session.origin);
+    } catch {
+      credential = null;
+    }
+    if (!credential || !record?.intent) {
+      this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
+      return { state: session.state };
+    }
+    await this.cancelAt(null, credential, record.intent.handle, session.origin).catch(() => false);
+    const answer = await this.status(session.origin, credential, record.intent.handle).catch(() => null);
+    if (answer?.kind === "ended") {
+      await dropRecord(session.origin);
+      this.update(session, { state: answer.state === "ended" ? "cancelled" : answer.state, notice: undefined });
+    } else if (answer?.kind === "bound") {
+      await dropRecord(session.origin);
+      this.update(session, { state: "paired", account: this.accounts.get(session.origin) });
+    } else {
+      this.update(session, { state: "uncertain", notice: NOTICE.noFinal });
     }
     return { state: session.state };
   }
 
-  /** The read-only check for an uncertain session. It never starts a pairing. */
+  /** The read-only check for an uncertain or pending session. It never starts a new request. */
   async check(sessionId: string): Promise<{ state: PairState }> {
     const session = this.must(sessionId);
     if (!(session.state === "uncertain" || session.state === "pending")) return { state: session.state };
     const rev = ++session.checkRev;
+    // Stop any run still going for this session before checking.
+    session.abort.abort();
+    await session.done;
+    session.abort = new AbortController();
     this.update(session, { state: "checking", notice: undefined });
-    let status;
+    let next: Partial<Session>;
+    let resume: { credential: DeviceCredential; record: PairRecord; approved?: number } | null = null;
     try {
-      status = parsePairStatus(await runStatus(session.origin, this.statusChildren, () => this.disposed));
+      const credential = await ensureCredential(session.origin);
+      const record = await loadRecord(session.origin);
+      if (await readBinding(session.origin, credential)) {
+        await dropRecord(session.origin);
+        next = { state: "paired", account: this.accounts.get(session.origin) };
+      } else if (!record?.intent) {
+        if (record) {
+          // A create whose answer was lost: the saved request can be resent with its key, not replaced.
+          next = { state: "uncertain", notice: NOTICE.noFinal };
+          resume = { credential, record };
+        } else next = { state: "ended", notice: NOTICE.nothingPaired };
+      } else {
+        const answer = await this.status(session.origin, credential, record.intent.handle);
+        if (answer.kind === "waiting") {
+          record.intent.expiresAt = Date.now() + answer.expiresIn * 1000;
+          next = { state: "waiting" };
+          resume = { credential, record };
+        } else if (answer.kind === "approved") {
+          next = { state: "pending" };
+          resume = { credential, record, approved: answer.interval };
+        } else if (answer.kind === "bound") {
+          await dropRecord(session.origin);
+          next = { state: "paired", account: this.accounts.get(session.origin) };
+        } else if (answer.kind === "ended") {
+          await dropRecord(session.origin);
+          next = { state: "ended", notice: NOTICE.nothingPaired };
+        } else next = { state: "uncertain", notice: NOTICE.checkFailed };
+      }
     } catch {
-      status = null;
+      next = { state: "uncertain", notice: NOTICE.checkFailed };
     }
-    // A final state reached meanwhile (rr said paired, say) wins over this check's older answer, and so
-    // does a newer check.
-    const now = session.state as PairState;
-    if (now !== "checking" || session.checkRev !== rev) return { state: now };
-    if (!status) this.update(session, { state: "uncertain", notice: NOTICE.checkFailed });
-    else if (status.state === "paired") {
-      this.update(session, { state: "paired", account: status.account?.email ?? this.accounts.get(session.origin) });
-    } else if (status.state === "pending" && status.usable) {
-      // Still usable: the same link when this process still holds it, else finish in the open tab.
-      const expiresAt = status.expiresAt ?? session.expiresAt;
-      this.update(session, { state: session.link && session.code ? "waiting" : "pending", expiresAt });
-    } else {
-      this.update(session, { state: "ended", notice: NOTICE.nothingPaired });
+    // A newer check, or a final state reached meanwhile, wins over this one.
+    if ((session.state as PairState) !== "checking" || session.checkRev !== rev) return { state: session.state };
+    if (resume && !this.disposed) {
+      const { credential, record, approved } = resume;
+      this.update(session, { state: next.state === "waiting" ? "starting" : "pending", notice: undefined });
+      this.begin(session, async () => {
+        const metadata = await fetchMetadata(session.origin);
+        if (approved !== undefined) await this.finish(session, credential, metadata, record, approved);
+        else if (record.intent) await this.waitForApproval(session, credential, metadata, record);
+        else await this.createIntent(session, credential, metadata, record);
+      });
+      return { state: session.state };
     }
+    this.update(session, next);
     return { state: session.state };
   }
 
@@ -407,9 +892,7 @@ export class PairSessions {
       throw new PairError("Spacedock Review asked to wait before a new link.");
     }
     if (session.next) return { sessionId: session.next };
-    // A new link never starts while the old rr is still running.
-    this.stop(session);
-    await session.exited;
+    await session.done;
     if (session.next) return { sessionId: session.next };
     const started = await this.start(session.origin);
     this.update(session, { next: started.sessionId });
@@ -422,51 +905,21 @@ export class PairSessions {
     return session;
   }
 
-  /** Stops every rr child (the plugin is stopping). */
+  /** Stops every session's waits and requests (the plugin is stopping). Saved records stay for a resume. */
   dispose(): void {
     this.disposed = true;
-    for (const session of this.sessions.values()) this.stop(session);
-    for (const child of this.statusChildren) killWithGrace(child);
+    for (const session of this.sessions.values()) session.abort.abort();
   }
 }
 
-/** The link may only be an https address on the session's own origin. */
-export function linkMatches(link: string, origin: string): boolean {
+/** The pairing link may only be on the session's own origin, under /pair/intent/. */
+export function linkFits(link: string, origin: string): boolean {
   try {
     const url = new URL(link);
-    return url.protocol === "https:" && url.origin === origin;
+    return url.origin === origin && url.pathname.startsWith("/pair/intent/") && !url.search && !url.hash && !url.username;
   } catch {
     return false;
   }
-}
-
-/** Runs the read-only status check and returns its stdout. Never logs it. */
-async function runStatus(origin: string, running: Set<ChildProcess>, disposed: () => boolean): Promise<string> {
-  const args = statusArgs(origin);
-  // A guard on the guard: the status argv must never be one that starts a pairing.
-  if (startsPairing(args)) throw new PairError("refused: the status check would start a pairing");
-  const rr = await findRr();
-  // Unloaded during the lookup: dispose() could not see this check, so it must not start.
-  if (disposed()) throw new PairError("rr could not check the pairing.");
-  return new Promise((resolve, reject) => {
-    const child = spawn(rr, args, { stdio: ["ignore", "pipe", "pipe"], shell: false });
-    running.add(child);
-    child.once("close", () => running.delete(child));
-    child.once("error", () => running.delete(child));
-    let out = "";
-    const timer = setTimeout(() => killWithGrace(child), PAIR_TIMING.statusTimeoutMs);
-    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
-    child.stderr?.resume();
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(new PairError(error.message.includes("ENOENT") ? NOTICE.noRr : "rr could not check the pairing."));
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(out);
-      else reject(new PairError("rr could not check the pairing."));
-    });
-  });
 }
 
 /** The daemon's sessions. */

@@ -6,6 +6,9 @@ import { COPY_FAILED, LINK_COPIED } from "../client/copy-link";
 import type { HomeList, HomeRow } from "../shared/review";
 
 // Home is drawn from plain elements; nothing here needs a native renderer.
+// These cases test Home's rows and words, the same layout with pairing on or off; they draw it without the
+// pairing block (test/pair.test.ts covers pairing).
+vi.mock("../shared/features", () => ({ PAIRING: false, DECIDING: false }));
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
 
 const clipboard = vi.hoisted(() => ({ copyText: (_text: string): Promise<void> => Promise.resolve() }));

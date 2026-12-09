@@ -21,7 +21,7 @@ import {
 } from "../shared/review";
 import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
-import { PAIRING_AND_DECIDING } from "../shared/features";
+import { DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
@@ -113,7 +113,7 @@ export function DecisionRow({ look, snapshot, open }: { look: Look; snapshot: Re
   return (
     <>
       <DecisionPill look={look} snapshot={snapshot} />
-      {PAIRING_AND_DECIDING ? <DecideControl look={look} snapshot={snapshot} open={open} /> : null}
+      {DECIDING ? <DecideControl look={look} snapshot={snapshot} open={open} /> : null}
     </>
   );
 }

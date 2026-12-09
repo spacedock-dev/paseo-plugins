@@ -19,7 +19,7 @@ function openHook(): OpenHook {
 }
 
 describe("agent.open.before", () => {
-  // 0.1.0 is anonymous only: no spacedock_review_pair tool (test/anonymous.test.ts covers both settings).
+  // Pairing is on: every agent also gets spacedock_review_pair (test/anonymous.test.ts covers both settings).
   it("adds the instruction and the tool to every open", async () => {
     const hook = openHook();
     for (const request of [
@@ -28,7 +28,7 @@ describe("agent.open.before", () => {
     ] satisfies OpenRequest[]) {
       const opened = await hook({ request: { ...request, env: {}, mcpServers: {} } });
       expect(opened.tools.slice(0, request.tools.length + 1)).toEqual([...request.tools, showReviewTool]);
-      expect(opened.tools.map((tool) => (tool as { name?: string }).name).slice(request.tools.length + 1)).toEqual([]);
+      expect(opened.tools.map((tool) => (tool as { name?: string }).name).slice(request.tools.length + 1)).toEqual(["spacedock_review_pair"]);
       expect(opened.appendSystemPrompt).toEqual([...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS]);
       expect(opened.env).toEqual({});
     }

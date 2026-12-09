@@ -9,7 +9,7 @@ import { PairError, type PairSessions, pairSessions } from "./pair";
 
 export const PAIR_TOOL_TEXT =
   "A pairing card will appear in the chat. The person pairs in their own browser. " +
-  "Do not run rr pair and do not ask for the code.";
+  "Do not run rr pair yourself and do not ask for the code.";
 
 const pendingPairCards = new Map<string, Array<{ id: string; data: PairCardData }>>();
 
@@ -18,8 +18,8 @@ export function pairTool(sessions: PairSessions = pairSessions) {
     name: "spacedock_review_pair",
     title: "Pair this computer with Spacedock Review",
     description:
-      "Show the person a card that pairs this computer with Spacedock Review, so rr here can publish " +
-      "reviews. The person finishes pairing in their own browser. In Paseo, use this instead of running " +
+      "Show the person a card that pairs this computer with Spacedock Review, so this computer can " +
+      "publish reviews to their account. The person finishes pairing in their own browser. In Paseo, use this instead of running " +
       "`rr pair`, and never repeat a pairing code or pairing link. `origin` defaults to " +
       `${REVIEW_ORIGIN}.`,
     input: z.object({
