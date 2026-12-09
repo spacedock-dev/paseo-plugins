@@ -106,7 +106,7 @@ describe("defaultQuote", () => {
 
 describe("quoteIsWholeBlock", () => {
   it("is true for a one-sentence paragraph whose comment quotes all of it", () => {
-    const [block] = splitBlocks("The **whole** sentence is   the passage.");
+    const [block] = splitBlocks("The whole sentence is   the passage.");
     expect(quoteIsWholeBlock(block, defaultQuote(block))).toBe(true);
     expect(quoteIsWholeBlock(block, "The whole sentence is\nthe passage.")).toBe(true);
   });
@@ -174,11 +174,18 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(item, "one sentence.")).toBe(false);
   });
 
-  it("hides a soft-wrapped or bold paragraph quoted whole", () => {
+  it("hides a plain soft-wrapped paragraph quoted whole", () => {
     const [wrapped] = splitBlocks("A paragraph that wraps\nonto a second line.");
     expect(quoteIsWholeBlock(wrapped, "A paragraph that wraps onto a second line.")).toBe(true);
-    const [bold] = splitBlocks("**Bold** words in a sentence.");
-    expect(quoteIsWholeBlock(bold, "Bold words in a sentence.")).toBe(true);
+  });
+
+  it("keeps the quote on a paragraph with any Markdown character", () => {
+    const [bold] = splitBlocks("**Bold** words.");
+    expect(quoteIsWholeBlock(bold, "Bold words.")).toBe(false);
+    const [codeSpan] = splitBlocks("`*Overview*`");
+    expect(quoteIsWholeBlock(codeSpan, "Overview")).toBe(false);
+    const [link] = splitBlocks("[Overview](two words)");
+    expect(quoteIsWholeBlock(link, "Overview")).toBe(false);
   });
 
   it("is false with no quote", () => {

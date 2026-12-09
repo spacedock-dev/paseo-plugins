@@ -88,26 +88,20 @@ export function splitBlocks(markdown: string): DocBlock[] {
 
 /** Markdown inline syntax removed, so the text matches what a reader sees. */
 export function plainText(source: string): string {
-  const withoutLineMarks = source
+  return source
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, "")
     .replace(/^\s*>\s?/gm, "")
     .replace(/^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-*:?\s*$/gm, "")
-    .replace(/\|/g, " ");
-  return withoutInlineMarks(withoutLineMarks)
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{2,}/g, "\n")
-    .trim();
-}
-
-/** Inline Markdown (images, links, emphasis, code ticks) removed; line-start marks are left alone. */
-function withoutInlineMarks(text: string): string {
-  return text
+    .replace(/\|/g, " ")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/(\*|_)(.+?)\1/g, "$2")
-    .replace(/`([^`]+)`/g, "$1");
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
 }
 
 /**
@@ -479,22 +473,27 @@ const collapse = (text: string) => text.replace(/[ \t\n]+/g, " ");
  * Whether a comment's quote is the whole visible text of the block it sits under, so the document
  * view need not print it again in the comment's card. A code or diagram block compares its body
  * exactly, spaces and line breaks included, with nothing trimmed. A heading compares the text the
- * panel draws for it. A text block compares its source with only inline Markdown removed: no
- * line-start mark (list, quote, heading, underline) is taken off, so a quote is never hidden when it
- * might name only part of the block, at the cost of repeating one now and then. Whitespace runs count
- * as one space.
+ * panel draws for it. A text block is compared only when its source is plain: no Markdown character
+ * that could change what is shown, and no line starting like a list item, quote or Setext underline.
+ * Then the quote must equal the source, a whitespace run counting as one space. Anything else keeps
+ * the quote: a repeated quote is acceptable, a hidden partial one is not.
  */
 export function quoteIsWholeBlock(block: DocBlock, quote: string | null): boolean {
   if (!quote) return false;
   if (isFence(block)) return quote === fenceBody(block);
-  const shown =
-    block.kind === "heading"
-      ? plainText(block.source)
-      : block.kind === "text"
-        ? block.source.split("\n").map(withoutInlineMarks).join("\n")
-        : blockText(block);
   const exact = collapse(quote).trim();
-  return exact !== "" && exact === collapse(shown).trim();
+  if (exact === "") return false;
+  if (block.kind === "heading") return exact === collapse(plainText(block.source)).trim();
+  if (block.kind === "text") return isPlainSource(block.source) && exact === collapse(block.source).trim();
+  return exact === collapse(blockText(block)).trim();
+}
+
+/** Source whose text shows as written: no Markdown character and no line-start mark. */
+function isPlainSource(source: string): boolean {
+  if (/[`*_[\]()<>&\\#|!~]/.test(source)) return false;
+  return !source
+    .split("\n")
+    .some((line) => /^\s*(?:(?:[-*+]|\d+[.)])\s|>|=+\s*$|-+\s*$)/.test(line));
 }
 
 /** Review Web's text for one document, built once per list of blocks. */
