@@ -11,9 +11,9 @@ import { REVIEW_ORIGIN } from "../shared/review";
 import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
 import { acquireLockWait, LockBusy, privateDir } from "./lock";
 import { redact, ReviewError, stateDir, stateHome } from "./relay";
-import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, type ErrorFields, isText, readBinding, type RefusalReply, type Reply } from "./review-api";
+import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, isText, readBinding, type Refused, type RefusalReply, type Reply, type TakenBody } from "./review-api";
 import { isObject } from "./strict-json";
-import { PATHS, SHARE_PREFIX } from "../shared/review-paths";
+import { names, PATHS, type ReplyBody, SHARE_PREFIX } from "../shared/review-paths";
 
 /** The package limit: Briefing plus artifact bytes. */
 export const MAX_PACKAGE_BYTES = 1024 * 1024;
@@ -324,9 +324,16 @@ async function prepare(
   return txn;
 }
 
-type PublishReply = Reply<"POST", typeof PATHS.briefing>;
+/** A publish the service took: its body is what the document gives a 200 or a 201, and no other status. */
+interface PublishTaken {
+  body: TakenBody<"POST", typeof PATHS.briefing> | null;
+}
+/** A revise the service took, likewise. */
+interface ReviseTaken {
+  body: TakenBody<"POST", typeof PATHS.roomBriefing> | null;
+}
 type ReviseReply = Reply<"POST", typeof PATHS.roomBriefing>;
-type Acceptance = NonNullable<Reply<"GET", typeof PATHS.briefingAcceptance>["body"]>;
+type Acceptance = NonNullable<ReplyBody<"GET", typeof PATHS.briefingAcceptance, 200>>;
 
 /** What one send carries: the saved bytes, their Content-Type and the saved key. */
 interface SendInit {
@@ -416,7 +423,7 @@ function recordOf(txn: Transaction, shareUrl: string, roomId: string, version: n
 }
 
 /** Turns an accepted publish into the file's record. Throws when the answer does not fit the request. */
-async function acceptPublish(txn: Transaction, credential: DeviceCredential, reply: PublishReply): Promise<PublishRecord> {
+async function acceptPublish(txn: Transaction, credential: DeviceCredential, reply: PublishTaken): Promise<PublishRecord> {
   const r = reply.body;
   if (!isShape(r) || r.briefingId !== txn.briefingId) throw new ReviewError(UNSURE);
   const { shareUrl } = r;
@@ -440,7 +447,7 @@ async function acceptPublish(txn: Transaction, credential: DeviceCredential, rep
 }
 
 /** Turns an accepted revise into the file's record. Throws when the answer does not fit the request. */
-function acceptRevise(txn: Transaction, reply: ReviseReply): PublishRecord {
+function acceptRevise(txn: Transaction, reply: ReviseTaken): PublishRecord {
   const r = reply.body;
   if (!isShape(r) || r.briefingId !== txn.briefingId) throw new ReviewError(UNSURE);
   const { shareUrl } = r;
@@ -453,7 +460,7 @@ function acceptRevise(txn: Transaction, reply: ReviseReply): PublishRecord {
 }
 
 /** A link the service no longer revises: revoked, disabled, expired or unknown. */
-function linkGone(reply: ReviseReply): boolean {
+function linkGone(reply: Refused<ReviseReply>): boolean {
   if (reply.status === 410 || reply.status === 404) return true;
   const sentence = errorSentence(reply);
   return reply.status === 403 && (sentence === "room is revoked" || sentence === "room is disabled");
@@ -476,7 +483,7 @@ async function keep(txn: Transaction, record: PublishRecord): Promise<PublishRec
 }
 
 /** The error for a definite refusal that no earlier rule explained. */
-function refusal<Body extends ErrorFields>(txn: Transaction, credential: DeviceCredential, reply: RefusalReply<Body>): ReviewError {
+function refusal(txn: Transaction, credential: DeviceCredential, reply: RefusalReply & { status: number }): ReviewError {
   if (reply.status === 422 && errorCode(reply) === "device_secret_in_content") {
     return new ReviewError(
       "The document contains this computer's device credential, so it was not sent. Remove it from the file; " +
@@ -506,7 +513,7 @@ async function complete(txn: Transaction, credential: DeviceCredential): Promise
   // A definite refusal: this request is not sent again.
   await dropTxn(txn);
   if (reply.status === 409 && errorCode(reply) === "STALE_BASE") {
-    const latest = isShape(reply.body) && isShape(reply.body.latest) ? reply.body.latest.version : null;
+    const latest = isShape(reply.body) && names(reply.body, "latest") && isShape(reply.body.latest) ? reply.body.latest.version : null;
     throw new ReviewError(
       `${txn.base!.shareUrl} has a newer version${isCount(latest) ? ` (version ${latest})` : ""} than the one ` +
         "this computer last sent, so nothing was sent and nothing was overwritten. Open the review to see the latest.",

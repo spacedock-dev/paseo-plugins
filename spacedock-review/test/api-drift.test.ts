@@ -5,11 +5,12 @@
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generate as runGenerator, relativeTo, slashed } from "../scripts/generator.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -39,7 +40,7 @@ async function generate(name: string, edit: (spec: Spec) => void): Promise<strin
   const dir = join(tmp, name);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "review-api.json"), JSON.stringify(spec));
-  await run(process.execPath, [join(root, "node_modules/openapi-typescript/bin/cli.js"), join(dir, "review-api.json"), "-o", join(dir, "review-api.d.ts")]);
+  await runGenerator(join(dir, "review-api.json"), join(dir, "review-api.d.ts"));
   return readFile(join(dir, "review-api.d.ts"), "utf8");
 }
 
@@ -65,11 +66,11 @@ function typecheck(generated: string): Failure[] {
   const host = ts.createCompilerHost(config.options);
   const read = host.getSourceFile.bind(host);
   host.getSourceFile = (fileName, languageVersion, ...rest) =>
-    fileName === GENERATED.replaceAll("\\", "/")
+    slashed(fileName) === slashed(GENERATED)
       ? ts.createSourceFile(fileName, generated, languageVersion, true)
       : read(fileName, languageVersion, ...rest);
   const program = ts.createProgram({
-    rootNames: config.fileNames.filter((file) => /\/(server|shared)\/|\/index\.server\.ts$/.test(file) && !file.includes("/node_modules/")),
+    rootNames: config.fileNames.filter((file) => /\/(server|shared)\/|\/index\.server\.ts$/.test(slashed(file)) && !slashed(file).includes("/node_modules/")),
     options: config.options,
     host,
     oldProgram: previous,
@@ -79,7 +80,7 @@ function typecheck(generated: string): Failure[] {
     const { file, start = 0 } = diagnostic;
     const text = file?.text ?? "";
     return {
-      file: file ? relative(root, file.fileName) : "",
+      file: file ? relativeTo(root, file.fileName) : "",
       start,
       text,
       line: text.slice(text.lastIndexOf("\n", start - 1) + 1, text.indexOf("\n", start) === -1 ? undefined : text.indexOf("\n", start)).trim(),
@@ -310,6 +311,160 @@ describe("a changed document fails the typecheck where the plugin uses what chan
     },
   ];
 
+  // Rule 3: a field read from a reply that has several shapes within one operation is read through a typed
+  // guard: the reply's `status`, or `names`, picks the shapes in play, and every one of them must name the
+  // field with the type the code takes. Each case below changes one shape and leaves its siblings as they
+  // are; the typecheck must still fail at the read.
+  const drop = (schema: Spec, key: string) => {
+    expect(schema.properties).toHaveProperty([key]);
+    delete schema.properties[key];
+    schema.required = (schema.required ?? []).filter((each: string) => each !== key);
+  };
+  const copy = (value: Spec): Spec => JSON.parse(JSON.stringify(value));
+  /** The one shape among `shapes` whose fields are exactly `keys`. */
+  const shapeWith = (shapes: Spec[], keys: string[]): Spec => {
+    const found = shapes.filter((shape) => Object.keys(shape.properties).sort().join() === [...keys].sort().join());
+    expect(found).toHaveLength(1);
+    return found[0];
+  };
+  const TOKEN = ["access_token", "token_type", "expires_in", "scope", "account"];
+  cases.push(
+    {
+      name: "guard by status: the 200 publish reply loses shareUrl, while the 201 reply keeps it",
+      edit: (spec) => {
+        const created = copy(spec.components.schemas.BriefingCreated);
+        drop(created, "shareUrl");
+        json(spec, "/api/briefing", "post", "200").schema = created;
+        expect(JSON.stringify(json(spec, "/api/briefing", "post", "201"))).toContain("BriefingCreated");
+        expect(spec.components.schemas.BriefingCreated.properties).toHaveProperty(["shareUrl"]);
+      },
+      file: "server/publish.ts",
+      line: /const \{ shareUrl \} = r;/,
+      within: "async function acceptPublish(",
+      notWithin: "function acceptRevise(",
+    },
+    {
+      name: "guard by status: the accepted revise replies lose baseBriefingId, while the 409 refusal keeps it",
+      edit: (spec) => {
+        drop(json(spec, "/api/room/{roomId}/briefing", "post", "200").schema, "baseBriefingId");
+        drop(json(spec, "/api/room/{roomId}/briefing", "post", "201").schema, "baseBriefingId");
+        expect(JSON.stringify(json(spec, "/api/room/{roomId}/briefing", "post", "409"))).toContain('"baseBriefingId"');
+      },
+      file: "server/publish.ts",
+      line: /r\.baseBriefingId !== base\.briefingId/,
+      within: "function acceptRevise(",
+      notWithin: "async function acceptPublish(",
+    },
+    {
+      name: "guard by status: a refusal read as a refusal must name error or code (binding check 401 loses both)",
+      edit: (spec) => {
+        json(spec, "/api/device/binding", "get", "401").schema = {
+          type: "object",
+          properties: { reason: { type: "string" } },
+          required: ["reason"],
+        };
+      },
+      file: "server/review-api.ts",
+      line: /reply\.status === 401 && errorCode\(reply\)/,
+    },
+    {
+      name: "guard by field: one token shape loses access_token, while its two siblings keep it",
+      edit: (spec) => {
+        const shapes = spec.components.schemas.TokenIssued.anyOf;
+        drop(shapeWith(shapes, [...TOKEN, "pairing_mode", "intent_handle"]), "access_token");
+        expect(shapes.filter((shape: Spec) => shape.properties.access_token)).toHaveLength(2);
+      },
+      file: "server/pair.ts",
+      line: /isText\(t\.access_token\)/,
+    },
+    {
+      name: "guard by field: one device authorization shape loses device_code, while its two siblings keep it",
+      edit: (spec) => {
+        const shapes = spec.components.schemas.DeviceAuthorizationIssued.anyOf;
+        drop(shapes[2], "device_code");
+        expect(shapes[2].properties).toHaveProperty(["pairing_mode"]);
+        expect(shapes.filter((shape: Spec) => shape.properties.device_code)).toHaveLength(2);
+      },
+      file: "server/pair.ts",
+      line: /isText\(c\.device_code\)/,
+    },
+    {
+      name: "guard by field: one create-pairing shape loses user_code, while the other ten keep it",
+      edit: (spec) => {
+        for (const status of ["200", "201"]) drop(json(spec, "/api/pair/intent", "post", status).schema.anyOf[0], "user_code");
+        expect(json(spec, "/api/pair/intent", "post", "200").schema.anyOf.filter((shape: Spec) => shape.properties.user_code)).toHaveLength(10);
+      },
+      file: "server/pair.ts",
+      line: /user_code: code \} = body;/,
+    },
+    {
+      name: "guard by field: the entered Room reply loses briefingId, while other Room replies keep it",
+      edit: (spec) => {
+        drop(spec.components.schemas.RoomEntered, "briefingId");
+        expect(JSON.stringify(json(spec, "/r/{s}", "post", "200").schema.anyOf.filter((shape: Spec) => !shape.$ref))).toContain('"briefingId"');
+      },
+      file: "server/relay.ts",
+      line: /publisherRead\(origin, answer\.briefingId!\)/,
+    },
+    {
+      name: "guard by field: a field no shape of the reply names cannot be asked for (the 409 revise reply renames latest)",
+      edit: (spec) => {
+        const stale = json(spec, "/api/room/{roomId}/briefing", "post", "409").schema.anyOf.find((shape: Spec) => shape.properties?.latest);
+        rename(stale.properties, "latest", "newest");
+        stale.required = stale.required.map((key: string) => (key === "latest" ? "newest" : key));
+      },
+      file: "server/publish.ts",
+      line: /names\(reply\.body, "latest"\)/,
+    },
+    {
+      name: "guard by field: the reason of an ended pairing is renamed in every shape that has one",
+      edit: (spec) => {
+        for (const shape of json(spec, "/api/pair/intent/status", "post", "200").schema.anyOf) {
+          if (!shape.properties.reason) continue;
+          rename(shape.properties, "reason", "why");
+          shape.required = shape.required.map((key: string) => (key === "reason" ? "why" : key));
+        }
+      },
+      file: "server/pair.ts",
+      line: /names\(body, "reason"\)/,
+    },
+    {
+      name: "guard by field: the read that carries the document loses briefing in the entered reply",
+      edit: (spec) => {
+        const carrying = spec.components.schemas.RoomEntered.properties.read.anyOf.filter((shape: Spec) => shape.properties.briefing);
+        expect(carrying).toHaveLength(1);
+        drop(carrying[0], "briefing");
+        expect(JSON.stringify(spec.components.schemas.RoomRead)).toContain('"briefing"');
+      },
+      file: "server/relay.ts",
+      line: /names\(read, "briefing"\)/,
+    },
+    {
+      name: "truth test on an object field: the entered reply's read is retyped to a string",
+      edit: (spec) => {
+        spec.components.schemas.RoomEntered.properties.read = { type: "string" };
+      },
+      file: "server/relay.ts",
+      line: /isThere\(answer\.read\)/,
+    },
+    {
+      name: "truth test on an object field: the entered reply's decided is retyped to a boolean",
+      edit: (spec) => {
+        spec.components.schemas.RoomEntered.properties.decided = { type: "boolean" };
+      },
+      file: "server/relay.ts",
+      line: /isThere\(answer\.decided\)/,
+    },
+    {
+      name: "truth test on a text field: the Room redirect is retyped to an object",
+      edit: (spec) => {
+        spec.components.schemas.RoomRedirect.properties.redirect = { type: "object", properties: { to: { type: "string" } }, required: ["to"] };
+      },
+      file: "server/relay.ts",
+      line: /hasText\(answer\.redirect\)/,
+    },
+  );
+
   it.each(cases)("$name", async ({ name, edit, file, line, within, notWithin }) => {
     const generated = await generate(name.replace(/\W+/g, "-"), edit);
     expect(generated).not.toBe(await readFile(GENERATED, "utf8"));
@@ -352,6 +507,18 @@ describe("check-api", () => {
 
   it("passes the package as it is", async () => {
     expect(await checkApi()).toEqual({ code: 0, output: "check-api: ok\n" });
+  }, 60_000);
+
+  // Rule 1, on a real folder: a `#`, a space and a `%` in the path reach the generator intact.
+  it("generates and checks in a folder whose name has a #, a space and a %", async () => {
+    const odd = join(tmp, "x#y z 50%");
+    await cp(copy, odd, { recursive: true });
+    const fresh = join(odd, "fresh.d.ts");
+    await runGenerator(join(odd, "openapi/review-api.json"), fresh);
+    expect(await readFile(fresh, "utf8")).toBe(await readFile(GENERATED, "utf8"));
+    await rm(fresh);
+    const { stdout } = await run(process.execPath, [join(root, "scripts/check-api.mjs"), odd]);
+    expect(stdout).toBe("check-api: ok\n");
   }, 60_000);
 
   it("fails when the committed types are stale", async () => {

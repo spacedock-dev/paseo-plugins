@@ -2,29 +2,25 @@
 // API check: the committed shared/generated/review-api.d.ts is exactly what the generator makes from
 // openapi/review-api.json, and no source file spells a Review service path by hand: paths live in
 // shared/review-paths.ts, where each use is checked against the generated types.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { GENERATED, generateSync, relativeTo, SPEC } from "./generator.mjs";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The package to check: this one, or the folder given as the first argument (the tests use a copy).
 const root = resolve(process.argv[2] ?? here);
 const problems = [];
 
-const SPEC = "openapi/review-api.json";
-const GENERATED = "shared/generated/review-api.d.ts";
 const PATHS_MODULE = "shared/review-paths.ts";
 
 // ------------------------------------------------------------------ generated file
 const out = mkdtempSync(join(tmpdir(), "sdr-api-"));
 try {
   const fresh = join(out, "review-api.d.ts");
-  execFileSync(process.execPath, [join(here, "node_modules/openapi-typescript/bin/cli.js"), join(root, SPEC), "-o", fresh], {
-    stdio: "pipe",
-  });
+  generateSync(join(root, SPEC), fresh);
   if (!existsSync(join(root, GENERATED))) {
     problems.push(`${GENERATED} is missing; run \`npm run gen:api\``);
   } else if (!readFileSync(fresh).equals(readFileSync(join(root, GENERATED)))) {
@@ -68,7 +64,8 @@ function segmentsIn(text) {
 function sources(dir) {
   const found = [];
   for (const name of readdirSync(join(root, dir))) {
-    const file = dir === "." ? name : `${dir}/${name}`;
+    // Reported paths are written with `/` on every platform.
+    const file = relativeTo(root, join(root, dir, name));
     if (statSync(join(root, file)).isDirectory()) {
       if (dir !== "." || ["client", "server", "shared"].includes(name)) found.push(...sources(file));
     } else if (/\.tsx?$/.test(name) && !name.endsWith(".d.ts")) {
