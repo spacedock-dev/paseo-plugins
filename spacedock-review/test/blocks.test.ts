@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultQuote, type DocBlock, plainText, quoteIsWholeBlock, splitBlocks } from "../client/blocks";
+import { defaultQuote, type DocBlock, fenceBody, plainText, quoteIsWholeBlock, splitBlocks } from "../client/blocks";
 
 describe("splitBlocks", () => {
   it("splits headings, paragraphs and lists and tracks the heading above", () => {
@@ -133,6 +133,15 @@ describe("quoteIsWholeBlock", () => {
     expect(quoteIsWholeBlock(diagram, "graph TD A-->B")).toBe(false);
   });
 
+  it("does not trim a code body's blank lines before comparing", () => {
+    const [code] = splitBlocks("```sh\n\nrun()\n\n```");
+    expect(code.kind).toBe("code");
+    expect(fenceBody(code)).toBe("\nrun()\n");
+    expect(quoteIsWholeBlock(code, fenceBody(code))).toBe(true);
+    expect(quoteIsWholeBlock(code, "run()")).toBe(false);
+    expect(quoteIsWholeBlock(code, "run()\n")).toBe(false);
+  });
+
   it("compares a heading with the text the panel draws for it", () => {
     const [heading] = splitBlocks("# R&D &amp; QA");
     expect(heading.kind).toBe("heading");
@@ -145,6 +154,11 @@ describe("quoteIsWholeBlock", () => {
       expect(quoteIsWholeBlock(block, defaultQuote(block))).toBe(true);
       expect(quoteIsWholeBlock(block, "Overview")).toBe(true);
     }
+  });
+
+  it("keeps a quote when the last line is a code span of = signs, not a Setext underline", () => {
+    const [block] = splitBlocks("Overview\n`===`");
+    expect(quoteIsWholeBlock(block, "Overview")).toBe(false);
   });
 
   it("is false with no quote", () => {
