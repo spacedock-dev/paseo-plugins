@@ -23,6 +23,8 @@ import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteIsWholeBl
 import { copyShareLink } from "./copy-link";
 import { DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
+import { ImageBlock, ImageZoom, type ShownImage } from "./doc-image";
+import { hasImage } from "./images";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
@@ -305,6 +307,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [row, setRow] = useState(0);
   const [body, setBody] = useState("");
   const [name, setName] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<ShownImage | null>(null);
 
   const query = useQuery({
     queryKey: ["spacedock-review", shareUrl],
@@ -383,6 +386,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
 
   const go = (url: string) => {
     setFocus(null);
+    setZoom(null);
     setTab("document");
     setTabState(push(tabState, url));
   };
@@ -390,6 +394,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const goBack = canGoBack
     ? () => {
         setFocus(null);
+        setZoom(null);
         setTabState({ ...tabState, history: tabState.history.slice(0, -1) });
       }
     : undefined;
@@ -576,6 +581,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                     <View style={{ flex: 1, minWidth: 0 }}>
                       {block.kind === "heading" ? (
                         <Heading look={look} source={block.source} />
+                      ) : block.kind === "text" && hasImage(block.source) ? (
+                        <ImageBlock look={look} source={block.source} images={snapshot.images ?? []} onZoom={setZoom} />
                       ) : (
                         <Markdown>{block.source}</Markdown>
                       )}
@@ -710,6 +717,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
           </View>
         </View>
       )}
+      {zoom ? <ImageZoom look={look} image={zoom} onClose={() => setZoom(null)} /> : null}
     </View>
   );
 }

@@ -1,0 +1,213 @@
+import { Icon, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
+import { Image, Pressable, Text, View } from "react-native";
+import type { ReviewImage } from "../shared/review";
+import { dataUri, type DocPart, type ImageAlign, imageLabel, imageRows, resolveImage, splitImages } from "./images";
+import { Button, type Look, SPACE } from "./ui";
+
+// Draws a text block that holds images: its text runs through Paseo's Markdown and its images between
+// them, in the order written. What each image shows follows Review Web's format list (see images.ts).
+
+/** An image on screen, as the enlarged view needs it. */
+export interface ShownImage {
+  uri: string;
+  alt: string;
+  /** Width over height. */
+  ratio: number;
+}
+
+type ImagePart = Extract<DocPart, { kind: "image" }>;
+
+const ALIGN: Record<ImageAlign, "flex-start" | "center" | "flex-end"> = {
+  left: "flex-start",
+  center: "center",
+  right: "flex-end",
+};
+
+/** The box that stands for an image that is not drawn; with `onPress`, pressing it loads the image. */
+function ImageBox({ look, label, hint, onPress }: { look: Look; label: string; hint?: string; onPress?(): void }) {
+  const c = look.theme.colors;
+  const box = (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: SPACE.sm,
+        maxWidth: "100%",
+        borderWidth: 1,
+        borderStyle: "dashed",
+        borderColor: c.border,
+        borderRadius: 8,
+        backgroundColor: c.surface1,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+      }}
+    >
+      <Icon name="Image" size={14} color={c.foregroundMuted} />
+      <Text numberOfLines={2} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12.5 }}>
+        {label}
+      </Text>
+    </View>
+  );
+  if (!onPress) return box;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={hint ?? label} onPress={onPress} style={{ maxWidth: "100%" }}>
+      {box}
+    </Pressable>
+  );
+}
+
+/** A drawn image: at its own size, never wider than the column, and enlarged when pressed. */
+function Picture({ shown, width, onZoom }: { shown: ShownImage; width?: number; onZoom(image: ShownImage): void }) {
+  return (
+    <Pressable
+      accessibilityRole="imagebutton"
+      accessibilityLabel={shown.alt ? `Enlarge image: ${shown.alt}` : "Enlarge image"}
+      onPress={() => onZoom(shown)}
+      style={{ width: "100%", maxWidth: width, aspectRatio: shown.ratio }}
+    >
+      <Image
+        source={{ uri: shown.uri }}
+        accessibilityLabel={shown.alt}
+        resizeMode="contain"
+        style={{ width: "100%", height: "100%" }}
+      />
+    </Pressable>
+  );
+}
+
+/** An https image on another site: a box with its host until it is pressed, then the image. */
+export function ExternalImage({
+  look,
+  url,
+  host,
+  alt,
+  onZoom,
+}: {
+  look: Look;
+  url: string;
+  host: string;
+  alt: string;
+  onZoom(image: ShownImage): void;
+}) {
+  const [state, setState] = useState<{ step: "box" | "loading" | "failed" } | { step: "shown"; width: number; height: number }>({
+    step: "box",
+  });
+  if (state.step === "shown") {
+    return <Picture shown={{ uri: url, alt, ratio: state.width / state.height }} width={state.width} onZoom={onZoom} />;
+  }
+  const load = () => {
+    setState({ step: "loading" });
+    Image.getSize(
+      url,
+      (width, height) => setState(width > 0 && height > 0 ? { step: "shown", width, height } : { step: "failed" }),
+      () => setState({ step: "failed" }),
+    );
+  };
+  if (state.step === "loading") return <ImageBox look={look} label={`Loading · ${host}`} />;
+  return (
+    <ImageBox
+      look={look}
+      label={state.step === "failed" ? `Could not load · ${host}` : host}
+      hint={`Load image from ${host}`}
+      onPress={load}
+    />
+  );
+}
+
+/** One written image, shown by where it comes from. */
+export function DocImage({
+  look,
+  part,
+  images,
+  onZoom,
+}: {
+  look: Look;
+  part: ImagePart;
+  images: readonly ReviewImage[];
+  onZoom(image: ShownImage): void;
+}) {
+  const from = resolveImage(part.src, images);
+  if (from.kind === "uploaded") {
+    const { image } = from;
+    return (
+      <Picture
+        shown={{ uri: dataUri(image), alt: part.alt, ratio: image.width / image.height }}
+        width={image.width}
+        onZoom={onZoom}
+      />
+    );
+  }
+  if (from.kind === "external") return <ExternalImage look={look} url={from.url} host={from.host} alt={part.alt} onZoom={onZoom} />;
+  return <ImageBox look={look} label={imageLabel(part.alt)} />;
+}
+
+/** A text block with images in it. `source` is the block's Markdown, as for any block. */
+export function ImageBlock({
+  look,
+  source,
+  images,
+  onZoom,
+}: {
+  look: Look;
+  source: string;
+  images: readonly ReviewImage[];
+  onZoom(image: ShownImage): void;
+}) {
+  return (
+    <View style={{ gap: SPACE.sm }}>
+      {imageRows(splitImages(source)).map((row, i) =>
+        row.kind === "text" ? (
+          <Markdown key={i}>{row.source}</Markdown>
+        ) : row.kind === "aligned" ? (
+          <View key={i} style={{ alignItems: ALIGN[row.align] }}>
+            <DocImage look={look} part={row.image} images={images} onZoom={onZoom} />
+          </View>
+        ) : (
+          <View key={i} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: SPACE.sm }}>
+            {row.images.map((part, k) => (
+              <DocImage key={k} look={look} part={part} images={images} onZoom={onZoom} />
+            ))}
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+/** The enlarged image: the whole panel, the image at full width, closed by the button or a press on it. */
+export function ImageZoom({ look, image, onClose }: { look: Look; image: ShownImage; onClose(): void }) {
+  const c = look.theme.colors;
+  return (
+    <View
+      accessibilityViewIsModal
+      style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.surface0 }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE.md,
+          padding: SPACE.md,
+          borderBottomWidth: 1,
+          borderBottomColor: c.border,
+        }}
+      >
+        <Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: 12.5 }}>
+          {image.alt || "Image"}
+        </Text>
+        <Button look={look} label="Close" icon="X" onPress={onClose} />
+      </View>
+      <ScrollView style={{ flex: 1 }}>
+        <Pressable accessibilityRole="imagebutton" accessibilityLabel="Close the enlarged image" onPress={onClose}>
+          <Image
+            source={{ uri: image.uri }}
+            accessibilityLabel={image.alt}
+            resizeMode="contain"
+            style={{ width: "100%", aspectRatio: image.ratio }}
+          />
+        </Pressable>
+      </ScrollView>
+    </View>
+  );
+}

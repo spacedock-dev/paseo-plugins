@@ -1,6 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { reviewSnapshot } from "../shared/review";
+import { CHART, PHOTO, wireImage } from "./fixtures/panel-images";
 import { enterAnswer, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
 
 // relay.ts caches Room sessions in module state, so each test loads a fresh copy.
@@ -21,6 +23,37 @@ const entered = (overrides?: Record<string, unknown>, read?: Record<string, unkn
   json(enterAnswer(overrides, read), { cookies: [roomCookie(cookie)] });
 
 describe("openReview (Room side)", () => {
+  it("passes the review's images through with the document, and only what the panel can draw", async () => {
+    const { openReview } = await load();
+    mockFetch(() =>
+      entered(undefined, {
+        images: [
+          wireImage(CHART, 1),
+          wireImage(PHOTO, 2),
+          { ...wireImage(CHART, 3), uri: "images/vector.svg", mediaType: "image/svg+xml" },
+          { ...wireImage(CHART, 4), uri: "images/no-size.png", width: 0 },
+          { ...wireImage(CHART, 5), uri: "images/not-base64.png", bytes: 'x" onerror="' },
+          { ...wireImage(CHART, 6), uri: "" },
+          null,
+        ],
+      }),
+    );
+    const snap = await openReview(SHARE);
+    // Only the fields the panel draws from: no artifact id or revision.
+    expect(snap.images).toEqual([CHART, PHOTO]);
+    expect(reviewSnapshot.parse(snap).images).toEqual([CHART, PHOTO]);
+  });
+
+  it("takes at most eight images, and names none when the read has none", async () => {
+    const { openReview } = await load();
+    const many = Array.from({ length: 10 }, (_, i) => ({ ...wireImage(PHOTO, i), uri: `images/p${i}.jpg` }));
+    mockFetch((_call, index) => (index === 0 ? entered(undefined, { images: many }) : entered()));
+    expect((await openReview(SHARE)).images?.map((image) => image.uri)).toEqual(many.slice(0, 8).map((image) => image.uri));
+    const none = await openReview(SHARE);
+    expect("images" in none).toBe(false);
+    expect(reviewSnapshot.parse(none).images).toBeUndefined();
+  });
+
   it("enters the Room and returns the document with this session's comments", async () => {
     const { openReview } = await load();
     const calls = mockFetch(() =>

@@ -6,7 +6,15 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isBlankQuote, MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
+import {
+  isBlankQuote,
+  MAX_QUOTE_LENGTH,
+  MAX_REVIEW_IMAGES,
+  QUOTE_TOO_LONG,
+  type ReviewComment,
+  type ReviewImage,
+  type ReviewSnapshot,
+} from "../shared/review";
 import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
 import { names, type OkStatusOf, PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
 
@@ -456,6 +464,27 @@ async function publisherRead(
 /** The owner's decision link: Review Web opens Finish for it, with nothing chosen. */
 const DECIDE_FRAGMENT = "#decide";
 
+const isPixels = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
+
+/**
+ * The images a read carries, as the panel draws them: only a PNG or JPEG with a path, a size and
+ * base64 bytes, and at most MAX_REVIEW_IMAGES. Anything else in the list is left out.
+ */
+export function imagesOf(list: unknown): ReviewImage[] {
+  const out: ReviewImage[] = [];
+  for (const entry of Array.isArray(list) ? list : []) {
+    if (out.length === MAX_REVIEW_IMAGES) break;
+    if (!entry || typeof entry !== "object") continue;
+    const { uri, mediaType, width, height, bytes } = entry as Record<string, unknown>;
+    if (typeof uri !== "string" || !uri) continue;
+    if (mediaType !== "image/png" && mediaType !== "image/jpeg") continue;
+    if (!isPixels(width) || !isPixels(height)) continue;
+    if (typeof bytes !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(bytes)) continue;
+    out.push({ uri, mediaType, width, height, bytes });
+  }
+  return out;
+}
+
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const { answer, link, origin } = await enter(shareUrl);
   // Only the answer to entering has `read`; from here on `answer` is that shape.
@@ -465,6 +494,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   const briefing = (names(read, "briefing") ? read.briefing : undefined)!;
   const bytes = names(read, "artifactBytesBase64") ? read.artifactBytesBase64 : undefined;
   const document = Buffer.from(bytes ?? "", "base64").toString("utf8");
+  const images = imagesOf(names(read, "images") ? read.images : undefined);
   const reviewerName =
     read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "Guest";
 
@@ -538,6 +568,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     documentName: briefing.uri!,
     mediaType: briefing.artifactMediaType!,
     document,
+    ...(images.length > 0 ? { images } : {}),
     reviewerName,
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
