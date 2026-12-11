@@ -280,6 +280,25 @@ describe("C5: an https image on another site waits for a press", () => {
     expect(render().find((el) => named(el, "ImageZoom"))!.props.image).toEqual({ uri: EXTERNAL_URL, alt: "Board", ratio: 4 });
   });
 
+  it("an image loaded at one address shows the box again when another address takes its place", () => {
+    const other = "https://drawings.example.test/board-v2.png";
+    open(FIXTURES.c5);
+    press(render().find((el) => el.type === "Pressable" && el.props.accessibilityLabel === `Load image from ${EXTERNAL_HOST}`)!);
+    getSize.mock.calls[0][1](800, 200);
+    expect(pictures(render()).map(uriOf)).toEqual([EXTERNAL_URL]);
+    // Another review, or a new version, with an image of another address in the same place.
+    open(`The whiteboard: ![Board](${other})\n`);
+    let tree = render();
+    expect(pictures(tree)).toEqual([]);
+    expect(boxes(tree)).toEqual(["drawings.example.test"]);
+    expect(getSize).toHaveBeenCalledTimes(1);
+    // A late answer about the old address changes nothing here.
+    getSize.mock.calls[0][1](800, 200);
+    tree = render();
+    expect(pictures(tree)).toEqual([]);
+    expect(boxes(tree)).toEqual(["drawings.example.test"]);
+  });
+
   it("says so when the image does not load, and a press tries again", () => {
     open(FIXTURES.c5);
     press(render().find((el) => el.type === "Pressable" && el.props.accessibilityLabel === `Load image from ${EXTERNAL_HOST}`)!);

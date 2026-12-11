@@ -22,15 +22,61 @@ export type DocPart =
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const unescape = (text: string) => text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
-/** The end of the bracketed text that opens at `open` (a `[`), or -1. Brackets inside must balance. */
-function closeBracket(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    if (text[i] === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) i += 1;
-    else if (text[i] === "[") depth += 1;
-    else if (text[i] === "]" && --depth === 0) return i;
+/**
+ * Where the brackets, parentheses and backtick runs of one block close, found in one pass, so finding an
+ * image never scans the rest of the block again: a block of many unclosed `![` or `](` splits in time
+ * that grows with its length, not its square.
+ */
+interface Scan {
+  text: string;
+  /** For a `[` or `(`, where its matching `]` or `)` is; -1 when it has none. Escaped ones are left out. */
+  close: Int32Array;
+  /** How many `(` are open just before each position. */
+  depth: Int32Array;
+  /** The first whitespace at or after each position; the length when there is none. */
+  space: Int32Array;
+  /** For each length, the starts of the backtick runs that long, in order. */
+  ticks: Map<number, number[]>;
+}
+
+function scan(text: string): Scan {
+  const n = text.length;
+  const close = new Int32Array(n).fill(-1);
+  const depth = new Int32Array(n + 1);
+  const space = new Int32Array(n + 1);
+  const ticks = new Map<number, number[]>();
+  const brackets: number[] = [];
+  const parens: number[] = [];
+  for (let i = 0; i < n; i += 1) {
+    depth[i] = parens.length;
+    const ch = text[i];
+    if (ch === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) {
+      i += 1;
+      depth[i] = parens.length;
+    } else if (ch === "[") brackets.push(i);
+    else if (ch === "(") parens.push(i);
+    else if (ch === "]" || ch === ")") {
+      const open = (ch === "]" ? brackets : parens).pop();
+      if (open !== undefined) close[open] = i;
+    }
   }
-  return -1;
+  depth[n] = parens.length;
+  space[n] = n;
+  for (let i = n - 1; i >= 0; i -= 1) space[i] = /\s/.test(text[i]) ? i : space[i + 1];
+  // Backtick runs close a code span whatever backslashes stand before them.
+  for (let i = 0; i < n; ) {
+    if (text[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    let end = i;
+    while (text[end] === "`") end += 1;
+    const starts = ticks.get(end - i) ?? [];
+    starts.push(i);
+    ticks.set(end - i, starts);
+    i = end;
+  }
+  return { text, close, depth, space, ticks };
 }
 
 const gap = (text: string, at: number) => {
@@ -42,28 +88,24 @@ const gap = (text: string, at: number) => {
 };
 
 /** An inline link's `(destination "title")` that opens at `open`, or null. */
-function linkTail(text: string, open: number): { src: string; title: string | null; end: number } | null {
+function linkTail({ text, close, depth, space }: Scan, open: number): { src: string; title: string | null; end: number } | null {
   if (text[open] !== "(") return null;
   let i = gap(text, open + 1);
   let src = "";
   if (text[i] === "<") {
-    const close = text.indexOf(">", i);
-    if (close < 0 || /[\n<]/.test(text.slice(i + 1, close))) return null;
-    src = text.slice(i + 1, close);
-    i = close + 1;
+    // Closed by the first `>`, with no line break or `<` before it.
+    let end = i + 1;
+    while (end < text.length && !"<>\n".includes(text[end])) end += 1;
+    if (text[end] !== ">") return null;
+    src = text.slice(i + 1, end);
+    i = end + 1;
   } else {
+    // Ends at the first whitespace, or at the `)` that closes the link if that comes first; the
+    // parentheses inside it must balance.
     const start = i;
-    let depth = 0;
-    for (; i < text.length; i += 1) {
-      const ch = text[i];
-      if (ch === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) i += 1;
-      else if (ch === "(") depth += 1;
-      else if (ch === ")") {
-        if (depth === 0) break;
-        depth -= 1;
-      } else if (/\s/.test(ch)) break;
-    }
-    if (depth !== 0) return null;
+    const shut = close[open];
+    i = shut >= 0 && shut < space[start] ? shut : space[start];
+    if (i !== shut && depth[i] !== depth[start]) return null;
     src = text.slice(start, i);
   }
   let title: string | null = null;
@@ -74,6 +116,8 @@ function linkTail(text: string, open: number): { src: string; title: string | nu
     let j = afterSrc + 1;
     for (; j < text.length && text[j] !== closer; j += 1) {
       if (text[j] === "\\" && ESCAPABLE.test(text[j + 1] ?? "")) j += 1;
+      // A title in parentheses holds no unescaped `(`.
+      else if (quote === "(" && text[j] === "(") return null;
     }
     if (j >= text.length) return null;
     title = unescape(text.slice(afterSrc + 1, j));
@@ -95,18 +139,48 @@ function textRun(source: string): string {
 }
 
 /**
+ * A text run that goes on along an image's line, with a block mark at its start escaped. Drawn as a
+ * Markdown block of its own, "- growth" would read as a list, "# of users" as a heading, "2. then" as
+ * a list from 2 and "> than" as a quote; in the line they are only text.
+ */
+function lineText(run: string): string {
+  if (/^(?:>|(?:[-+*]|#{1,6})(?=[ \t\n]|$))/.test(run)) return `\\${run}`;
+  return run.replace(/^(\d{1,9})([.)])(?=[ \t\n]|$)/, "$1\\$2");
+}
+
+/** The parts of the blocks split lately, by source: a panel renders again on every keystroke. */
+const SPLIT = new Map<string, readonly DocPart[]>();
+const SPLIT_KEPT = 200;
+
+/**
  * One text block as its text runs and images, in the order written. An image is `![alt](path)` or
  * `![alt](path "title")`; one inside a code span is text. An image that is the whole text of a link
  * (`[![alt](path)](address)`) is the image alone. A run of only whitespace is left out, so a paragraph
  * of only images has no text part. A block with no image is one text part, its source untouched.
+ * The parts are shared between calls with the same source: read them, never change them.
  */
-export function splitImages(source: string): DocPart[] {
+export function splitImages(source: string): readonly DocPart[] {
+  const kept = SPLIT.get(source);
+  if (kept) return kept;
+  const parts = split(source);
+  if (SPLIT.size >= SPLIT_KEPT) SPLIT.delete(SPLIT.keys().next().value!);
+  SPLIT.set(source, parts);
+  return parts;
+}
+
+function split(source: string): DocPart[] {
+  const scanned = scan(source);
   const parts: DocPart[] = [];
   let from = 0;
   const text = (to: number) => {
-    const run = textRun(source.slice(from, to));
-    if (run) parts.push({ kind: "text", source: run });
+    const raw = source.slice(from, to);
+    const run = textRun(raw);
+    if (!run) return;
+    // After an image, a run that starts on the image's own line goes on along that line.
+    parts.push({ kind: "text", source: parts.length > 0 && !/^[ \t]*\n/.test(raw) ? lineText(run) : run });
   };
+  /** For each backtick run length, the first of its runs not yet passed. */
+  const passed = new Map<number, number>();
   for (let i = 0; i < source.length; ) {
     const ch = source[i];
     if (ch === "\\" && ESCAPABLE.test(source[i + 1] ?? "")) {
@@ -117,30 +191,20 @@ export function splitImages(source: string): DocPart[] {
       // A code span: closed by the next run of as many backticks; with none, the ticks are text.
       let open = i;
       while (source[open] === "`") open += 1;
-      const ticks = source.slice(i, open);
-      let close = -1;
-      for (let at = open; at < source.length; ) {
-        if (source[at] !== "`") {
-          at += 1;
-          continue;
-        }
-        let end = at;
-        while (source[end] === "`") end += 1;
-        if (end - at === ticks.length) {
-          close = end;
-          break;
-        }
-        at = end;
-      }
-      i = close < 0 ? open : close;
+      const length = open - i;
+      const starts = scanned.ticks.get(length) ?? [];
+      let next = passed.get(length) ?? 0;
+      while (next < starts.length && starts[next] < open) next += 1;
+      passed.set(length, next);
+      i = next < starts.length ? starts[next] + length : open;
       continue;
     }
     if (ch !== "!" || source[i + 1] !== "[") {
       i += 1;
       continue;
     }
-    const altEnd = closeBracket(source, i + 1);
-    const tail = altEnd < 0 ? null : linkTail(source, altEnd + 1);
+    const altEnd = scanned.close[i + 1];
+    const tail = altEnd < 0 ? null : linkTail(scanned, altEnd + 1);
     if (!tail) {
       i += 2;
       continue;
@@ -149,7 +213,7 @@ export function splitImages(source: string): DocPart[] {
     let end = tail.end;
     // The whole text of a link: the link's own brackets and address go with the image.
     if (source[i - 1] === "[" && source[i - 2] !== "\\" && source[end] === "]") {
-      const wrapper = linkTail(source, end + 1);
+      const wrapper = linkTail(scanned, end + 1);
       if (wrapper) {
         start = i - 1;
         end = wrapper.end;
@@ -211,7 +275,7 @@ export type ImageRow =
   | { kind: "aligned"; image: Extract<DocPart, { kind: "image" }>; align: ImageAlign };
 
 /** The parts as the rows drawn one under the other: neighbouring images in the line of text share a row. */
-export function imageRows(parts: DocPart[]): ImageRow[] {
+export function imageRows(parts: readonly DocPart[]): ImageRow[] {
   const rows: ImageRow[] = [];
   for (const part of parts) {
     if (part.kind === "text") rows.push(part);

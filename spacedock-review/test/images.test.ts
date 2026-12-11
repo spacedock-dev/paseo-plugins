@@ -146,3 +146,38 @@ describe("C7: a paragraph of only images has no text part", () => {
     expect(imageRows(parts).map((row) => row.kind)).toEqual(["inline"]);
   });
 });
+
+describe("text after an image on its line stays text", () => {
+  it("escapes a leading list, heading, numbered or quote mark, so it is not a block of its own", () => {
+    expect(shape("Figure ![chart](c.png) - growth by month")).toEqual([
+      "Figure",
+      { alt: "chart", src: "c.png", align: null },
+      "\\- growth by month",
+    ]);
+    expect(shape("![icon](i.png) # of users: 40")).toEqual([{ alt: "icon", src: "i.png", align: null }, "\\# of users: 40"]);
+    expect(shape("Step ![i](i.png) 2. then save")).toEqual(["Step", { alt: "i", src: "i.png", align: null }, "2\\. then save"]);
+    expect(shape("Was ![a](a.png) > than before")).toEqual(["Was", { alt: "a", src: "a.png", align: null }, "\\> than before"]);
+  });
+
+  it("leaves emphasis, and a run on a line of its own, as written", () => {
+    expect(shape("![a](a.png) *growth* by 2.5")).toEqual([{ alt: "a", src: "a.png", align: null }, "*growth* by 2.5"]);
+    expect(shape("- one\n- ![a](p.png)\n- three")).toEqual(["- one", { alt: "a", src: "p.png", align: null }, "- three"]);
+  });
+});
+
+describe("a long hostile paragraph splits quickly", () => {
+  const hostile = (unit: string) => unit.repeat(Math.ceil(100_000 / unit.length));
+
+  it.each(["![", "![a](x", "![a](b (", "![a](<x", "[![a](b)](c("])("100 KB of %j splits in well under 200 ms", (unit) => {
+    const source = hostile(unit);
+    const started = performance.now();
+    const parts = splitImages(source);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(parts.length).toBeGreaterThan(0);
+  });
+
+  it("splits a block once and gives the same parts on every render after", () => {
+    const source = "Cached ![a](a.png) block";
+    expect(splitImages(source)).toBe(splitImages(source));
+  });
+});

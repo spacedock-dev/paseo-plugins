@@ -90,12 +90,16 @@ export function ExternalImage({
   alt: string;
   onZoom(image: ShownImage): void;
 }) {
-  const [state, setState] = useState<{ step: "box" | "loading" | "failed" } | { step: "shown"; width: number; height: number }>({
-    step: "box",
-  });
+  // The state belongs to one address. React keeps it by place, so when another review or version puts
+  // a different address here, the state of the old one is ignored and the new one waits for its press.
+  type Step = { step: "box" | "loading" | "failed" } | { step: "shown"; width: number; height: number };
+  const [kept, setKept] = useState<{ url: string } & Step>({ url, step: "box" });
+  const state: Step = kept.url === url ? kept : { step: "box" };
   if (state.step === "shown") {
     return <Picture shown={{ uri: url, alt, ratio: state.width / state.height }} width={state.width} onZoom={onZoom} />;
   }
+  // A late answer about an address no longer here changes nothing.
+  const setState = (next: Step) => setKept((now) => (now.url === url || next.step === "loading" ? { url, ...next } : now));
   const load = () => {
     setState({ step: "loading" });
     Image.getSize(
