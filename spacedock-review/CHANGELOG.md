@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.1](https://github.com/spacedock-dev/paseo-plugins/compare/spacedock-review-v0.1.0...spacedock-review-v0.1.1) (2026-12-12)
+
+
+### Features
+
+* **spacedock-review:** device credential shared with rr, by the service's rules ([#34](https://github.com/spacedock-dev/paseo-plugins/issues/34)) ([4ea89b8](https://github.com/spacedock-dev/paseo-plugins/commit/4ea89b803db7c53811ef6fc0a509f3729951f141))
+* **spacedock-review:** pair this computer over the service's API, without rr ([#35](https://github.com/spacedock-dev/paseo-plugins/issues/35)) ([3e6500f](https://github.com/spacedock-dev/paseo-plugins/commit/3e6500f602570baf481805ba8aa8acd99de3f8e3))
+* **spacedock-review:** publish and revise over the service's API, without rr ([#36](https://github.com/spacedock-dev/paseo-plugins/issues/36)) ([5a3852e](https://github.com/spacedock-dev/paseo-plugins/commit/5a3852eb1ae6a818ce935317c0d65e415304719f))
+
+
+### Bug Fixes
+
+* **spacedock-review:** check-api reads Review paths from the syntax tree ([#41](https://github.com/spacedock-dev/paseo-plugins/issues/41)) ([ef1d9ae](https://github.com/spacedock-dev/paseo-plugins/commit/ef1d9aeed4d0a2d41ea0c679497df4e4c8aaa133))
+* **spacedock-review:** decide the import boundary on resolved module paths ([#40](https://github.com/spacedock-dev/paseo-plugins/issues/40)) ([0b0b621](https://github.com/spacedock-dev/paseo-plugins/commit/0b0b6212c43003645b57ab44b0bacfa19867b505))
+* **spacedock-review:** don't repeat a quote that is the whole passage above it ([#37](https://github.com/spacedock-dev/paseo-plugins/issues/37)) ([e20ec35](https://github.com/spacedock-dev/paseo-plugins/commit/e20ec35a687123b33acd61f06c7c1ca058fcf1b8))
+* **spacedock-review:** no quote in a comment card under its passage ([#50](https://github.com/spacedock-dev/paseo-plugins/issues/50)) ([2aeb431](https://github.com/spacedock-dev/paseo-plugins/commit/2aeb431fdc579956db3671d38ac9739a63c680e8))
+
 ## 0.1.0 (2026-12-08)
 
 
