@@ -37,7 +37,7 @@ You read and comment as a guest reviewer. The plugin pairs this computer with yo
 
   ![Review, light, narrow](design/v0.2/review-light-narrow.png)
 
-- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified).
+- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified). On a phone the composer sits right above the keyboard while you type; with the keyboard up a long comment scrolls inside its field, and a composer taller than the room left scrolls as a whole.
 
   ![Comment, light, narrow](design/v0.2/comment-light-narrow.png)
 
@@ -134,3 +134,4 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **2026-12-08** 0.1.0 is anonymous only: pairing and **Decide on the page** ship switched off behind one switch.
 - **2026-12-09** Pairing in the plugin, over Spacedock Review's API, with no `rr pair`: Home's **Pair this computer** and the `spacedock_review_pair` card turn on; deciding stays off. Home counts a service as paired only when its binding says so.
 - **2026-12-09** No `rr` needed: the plugin publishes and revises Markdown files itself, over the API and only once this computer is paired. The same file again is the next version of its link; a revoked or expired link gets a new one. Home lists the plugin's own publishes.
+- **2026-12-12** On a phone the comment composer rises above the keyboard instead of being covered by it; the desktop app and wide web are unchanged.
