@@ -20,7 +20,7 @@ describe("the Compass package check", { timeout: 60_000 }, () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "compass-check-"));
     copy = join(dir, "compass");
-    for (const file of [manifest, "package.json", "tsconfig.json", "assets", client, server, "server",
+    for (const file of [manifest, "package.json", "tsconfig.json", "assets", client, server, "client", "server",
       "node_modules/@getpaseo/plugin/package.json"]) {
       await cp(join(root, file), join(copy, file), { recursive: true });
     }

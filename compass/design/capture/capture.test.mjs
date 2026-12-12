@@ -104,8 +104,10 @@ test("The reader's browser cannot follow a 302 to another loopback port", async 
 function fixture(t, mode) {
   // Do not run a broken home derivation against the filesystem.
   assert.equal(environment(tmpdir()).COMPASS_HOME, join(tmpdir(), ".compass"));
-  const root = mkdtempSync(join(tmpdir(), "capture-test-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = mkdtempSync(join(tmpdir(), "capture-test-"));
+  const root = join(dir, "capture");
+  writeFileSync(join(dir, "states.ts"), "export const states = {};");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(root, "shots");
   const tmp = join(root, "tmp");
   const modules = join(root, "node_modules");
@@ -145,7 +147,7 @@ esac
     export async function openApp() {
       return { screenshot: ({ path }) => writeFileSync(path, "new"), context: () => ({ close() {} }) };
     }
-    export async function placeholder() {
+    export async function openPanel() {
       if ("${mode}" === "render") throw Error("render failure");
       if ("${mode}" === "browser") { process.kill(process.pid, "SIGTERM"); await delay(20); }
     }
@@ -201,4 +203,34 @@ test("The reader's default daemon stays untouched even if the OS selects port 67
   const { run, tmp } = fixture(t, "reserved");
   assert.match(run().stderr, /reserved port 6767/);
   assert.deepEqual(readdirSync(tmp), []);
+});
+
+test("The reader can capture each approved state alone or in one complete set", async () => {
+  const { captures } = await import("./shots.mjs");
+  const all = captures("all");
+  assert.equal(new Set(all.map(shot => shot.file)).size, 49 * 6);
+  for (const id of new Set(all.map(shot => shot.state))) {
+    assert.deepEqual(captures(id), all.filter(shot => shot.state === id));
+    assert.equal(captures(id).length, 6);
+  }
+  assert.equal(captures("off")[0].file, "off-dark-desktop.png");
+  assert.throws(() => captures("../off"));
+  assert.throws(() => captures("constructor"));
+});
+
+test("The reader sees synthetic sessions only in the temporary plugin copy", async t => {
+  const { stagePlugin } = await import("./daemon.mjs");
+  const work = mkdtempSync(join(tmpdir(), "plugin-copy-"));
+  t.after(() => rmSync(work, { recursive: true }));
+  const copy = stagePlugin(work);
+  assert.equal(copy, join(work, "compass"));
+  assert.match(readFileSync(join(copy, "client/data.tsx"), "utf8"), /states/);
+  assert.match(readFileSync(join(copy, "client/states.ts"), "utf8"), /Build the address form/);
+  assert.match(readFileSync(join(import.meta.dirname, "../../client/data.tsx"), "utf8"), /Compass is not connected yet/);
+});
+
+test("The reader sees a 392 pixel Explorer for the approved desktop panel", async () => {
+  const { panelClip } = await import("./app.mjs");
+  const { captures } = await import("./shots.mjs");
+  assert.deepEqual(panelClip(captures("off")[0], 392), { x: 1108, y: 0, width: 392, height: 1654 });
 });

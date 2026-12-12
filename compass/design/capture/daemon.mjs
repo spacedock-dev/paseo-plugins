@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,19 @@ export function environment(work) {
   };
 }
 
-export async function withDaemon(work, signal, run) {
+export function stagePlugin(work) {
+  const copy = join(work, "compass");
+  mkdirSync(copy);
+  for (const path of ["paseo-plugin.json", "package.json", "assets", "index.client.tsx", "index.server.ts", "client", "server"]) {
+    cpSync(join(plugin, path), join(copy, path), { recursive: true });
+  }
+  for (const file of ["data.tsx", "states.ts"]) {
+    copyFileSync(join(plugin, "design", file), join(copy, "client", file));
+  }
+  return copy;
+}
+
+export async function withDaemon(work, signal, run, source = plugin) {
   const env = environment(work);
   mkdirSync(env.COMPASS_HOME);
   const paseo = (...args) => {
@@ -44,7 +56,7 @@ export async function withDaemon(work, signal, run) {
     let completed = false;
     try {
       await paseo("daemon", "start", "--timeout", "180");
-      await paseo("plugin", "install", plugin, "--json");
+      await paseo("plugin", "install", source, "--json");
       const project = join(work, "Field Notes");
       mkdirSync(project);
       await paseo("workspace", "create", "--isolation", "local", "--path", project, "--title", "Demo", "--json");

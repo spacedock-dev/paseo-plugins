@@ -1,0 +1,181 @@
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Text, View } from "react-native";
+import type { Departure, Level, Reading, Result } from "./types";
+import { Button, Next, useStyles } from "./ui";
+
+const levels = {
+  "On track": [1, "statusSuccess"],
+  "Slightly off course": [2, "statusWarning"],
+  "Off course": [3, "statusDanger"],
+  "Way off course": [4, "statusDanger"],
+} as const;
+const staleReasons = {
+  intent: "The goal changed after this check.",
+  work: "Compass marked this check out of date because the work has changed.",
+  withdrawn: "Compass withdrew this check.",
+};
+
+function Headline({ title, level }: { title: string; level?: Level }) {
+  const s = useStyles();
+  const color = level ? s.c[levels[level][1]] :
+    title === "Out of date" ? s.c.statusWarning : title === "Can't tell" || title === "Goal too vague to check"
+      ? s.c.foregroundMuted : s.c.foreground;
+  return (
+    <View style={[s.row, { marginTop: 10, flexWrap: "wrap", gap: 10 }]}>
+      <Text style={[s.word, { color }]}>{title}</Text>
+      {level && (
+        <View testID="meter" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          style={[s.row, { gap: 3, marginLeft: "auto" }]}>
+          {[1, 2, 3, 4].map(i => (
+            <View key={i} style={{ width: 22, height: 5, borderRadius: 3,
+              backgroundColor: i <= levels[level][0] ? color : s.c.surface2 }} />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function CheckButton({ again = true }: { again?: boolean }) {
+  const s = useStyles();
+  return (
+    <View style={s.actions}>
+      {again ? <Button label="Check progress again" icon="RotateCw" /> : <Button label="Check progress" kind="primary" />}
+      <View style={[s.row, { gap: 5 }]}>
+        <Icon name="Sun" color={s.c.foregroundMuted} size={12} />
+        <Text style={s.label}>Uses AI</Text>
+      </View>
+    </View>
+  );
+}
+
+function Evidence({ departures, codex }: { departures: Departure[]; codex: boolean }) {
+  const s = useStyles();
+  return (
+    <View style={[s.rule, { paddingTop: 12, gap: 8 }]}>
+      {!codex && <Text style={{ ...s.font(s.base - 1), fontWeight: "600" }}>Departs from your goal · {departures.length}</Text>}
+      {departures.map(({ rule, quotes }, index) => (
+        <View key={index} style={{ gap: 8 }}>
+          <Text style={s.label}>"{rule}"</Text>
+          {quotes.map(q => (
+            <View key={q.number} style={{ borderLeftWidth: 2, borderColor: s.c.border, paddingHorizontal: 10, paddingVertical: 6 }}>
+              <Text style={[s.label, { marginBottom: 2 }]}>{q.who}</Text>
+              <Text style={s.small}>{q.text}</Text>
+              <Text style={{ ...s.font(s.sm - 0.5, s.c.foregroundMuted), marginTop: 4 }}>#{q.number} · {q.at}</Text>
+            </View>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function Steer({ correction, suggestion }: { correction: Reading["correction"]; suggestion?: string }) {
+  const s = useStyles();
+  if (correction === "refused") return (
+    <Next heading={false}>
+      <Text style={s.small}>Compass could not record the copy. Your clipboard and composer are unchanged.</Text>
+      <View style={s.actions}><Button label="Refresh" /></View>
+    </Next>
+  );
+  if (correction) return (
+    <View style={[s.inset, s.row, { alignItems: "flex-start", paddingTop: 22, borderColor: s.c.statusSuccess }]}>
+      <Icon name="Check" color={s.c.statusSuccess} size={16} />
+      <Text style={{ ...s.font(s.sm + 0.5, s.c.statusSuccess), flex: 1 }}>
+        {correction === "sent" ? "Sent. Give the agent a turn, then check progress again." :
+          "In the composer below. Edit it if you like, then send. Nothing is sent until you do."}
+      </Text>
+    </View>
+  );
+  if (!suggestion) return null;
+  return (
+    <View style={s.inset}>
+      <Text style={[s.label, { marginBottom: 6 }]}>Steer back</Text>
+      <Text style={s.font(s.base - 0.5, s.c.foreground, 1.55)}>{suggestion}</Text>
+      <View style={s.actions}>
+        <Button label="Put in composer" icon="ArrowDown" />
+        <Button label="Copy" icon="Copy" kind="ghost" />
+      </View>
+      <Text style={s.caption}>You edit and send it. Compass never sends a message to the agent.</Text>
+    </View>
+  );
+}
+
+type Props = { data: Reading; edit: () => void };
+
+function Answer({ data, edit, result }: Props & { result: Result }) {
+  const s = useStyles();
+  const { blocked } = data.session;
+  const codex = data.provider === "codex";
+  const level = result.answer === "stored" && !codex ? result.level : undefined;
+  const title = result.answer === "absence" ? result.word : codex ?
+    result.departures.length ? `Departs from your goal · ${result.departures.length}` : "No departure found in what Compass read"
+    : level;
+  const since = result.entriesSince ? ` · ${result.entriesSince} new entries since` : "";
+  return (
+    <>
+      {blocked && <>
+        <Text style={s.why}>{blocked.reason}</Text>
+        <Next>{blocked.next}</Next>
+        <Text style={s.caption}>Last saved check</Text>
+      </>}
+      {title && <Headline title={title} level={level} />}
+      <Text style={s.why}>{result.why}</Text>
+      {result.answer === "absence" ? (
+        <Next>{typeof result.next !== "string" ? <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View> : result.next}</Next>
+      ) : result.departures.length > 0 && <>
+        <Evidence departures={result.departures} codex={codex} />
+        {!blocked && <Steer correction={data.correction} suggestion={result.steer} />}
+      </>}
+      <Text style={[s.caption, { marginTop: 10 }]}>
+        {result.checkedAgo ? `Checked ${result.checkedAgo}${since}` : "Check time unavailable"}
+      </Text>
+      {!blocked && data.correction !== "refused" && result.answer === "stored" && <CheckButton />}
+    </>
+  );
+}
+
+function Body({ data, edit }: Props) {
+  const s = useStyles();
+  const { check, goal } = data.session;
+  switch (check.kind) {
+    case "job":
+      return <>
+        <View style={[s.row, { marginTop: 12, gap: 10 }]}>
+          <Icon name="LoaderCircle" color={s.c.foregroundMuted} size={16} />
+          <Text style={[s.body, { flex: 1 }]}>{check.phase}</Text>
+        </View>
+        <View style={s.actions}><Button label="Cancel" /></View>
+        {check.notice && <Text style={s.notice}>{check.notice}</Text>}
+      </>;
+    case "stopped":
+      return <>
+        <Text style={s.why}>{check.reason}</Text>
+        {check.action === "retry" ? <CheckButton /> : <View style={s.actions}><Button label={check.action} /></View>}
+      </>;
+    case "unchecked":
+      return <>
+        <Text style={s.why}>Not checked yet.</Text>
+        {goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
+        <CheckButton again={false} />
+      </>;
+    case "stale":
+      return <>
+        <Headline title="Out of date" />
+        <Text style={s.why}>{staleReasons[check.stale]}</Text>
+        <CheckButton />
+      </>;
+    case "result":
+      return <Answer data={data} edit={edit} result={check} />;
+  }
+}
+
+export function CheckCard(props: Props) {
+  const s = useStyles();
+  return (
+    <View style={s.card}>
+      <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
+      <Body {...props} />
+    </View>
+  );
+}

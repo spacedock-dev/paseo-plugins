@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { openApp, placeholder } from "./app.mjs";
-import { withDaemon } from "./daemon.mjs";
+import { openApp, openPanel } from "./app.mjs";
+import { states } from "../states.ts";
+import { stagePlugin, withDaemon } from "./daemon.mjs";
 
 const sizes = [
   { size: "desktop", width: 1500, height: 950 },
@@ -13,10 +14,14 @@ const sizes = [
 ];
 
 export function captures(state) {
-  if (state !== "placeholder") throw new Error("Usage: node shots.mjs placeholder");
-  return ["dark", "light"].flatMap((theme) => sizes.map((viewport) => ({
-    ...viewport, theme, file: `${state}-${theme}-${viewport.size}.png`,
-  })));
+  const ids = state === "all" ? Object.keys(states) : [state];
+  if (state !== "placeholder" && state !== "all" && !Object.hasOwn(states, state)) {
+    throw new Error("Usage: node shots.mjs placeholder|<state>|all");
+  }
+  return ["dark", "light"].flatMap(theme => sizes.flatMap(viewport => ids.map(id => ({
+    ...viewport, theme, state: id, file: `${id}-${theme}-${viewport.size}.png`,
+    ...(id === "placeholder" ? {} : { height: viewport.size === "phone" ? 900 : 1654, desktopWidth: 392 }),
+  }))));
 }
 
 function publish(shots, work, out) {
@@ -36,6 +41,24 @@ function publish(shots, work, out) {
   }
 }
 
+async function showExample(page, id) {
+  const picker = page.getByTestId("example-picker");
+  await picker.fill(id);
+  await picker.blur();
+  const example = page.getByTestId(`example-${id}`);
+  await example.waitFor();
+  // The reference centers the newly opened disclosure or composer note.
+  const focus = {
+    privacy: "What is sent", "multiple-boards": "Show technical details",
+    composer: "In the composer below.", sent: "Sent. Give",
+  }[id];
+  if (focus) {
+    const target = example.getByText(focus).locator("..");
+    const card = id === "privacy" || id === "multiple-boards" ? target.locator("..") : target;
+    await card.evaluate(node => node.scrollIntoView({ block: "center" }));
+  }
+}
+
 async function main(state) {
   const shots = captures(state);
   const work = mkdtempSync(join(tmpdir(), "compass-capture-"));
@@ -46,6 +69,7 @@ async function main(state) {
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   try {
+    const source = state === "placeholder" ? undefined : stagePlugin(work);
     await withDaemon(work, signal, async (host) => {
       const browser = await chromium.launch({
         args: ["--disable-features=LocalNetworkAccessChecks"],
@@ -54,19 +78,25 @@ async function main(state) {
       const cancel = () => browser.close().catch(() => {});
       signal.addEventListener("abort", cancel);
       try {
-        for (const shot of shots) {
+        let page, clip;
+        for (const [index, shot] of shots.entries()) {
           signal.throwIfAborted();
           console.log("Capturing", shot.file);
-          const page = await openApp(browser, host, shot);
-          const clip = await placeholder(page, shot);
+          const previous = shots[index - 1];
+          if (previous?.theme !== shot.theme || previous.size !== shot.size) {
+            await page?.context().close();
+            page = await openApp(browser, host, shot);
+            clip = await openPanel(page, shot);
+          }
+          if (source) await showExample(page, shot.state);
           await page.screenshot({ path: join(work, shot.file), clip });
-          await page.context().close();
         }
+        await page.context().close();
       } finally {
         signal.removeEventListener("abort", cancel);
         await browser.close();
       }
-    });
+    }, source);
     signal.throwIfAborted();
     publish(shots, work, out);
     console.log("Saved", shots.length, "images in", out);
