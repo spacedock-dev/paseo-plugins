@@ -3,8 +3,13 @@ import { fileURLToPath } from "node:url";
 export async function isolate(ctx, host) {
   await ctx.routeWebSocket(/.*/, (ws) =>
     new URL(ws.url()).origin === `ws://${host}` ? ws.connectToServer() : ws.close());
-  await ctx.route("**/*", (route) =>
-    new URL(route.request().url()).origin === `http://${host}` ? route.continue() : route.abort());
+  await ctx.route("**/*", async (route) => {
+    if (new URL(route.request().url()).origin !== `http://${host}`) return route.abort();
+    // Chromium follows redirects without invoking the route handler again.
+    const response = await route.fetch({ maxRedirects: 0 });
+    if (response.status() >= 300 && response.status() < 400) return route.abort();
+    return route.fulfill({ response });
+  });
 }
 
 export async function openApp(browser, host, { width, height, theme }) {
