@@ -476,3 +476,204 @@ describe("a refresh that changes other passages' comments schedules no scroll", 
     expect(run()).toBe(expected);
   });
 });
+
+/** What a drawn card shows: its Text children, and the quote line among them (the italic one). */
+function drawn(card: El) {
+  const els = all((card.type as (p: unknown) => ReactNode)(card.props));
+  const texts = els.filter((el) => el.type === "Text");
+  return {
+    texts: texts.map((el) => el.props.children),
+    quote: texts.filter((el) => (el.props.style as { fontStyle?: string }).fontStyle === "italic").map((el) => el.props.children),
+    pills: els.filter((el) => named(el, "Pill")).map((el) => el.props.text),
+  };
+}
+const inlineCards = (tree: El) => all(tree).filter((el) => named(el, "CommentCard"));
+/** Every string the cards draw in Text, whatever its style, so a quote in plain Text still counts. */
+const cardStrings = (cards: El[]) =>
+  cards.flatMap((card) => drawn(card).texts.flat(Infinity as 1).filter((t) => t != null).map(String));
+/** The quote is in no Text the document view's cards draw, and in some Text the Comments tab draws. */
+function expectQuoteOnlyInCommentsTab(tree: El, quote: string) {
+  for (const text of cardStrings(inlineCards(tree))) expect(text).not.toContain(quote);
+  expect(cardStrings(inlineCards(commentsTab(tree)))).toContain(quote);
+}
+function commentsTab(tree: El): El {
+  const tabs = all(tree).find((el) => named(el, "Segmented"))!;
+  (tabs.props.onChange as (v: string) => void)("comments");
+  return render();
+}
+
+describe("the document view never prints a comment's quote; the Comments tab keeps every one", () => {
+  // Q1: a quote that is the whole passage, including passages whose whole quote used to show.
+  it.each([
+    ["a soft-wrapped paragraph", "A paragraph that wraps\nonto a second line.\n", "A paragraph that wraps\nonto a second line."],
+    ["a plain ATX heading", "# Plain heading\n", "Plain heading"],
+    ["a code fence's body with blank lines", "```sh\n\nrun()\n\n```\n", "\nrun()\n"],
+    ["a diagram's body", "```mermaid\ngraph TD\n  A-->B\n```\n", "graph TD\n  A-->B"],
+    ["a list item", "- one sentence.\n", "one sentence."],
+    ["a Setext heading", "Overview\n---\n", "Overview"],
+    ["a quote block", "> Quoted words.\n", "Quoted words."],
+    ["a paragraph with bold", "**Bold** words.\n", "Bold words."],
+    ["an unclosed fence", "```\nrun()\n", "run()\n"],
+    ["a heading with a link", "## [Overview](two words)\n", "Overview"],
+  ])("Q1 whole quote on %s: the card under it shows no quote; the Comments tab shows it", (_, document, quote) => {
+    current = snapshotOf(document, [{ quote, body: "whole" }]);
+    let tree = render();
+    const cards = inlineCards(tree);
+    expect(cards.map((card) => (card.props.comment as ReviewComment).body)).toEqual(["whole"]);
+    expect(drawn(cards[0]).quote).toEqual([]);
+    expect(drawn(cards[0]).texts).toContain("whole");
+    expectQuoteOnlyInCommentsTab(tree, quote);
+    tree = commentsTab(tree);
+    expect(drawn(inlineCards(tree)[0]).quote).toEqual([quote]);
+  });
+
+  it("Q1 a whole table's text: no quote under the table", () => {
+    const document = "| Name | Value |\n| --- | --- |\n| alpha | 1 |\n";
+    const blocks = splitBlocks(document);
+    const table = blocks.find((block) => block.kind === "table")!;
+    const quote = `${rowQuote(blocks, table, 0).exact}\n${rowQuote(blocks, table, 1).exact}`;
+    current = snapshotOf(document, [{ quote, body: "whole table" }]);
+    const cards = inlineCards(render());
+    expect(cards).toHaveLength(1);
+    expect(drawn(cards[0]).quote).toEqual([]);
+  });
+
+  // Q2: a quote that is part of a passage, which used to show under it.
+  const fence = "```js\nconst a = 1;\nreturn 7;\n```\n";
+  it.each([
+    ["one sentence of a paragraph", "The first one. The second one follows it.\n", "The second one follows it."],
+    ["part of a list item", "- first part, second part\n", "first part"],
+    ["one item of a list", "- alpha item\n- beta item\n", "beta item"],
+    ["part of an ATX heading", "# Launch plan\n", "Launch"],
+    ["one line of a Setext heading", "First line\nSecond line\n---\n", "First line"],
+    ["one line of a === Setext heading", "First line\nSecond line\n===\n", "Second line"],
+    ["one line of a code fence", fence, "return 7;"],
+    ["part of a diagram", "```mermaid\ngraph TD; Plan-->Ship\n```\n", "Plan-->Ship"],
+    ["part of a quote block", "> Quoted words here.\n", "words here"],
+    ["the text beside an image", "![chart](x.png) Sales rose.\n", "Sales rose."],
+  ])("Q2 partial quote on %s: the card shows its body, no quote", (_, document, quote) => {
+    current = snapshotOf(document, [{ quote, body: "partial", author: "Jo", mine: false, authorKind: "owner" }]);
+    let tree = render();
+    const cards = inlineCards(tree);
+    expect(cards).toHaveLength(1);
+    const card = drawn(cards[0]);
+    expect(card.quote).toEqual([]);
+    expect(card.texts).toEqual(expect.arrayContaining(["Jo", "partial"]));
+    expect(card.pills).toEqual(["owner"]);
+    expectQuoteOnlyInCommentsTab(tree, quote);
+    tree = commentsTab(tree);
+    expect(drawn(inlineCards(tree)[0]).quote).toEqual([quote]);
+  });
+
+  it("Q2 a table row and a single cell: no quote under the table", () => {
+    const document = "| Region | Owner |\n| --- | --- |\n| West | Lin |\n| East | Jo |\n";
+    const blocks = splitBlocks(document);
+    const table = blocks.find((block) => block.kind === "table")!;
+    current = snapshotOf(document, [
+      { quote: rowQuote(blocks, table, 2).exact, body: "row" },
+      { quote: "West", body: "cell" },
+    ]);
+    const cards = inlineCards(render());
+    expect(cards.map((card) => (card.props.comment as ReviewComment).body)).toEqual(["row", "cell"]);
+    for (const card of cards) expect(drawn(card).quote).toEqual([]);
+  });
+
+  it("Q2 a partial quote on an earlier version keeps its pill and shows no quote", () => {
+    current = snapshotOf("Launch is Friday. Rollback is manual.\n", [
+      { quote: "Rollback is manual.", body: "old", earlierVersion: true },
+    ]);
+    const [card] = inlineCards(render());
+    expect(drawn(card).pills).toEqual(["you", "earlier version"]);
+    expect(drawn(card).quote).toEqual([]);
+  });
+
+  it("Q3 several comments on one passage keep their order, count and roles, none with a quote", () => {
+    current = snapshotOf("Launch is Friday. Rollback is manual.\n", [
+      { quote: "Launch is Friday.", body: "first", mine: true },
+      { quote: "Rollback is manual.", body: "second", author: "Jo", mine: false },
+      { quote: "Launch is Friday. Rollback is manual.", body: "third", author: "Ada", authorKind: "owner", mine: false },
+      { quote: "Launch is Friday. Rollback", body: "fourth", author: "Bot", authorKind: "agent", mine: false },
+    ]);
+    const tree = render();
+    const [row] = rows(tree);
+    expect(row.count).toBe(4);
+    expect(bodies(row)).toEqual(["first", "second", "third", "fourth"]);
+    const cards = inlineCards(tree).map(drawn);
+    expect(cards.map((card) => card.quote)).toEqual([[], [], [], []]);
+    expect(cards.map((card) => card.pills)).toEqual([["you"], [], ["owner"], ["agent"]]);
+  });
+
+  it("Q3 several comments on one fence and on one table's rows: none with a quote", () => {
+    const document = "| Region | Owner |\n| --- | --- |\n| West | Lin |\n| East | Jo |\n\n```js\nconst a = 1;\nreturn 7;\n```\n";
+    const blocks = splitBlocks(document);
+    const table = blocks.find((block) => block.kind === "table")!;
+    current = snapshotOf(document, [
+      { quote: rowQuote(blocks, table, 1).exact, body: "west" },
+      { quote: rowQuote(blocks, table, 2).exact, body: "east" },
+      { quote: "const a = 1;\nreturn 7;\n", body: "whole fence" },
+      { quote: "return 7;", body: "one line" },
+    ]);
+    const tree = render();
+    expect(bodies(rowOf(tree, "West"))).toEqual(["west", "east"]);
+    expect(bodies(rowOf(tree, "return 7;"))).toEqual(["whole fence", "one line"]);
+    for (const card of inlineCards(tree)) expect(drawn(card).quote).toEqual([]);
+  });
+
+  it("Q3 one comment under two identical fences shows no quote in either; the Comments tab shows it once with it", () => {
+    current = snapshotOf("```\nping()\n```\n\n```\nping()\n```\n", [{ quote: "ping()", body: "both" }]);
+    let tree = render();
+    const fences = rows(tree);
+    expect(fences).toHaveLength(2);
+    for (const fence of fences) expect(bodies(fence)).toEqual(["both"]);
+    const cards = inlineCards(tree);
+    expect(cards).toHaveLength(2);
+    for (const card of cards) expect(drawn(card).quote).toEqual([]);
+    expectQuoteOnlyInCommentsTab(tree, "ping()");
+    tree = commentsTab(tree);
+    expect(inlineCards(tree).map((card) => drawn(card).quote)).toEqual([["ping()"]]);
+  });
+
+  it.each(["session", "publisher"] as const)(
+    "Q4 the Comments tab (%s source) shows every quote verbatim, and none for a quote-less note",
+    (source) => {
+      const document = "Launch is Friday. Rollback is manual.\n\n```js\nconst a  = 1;\nreturn 7;\n```\n";
+      current = {
+        ...snapshotOf(document, [
+          { quote: "Launch is Friday. Rollback is manual.", body: "whole", authorKind: "owner", mine: false },
+          { quote: "Rollback is manual.", body: "partial", authorKind: "agent", mine: false },
+          { quote: "const a  = 1;\nreturn 7;\n", body: "fence", mine: true },
+          { quote: null, body: "note" },
+        ]),
+        commentSource: source,
+        publisherReadError: source === "publisher" ? "demo error" : null,
+      };
+      const tree = commentsTab(render());
+      expect(inlineCards(tree).map((card) => drawn(card).quote)).toEqual([
+        ["Launch is Friday. Rollback is manual."],
+        ["Rollback is manual."],
+        ["const a  = 1;\nreturn 7;\n"],
+        [],
+      ]);
+    },
+  );
+
+  it("Q5 a comment that cannot be placed has no inline card and keeps its quote in the Comments tab", () => {
+    current = snapshotOf("Ship on Friday.\n\nShip on Thursday.\n", [
+      { quote: "Ship on Tuesday.", body: "missing" },
+      { quote: "Ship on Monday.", body: "older", earlierVersion: true },
+      { quote: "   ", body: "blank" },
+      { quote: null, body: "note" },
+    ]);
+    let tree = render();
+    expect(inlineCards(tree)).toHaveLength(0);
+    expect(rows(tree).map((row) => row.count)).toEqual([0, 0]);
+    tree = commentsTab(tree);
+    expect(inlineCards(tree).map((card) => drawn(card).quote)).toEqual([
+      ["Ship on Tuesday."],
+      ["Ship on Monday."],
+      // A blank quote is printed as it was before this change; only null shows no quote line.
+      ["   "],
+      [],
+    ]);
+  });
+});

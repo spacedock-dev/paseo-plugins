@@ -19,7 +19,7 @@ import {
   type ReviewComment,
   type ReviewSnapshot,
 } from "../shared/review";
-import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteIsWholeBlock, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
+import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
@@ -168,7 +168,10 @@ function RowPicker({
   );
 }
 
-/** `hideQuote`: the quote is the whole passage drawn just above the card, so it is not repeated. */
+/**
+ * `hideQuote`: the card sits under its passage in the document view, which shows what it is about,
+ * so its quote is not printed there. The Comments tab, with no passage above, keeps every quote.
+ */
 function CommentCard({ look, comment, hideQuote = false }: { look: Look; comment: ReviewComment; hideQuote?: boolean }) {
   const c = look.theme.colors;
   const role =
@@ -582,12 +585,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                       {on.length > 0 ? (
                         <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
                           {on.map((cm, i) => (
-                            <CommentCard
-                              key={cm.id ?? i}
-                              look={look}
-                              comment={cm}
-                              hideQuote={quoteIsWholeBlock(block, cm.quote)}
-                            />
+                            <CommentCard key={cm.id ?? i} look={look} comment={cm} hideQuote />
                           ))}
                         </View>
                       ) : null}
