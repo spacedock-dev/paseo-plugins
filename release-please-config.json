@@ -16,6 +16,15 @@
       "extra-files": [
         "shared/version.ts"
       ]
+    },
+    "compass": {
+      "release-type": "node",
+      "component": "compass",
+      "package-name": "compass",
+      "changelog-path": "CHANGELOG.md",
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
+      "initial-version": "0.1.0"
     }
   }
 }

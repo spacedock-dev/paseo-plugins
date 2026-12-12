@@ -1,0 +1,9 @@
+{
+  "id": "compass",
+  "name": "Compass",
+  "description": "See the Compass connection status in Paseo's Explorer panel.",
+  "icon": "assets/icon.png",
+  "requirements": {
+    "paseo": ">=0.20.2"
+  }
+}
