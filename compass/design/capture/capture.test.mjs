@@ -1,0 +1,204 @@
+import { spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { request } from "../../server/request.ts";
+import { environment } from "./daemon.mjs";
+
+test("The reader discovers only the demo board and sees its own port and version", async (t) => {
+  const { startBoard } = await import("./demo.mjs");
+  const home = mkdtempSync(join(tmpdir(), "board-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  const board = await startBoard(home);
+  t.after(() => board.close());
+  const { port, address } = board.address();
+  assert.equal(address, "127.0.0.1");
+  assert.deepEqual(readdirSync(home), [`compass-${port}.json`]);
+  const origin = `http://127.0.0.1:${port}`;
+  assert.deepEqual(await (await request(origin + "/api/health")).json(), { port, version: "0.0.0-demo" });
+  assert.equal((await request(origin + "/api/sessions")).status, 404);
+});
+
+test("The reader's browser can reach only the temporary daemon", async () => {
+  const { isolate } = await import("./app.mjs");
+  const host = "127.0.0.1:45678";
+  let http, socket;
+  await isolate({
+    route: (_, handler) => { http = handler; },
+    routeWebSocket: (_, handler) => { socket = handler; },
+  }, host);
+  for (const target of ["localhost:6767", "127.0.0.1:6767", "localhost:45678", host]) {
+    const url = () => `http://${target}/api`;
+    assert.equal(await http({ request: () => ({ url }), abort: () => false, continue: () => true,
+      fetch: async () => ({ status: () => 200 }), fulfill: () => true }), target === host);
+    assert.equal(await socket({ url: () => `ws://${target}/ws`, close: () => false, connectToServer: () => true }), target === host);
+  }
+});
+
+test("The reader gets six named placeholder images and no images for an unknown state", async () => {
+  const { captures } = await import("./shots.mjs");
+  assert.deepEqual(captures("placeholder").map(({ file }) => file), [
+    "placeholder-dark-desktop.png", "placeholder-dark-narrow.png", "placeholder-dark-phone.png",
+    "placeholder-light-desktop.png", "placeholder-light-narrow.png", "placeholder-light-phone.png",
+  ]);
+  assert.throws(() => captures("other"), /placeholder/);
+});
+
+test("The reader lands on a connected host in either supported Paseo layout", async () => {
+  const { connected } = await import("./app.mjs");
+  for (const path of ["/new?serverId=demo", "/h/demo/new"]) {
+    assert.ok(connected(new URL(path, "http://127.0.0.1")));
+  }
+  for (const path of ["/", "/new", "/new?serverId=", "/h/"]) {
+    assert.ok(!connected(new URL(path, "http://127.0.0.1")));
+  }
+});
+
+test("The reader's own Paseo and Compass settings stay out of the demo", async () => {
+  assert.deepEqual(environment("/tmp/demo"), {
+    PATH: process.env.PATH, HOME: "/tmp/demo", COMPASS_HOME: "/tmp/demo/.compass",
+    PASEO_HOME: "/tmp/demo/.paseo",
+  });
+});
+
+test("The reader sees only Explorer, including its tabs, at the requested width", async () => {
+  const { panelClip } = await import("./app.mjs");
+  for (const [size, width, panel] of [["desktop", 1500, 520], ["narrow", 1240, 320], ["phone", 390, 390]]) {
+    const shot = { size, width, height: 844 };
+    assert.deepEqual(panelClip(shot, panel), { x: width - panel, y: 0, width: panel, height: 844 });
+    assert.throws(() => panelClip(shot, 300), /Explorer/);
+  }
+});
+
+test("The reader gets an error and a clean exit if discovery cannot be published", () => {
+  // A leaked listener would keep the child alive after the write fails.
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { startBoard } from "./demo.mjs";
+    await startBoard("demo.mjs").catch(error => console.log(error.code));
+  `], { cwd: import.meta.dirname, timeout: 2000, encoding: "utf8" });
+  assert.match(result.stdout, /ENOTDIR/);
+  assert.equal(result.status, 0);
+});
+
+test("The reader's browser cannot follow a 302 to another loopback port", async () => {
+  const { isolate } = await import("./app.mjs");
+  let http;
+  await isolate({ routeWebSocket() {}, route(_, handler) { http = handler; } }, "127.0.0.1:45678");
+  const redirect = { status: () => 302, headers: () => ({ location: "http://127.0.0.1:45679/" }) };
+  const result = await http({
+    request: () => ({ url: () => "http://127.0.0.1:45678/bounce" }),
+    continue: () => "followed",
+    fetch: async (options) => {
+      assert.equal(options.maxRedirects, 0);
+      return redirect;
+    },
+    fulfill: () => "followed",
+    abort: () => "blocked",
+  });
+  assert.equal(result, "blocked");
+});
+
+// Run the entry point with a stand-in CLI and browser. No installed daemon is reachable.
+function fixture(t, mode) {
+  // Do not run a broken home derivation against the filesystem.
+  assert.equal(environment(tmpdir()).COMPASS_HOME, join(tmpdir(), ".compass"));
+  const root = mkdtempSync(join(tmpdir(), "capture-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const out = join(root, "shots");
+  const tmp = join(root, "tmp");
+  const modules = join(root, "node_modules");
+  for (const dir of [out, tmp, join(modules, ".bin"), join(modules, "playwright")]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  for (const name of ["daemon.mjs", "demo.mjs", "shots.mjs"]) {
+    copyFileSync(join(import.meta.dirname, name), join(root, name));
+  }
+  writeFileSync(join(modules, ".bin/paseo"), `#!/bin/sh
+echo "$*" >> "$0.log"
+test "$HOME" -ef . && test "$PASEO_HOME" = "$HOME/.paseo" && test "$COMPASS_HOME" = "$HOME/.compass" || exit 9
+case "$*" in
+  *"--home $PASEO_HOME") ;;
+  *) exit 9 ;;
+esac
+case "$*" in
+  "workspace create "*) if test "${mode}" = setup; then kill -INT "$PPID"; fi ;;
+  "daemon stop "*) if test "${mode}" = render; then exit 1; fi ;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(modules, "playwright/index.js"), `
+    exports.chromium = { launch: async () => ({ close: async () => console.log("browser closed") }) };
+  `);
+  writeFileSync(join(root, "app.mjs"), `
+    import { writeFileSync } from "node:fs";
+    import { Server } from "node:net";
+    import { setTimeout as delay } from "node:timers/promises";
+    const listen = Server.prototype.listen;
+    Server.prototype.listen = function (port, host) {
+      if (port !== 0 || host !== "127.0.0.1") throw Error("unexpected bind");
+      if ("${mode}" === "reserved" && this.constructor === Server) this.address = () => ({ port: 6767 });
+      // Detect leaked listeners without hanging the test process.
+      process.on("exit", () => { if (this.listening) process.exitCode = 90; });
+      return listen.call(this, port, host).unref();
+    };
+    export async function openApp() {
+      return { screenshot: ({ path }) => writeFileSync(path, "new"), context: () => ({ close() {} }) };
+    }
+    export async function placeholder() {
+      if ("${mode}" === "render") throw Error("render failure");
+      if ("${mode}" === "browser") { process.kill(process.pid, "SIGTERM"); await delay(20); }
+    }
+  `);
+  const run = () => spawnSync(process.execPath, ["shots.mjs", "placeholder"], {
+    cwd: root, env: { PATH: process.env.PATH, TMPDIR: tmp }, encoding: "utf8", timeout: 2500,
+  });
+  return { root, out, tmp, run, log: () => readFileSync(join(modules, ".bin/paseo.log"), "utf8") };
+}
+
+for (const mode of ["setup", "browser", "render"]) {
+  test(`The reader gets an isolated daemon and cleanup after a ${mode} interruption`, (t) => {
+    const { tmp, run, log } = fixture(t, mode);
+    const result = run();
+    const calls = log();
+    assert.match(calls, /daemon config set daemon\.listen 127\.0\.0\.1:(?!6767 )\d+ --string/);
+    assert.match(calls, /daemon config set daemon\.relay\.enabled false/);
+    assert.match(calls, /workspace create/);
+    assert.equal(calls.match(/daemon stop /g)?.length, mode === "render" ? 3 : 1);
+    if (mode === "render") assert.match(calls, /daemon stop .*--force/);
+    assert.deepEqual(readdirSync(tmp), []);
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1);
+    if (mode !== "setup") assert.match(result.stdout, /browser closed/);
+    if (mode === "render") assert.match(result.stderr, /Daemon cleanup failed/);
+    if (mode === "render") assert.match(result.stderr, /Error: render failure/);
+  });
+}
+
+for (const mode of ["directory link", "file link", "blocked second file"]) {
+  test(`The reader keeps the previous set and outside files with a ${mode}`, (t) => {
+    const { root, out, run } = fixture(t, mode);
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    const first = "placeholder-dark-desktop.png";
+    const second = "placeholder-dark-narrow.png";
+    writeFileSync(join(outside, second), "original");
+    if (mode === "directory link") {
+      rmSync(out, { recursive: true });
+      symlinkSync(outside, out);
+    } else if (mode === "file link") {
+      symlinkSync(join(outside, second), join(out, second));
+    } else mkdirSync(join(out, second));
+    writeFileSync(join(out, first), "previous");
+    const result = run();
+    assert.match(result.stderr, /Unsafe output/);
+    assert.equal(readFileSync(join(out, first), "utf8"), "previous");
+    assert.equal(readFileSync(join(outside, second), "utf8"), "original");
+  });
+}
+
+test("The reader's default daemon stays untouched even if the OS selects port 6767", (t) => {
+  const { run, tmp } = fixture(t, "reserved");
+  assert.match(run().stderr, /reserved port 6767/);
+  assert.deepEqual(readdirSync(tmp), []);
+});
