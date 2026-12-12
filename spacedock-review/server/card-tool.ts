@@ -4,6 +4,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { hasShareShape, notReviewOriginMessage, REVIEW_CARD_KIND, type ReviewCardData } from "../shared/review";
 import { SHARE_PREFIX } from "../shared/review-paths";
+import { RESPONDED_PREFIX } from "../shared/responded";
 import { publishMarkdown } from "./publish";
 import { countsNow, openReview } from "./relay";
 
@@ -31,6 +32,11 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "instead. After a successful call, reply briefly, naming the document by its title, " +
     "without its path or link. If the call fails, say what failed; you may then give the local path. " +
     "`path` takes a Markdown file; a share link works for any review.",
+  `When the person's message starts with "${RESPONDED_PREFIX}", they pressed I've responded on a card: ` +
+    "read the comments and decision for that share link (the one in the message, not another review in " +
+    "this chat) with `subspace-relay-client feedback <link>`, then tell them what you found. Act only on " +
+    "a decision marked binding: yes; with no binding decision, report the comments and wait. If the read " +
+    "fails or the link is revoked or expired, say so and do nothing else.",
   "If your tools are deferred (listed by name only), load it by name first (it may carry a prefix, such " +
     "as `mcp__paseo__spacedock_review_show`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +

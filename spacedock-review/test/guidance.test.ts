@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import contribute from "../index.server";
 import { REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "../server/card-tool";
+import { RESPONDED_PREFIX, respondedMessage } from "../shared/responded";
 
 type OpenRequest = { appendSystemPrompt?: string[]; tools: unknown[]; [key: string]: unknown };
 type OpenHook = (event: { request: OpenRequest }) => Promise<OpenRequest>;
@@ -90,8 +91,21 @@ describe("the instruction", () => {
     expect(showReviewTool.description).toMatch(/If it fails, say so; you may give the local path/);
   });
 
+  // B6: what to do when the person presses I've responded on a card
+  it("says how to read a response the I've responded button announces, and when to act on it", () => {
+    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"));
+    expect(line).toBeDefined();
+    expect(line).toContain(`"${RESPONDED_PREFIX}"`);
+    expect(line).toContain(respondedMessage("Demo", "https://review.spacedock.md/r/demo").slice(0, RESPONDED_PREFIX.length));
+    expect(line).toContain("`subspace-relay-client feedback <link>`");
+    expect(line).toMatch(/comments and decision for that share link/);
+    expect(line).toMatch(/not another review in this chat/);
+    expect(line).toMatch(/Act only on a decision marked binding: yes/);
+    expect(line).toMatch(/revoked or expired, say so and do nothing else/);
+  });
+
   it("is short and generic", () => {
-    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2000);
+    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2600);
     expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/\/home\/|\/Users\/|localhost|127\.0\.0\.1/);
   });
 });

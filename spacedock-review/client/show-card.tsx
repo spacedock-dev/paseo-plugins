@@ -1,11 +1,13 @@
 // The card the `spacedock_review_show` agent tool puts in a chat.
-import { openExternalUrl, type PluginTimelineItemProps, useAgent } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginTimelineItemProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { z } from "zod";
 import type { reviewCardSchema } from "../shared/review";
+import { respondedMessage } from "../shared/responded";
 import { copyShareLink } from "./copy-link";
+import { createResponder, type RespondState, respondButton } from "./responded";
 import { useOpenReview } from "./review-card";
 import { Button, lookOf, Mark, Pill, SPACE } from "./ui";
 
@@ -25,6 +27,17 @@ export function ReviewCard({
   const open = useOpenReview(workspaceId);
   const look = useMemo(() => lookOf(theme), [theme]);
   const toast = useToast();
+  const paseo = usePaseo();
+  // Held by this card instance, not by share link: two cards for one review keep their own state.
+  const [respondState, setRespondState] = useState<RespondState>("idle");
+  const [responder] = useState(() =>
+    createResponder({
+      send: (text, options) => paseo.agents.ref(agentId).send(text, options),
+      onState: setRespondState,
+      onError: (message) => toast.error(message),
+    }),
+  );
+  const respond = respondButton(respondState);
   const c = theme.colors;
   const d = item.data;
   const title = d.title ?? d.question ?? d.documentName ?? "Spacedock Review";
@@ -84,7 +97,7 @@ export function ReviewCard({
           {facts.join(" · ")}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", gap: SPACE.sm, flexWrap: "wrap", marginTop: SPACE.xs }}>
+      <View style={{ flexDirection: "row", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap", marginTop: SPACE.xs }}>
         <Button look={look} label="Open in panel" icon="PanelRightOpen" primary onPress={() => open(d.shareUrl)} />
         <Button
           look={look}
@@ -93,6 +106,13 @@ export function ReviewCard({
           onPress={() => void openExternalUrl(d.shareUrl)}
         />
         <Button look={look} label="Copy link" icon="Link" onPress={() => void copyShareLink(d.shareUrl, copyText, toast)} />
+        <Button
+          look={look}
+          label={respond.label}
+          icon={respond.icon}
+          disabled={respond.disabled}
+          onPress={() => void responder.press(respondedMessage(title, d.shareUrl))}
+        />
       </View>
     </View>
   );
