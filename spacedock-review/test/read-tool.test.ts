@@ -1,6 +1,7 @@
 // spacedock_review_read: what an agent reads after the person presses I've responded. A scripted fetch
 // plays the Review service; every link, name and credential here is demo data.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { READ_FAILURES } from "../server/card-tool";
 import { enterAnswer, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
 
 let state: Awaited<ReturnType<typeof tempState>>;
@@ -139,44 +140,161 @@ describe("spacedock_review_read: the comments", () => {
   });
 });
 
-describe("spacedock_review_read: errors come back as a message", () => {
-  it("a link that is not a share link: no request", async () => {
+describe("spacedock_review_read: each kind of failure has one fixed text", () => {
+  it("a link that is not a share link: bad link, no request", async () => {
     const calls = mockFetch(() => json({}));
-    expect(await read("https://example.com/not-a-review")).toEqual({
-      isError: true,
-      text: "Could not read the review: That is not a Spacedock Review share link.",
-    });
+    expect(await read("https://example.com/not-a-review")).toEqual({ isError: true, text: READ_FAILURES["bad-link"] });
     expect(calls).toHaveLength(0);
   });
 
-  it("a link on a server this computer does not know: no request", async () => {
+  it.each(["room not found", "briefing not found"])("a 404 '%s': bad link", async (wording) => {
+    mockFetch(() => json({ error: wording }, { status: 404 }));
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES["bad-link"] });
+  });
+
+  it("a link on a server this computer does not know: unknown server, no request", async () => {
     const calls = mockFetch(() => json({}));
-    const result = await read("https://www.reddit.com/r/x");
-    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/^Could not read the review: www\.reddit\.com is not a Spacedock Review service/) });
+    expect(await read("https://www.reddit.com/r/x")).toEqual({ isError: true, text: READ_FAILURES["unknown-server"] });
     expect(calls).toHaveLength(0);
   });
 
   it.each([
-    [403, "briefing is revoked", "Link withdrawn. The sender has withdrawn this link. Ask them if you still need it."],
-    [410, "briefing has expired", "Link expired. This link has expired. Ask the person who sent it for a new one."],
-  ])("a %i '%s' link", async (status, wording, message) => {
+    [403, "briefing is revoked"],
+    [410, "briefing has expired"],
+    [403, "room is disabled"],
+  ])("a %i '%s' link: revoked or expired", async (status, wording) => {
     mockFetch(() => json({ error: wording }, { status }));
-    expect(await read()).toEqual({ isError: true, text: `Could not read the review: ${message}` });
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES["revoked-or-expired"] });
   });
 
-  it("a service error", async () => {
-    mockFetch(() => json({ error: "temporarily unavailable" }, { status: 503 }));
-    expect(await read()).toMatchObject({ isError: true, text: expect.stringMatching(/^Could not read the review: Could not open the review: /) });
+  it("a 429 with no Retry-After: rate limited, no wait", async () => {
+    mockFetch(() => json({ error: "slow down" }, { status: 429 }));
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
   });
 
-  it("no network: a plain line, not the raw error", async () => {
+  it("the hourly entry limit: rate limited, with the wait Review gave", async () => {
+    mockFetch(() => json({ error: "hourly Room entry limit for this network reached" }, { status: 429, headers: { "retry-after": "120" } }));
+    expect(await read()).toEqual({ isError: true, text: `${READ_FAILURES["rate-limited"]} Review asked to wait 120 seconds.` });
+  });
+
+  it("a 429 with a small number of seconds: rate limited, with that wait", async () => {
+    mockFetch(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": " 30 " } }));
+    expect(await read()).toEqual({ isError: true, text: `${READ_FAILURES["rate-limited"]} Review asked to wait 30 seconds.` });
+  });
+
+  it.each(["soon", "Wed, 21 Oct 2026 07:28:00 GMT", "99999", "3601", "-5", "1.5", "5, 6", "0x10"])(
+    "a 429 with Retry-After %j, not a small number: no wait",
+    async (header) => {
+      mockFetch(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": header } }));
+      expect(await read()).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
+    },
+  );
+
+  it.each([
+    ["a 503", () => json({ error: "temporarily unavailable" }, { status: 503 })],
+    ["a 400 with its own wording", () => json({ error: "something the server says" }, { status: 400 })],
+    ["a body that is not JSON", () => new Response("{not json", { status: 200 })],
+  ])("%s: service error, none of the server's words", async (_name, answer) => {
+    mockFetch(answer);
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES.service });
+  });
+
+  it("an HTTP redirect: service error", async () => {
+    mockFetch(() => new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } }));
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES.service });
+  });
+
+  it("no network: no connection, not the raw error", async () => {
     mockFetch(() => {
       throw new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND review.spacedock.md") });
     });
-    expect(await read()).toEqual({
-      isError: true,
-      text: "Could not read the review: Spacedock Review could not be reached. Check the connection and try again.",
-    });
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES["no-connection"] });
+  });
+
+  it("every fixed text names no server, header or credential", () => {
+    for (const text of Object.values(READ_FAILURES)) expect(text).toMatch(/^Could not read the review: [^{}$]+$/);
+  });
+});
+
+/** JSON whose letters, digits and underscores are all written as \u escapes: it decodes to `value`. */
+const escapedJson = (value: unknown) =>
+  JSON.stringify(value).replace(/[A-Za-z0-9_]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+describe("spacedock_review_read: a held session cookie never comes back in an error", () => {
+  const COOKIE = "ck_SYNTHETICSECRET";
+
+  /** Enters once, so the cookie is held, then answers every later request with `fail`. */
+  async function readAfterHeldSession(fail: () => Response): Promise<ToolResult> {
+    const tool = await readTool();
+    const calls = mockFetch((_call, i) => (i === 0 ? json(enterAnswer(), { cookies: [roomCookie(COOKIE)] }) : fail()));
+    await tool.execute({ url: SHARE }, { agent: { id: "a1" } } as never);
+    const failed = (await tool.execute({ url: SHARE }, { agent: { id: "a1" } } as never)) as ToolResult;
+    // The second read really sent the held cookie, so a server could echo it.
+    expect(calls[calls.length - 1].headers.cookie).toContain(COOKIE);
+    return failed;
+  }
+
+  it("a 429 whose Retry-After echoes the cookie", async () => {
+    const failed = await readAfterHeldSession(() =>
+      json({ error: "slow down" }, { status: 429, headers: { "retry-after": `5 relay_room_session=${COOKIE}` } }),
+    );
+    expect(failed).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
+    expect(failed.text).not.toContain(COOKIE);
+  });
+
+  it.each([400, 403, 429, 500])("a %i whose JSON error carries the cookie escaped", async (status) => {
+    const failed = await readAfterHeldSession(
+      () => new Response(escapedJson({ error: `bad session relay_room_session=${COOKIE}` }), { status }),
+    );
+    expect(failed.isError).toBe(true);
+    expect(failed.text).not.toContain(COOKIE);
+    expect(failed.text).not.toContain("relay_room_session");
+  });
+});
+
+describe("relay: the panel's errors drop the same two leaks", () => {
+  const COOKIE = "ck_SYNTHETICSECRET";
+
+  async function openTwice(fail: () => Response): Promise<string> {
+    vi.resetModules();
+    const relay = await import("../server/relay");
+    mockFetch((_call, i) => (i === 0 ? json(enterAnswer(), { cookies: [roomCookie(COOKIE)] }) : fail()));
+    await relay.openReview(SHARE);
+    return relay.openReview(SHARE).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+  }
+
+  it("a Retry-After that is not a number is left out of the message", async () => {
+    const message = await openTwice(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": `soon ${COOKIE}` } }));
+    expect(message).toBe("Review refused a new session: slow down");
+  });
+
+  it("a Retry-After of a small number of seconds is kept", async () => {
+    const message = await openTwice(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": "5" } }));
+    expect(message).toBe("Review refused a new session: slow down (retry in 5s)");
+  });
+
+  it("a JSON-escaped cookie is redacted once decoded", async () => {
+    const message = await openTwice(() => new Response(escapedJson({ error: `bad session ${COOKIE}` }), { status: 400 }));
+    expect(message).toBe("Could not open the review: bad session [redacted]");
+  });
+
+  it.each([
+    ["5", 5],
+    [" 0 ", 0],
+    ["3600", 3600],
+    ["3601", null],
+    ["99999", null],
+    ["soon", null],
+    ["1.5", null],
+    ["-1", null],
+    ["", null],
+    [null, null],
+  ])("retryAfterSeconds(%j) is %j", async (header, seconds) => {
+    const { retryAfterSeconds } = await import("../server/relay");
+    expect(retryAfterSeconds(header)).toBe(seconds);
   });
 });
 

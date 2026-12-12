@@ -189,10 +189,33 @@ export function reviewRead(snapshot: ReviewSnapshot): ReviewRead {
   };
 }
 
-/** The message a failed read returns: Review's own wording for a refusal, or a plain line for anything else. */
-function readFailure(error: unknown): string {
-  if (error instanceof ReviewError) return `Could not read the review: ${error.message}`;
-  return "Could not read the review: Spacedock Review could not be reached. Check the connection and try again.";
+/**
+ * The fixed text a failed read returns for each kind of failure. Nothing a server answered (a body, a status
+ * text, a header) and no error message reaches the agent: those can carry the session cookie.
+ */
+export const READ_FAILURES = {
+  "bad-link": "Could not read the review: the link is not a Spacedock Review share link, or it leads to no review.",
+  "unknown-server":
+    "Could not read the review: the link is not on a Spacedock Review service this computer knows. Only " +
+    "review.spacedock.md links, or links on a server this computer is paired with, can be read.",
+  "revoked-or-expired":
+    "Could not read the review: the link has been withdrawn or has expired, or reviews on it are closed.",
+  "rate-limited": "Could not read the review: Spacedock Review is refusing requests for now. Try again later.",
+  service: "Could not read the review: Spacedock Review answered with an error. Try again later.",
+  "no-connection": "Could not read the review: Spacedock Review could not be reached. Check the connection and try again.",
+} as const;
+
+/** The message a failed read returns: the fixed text for its kind, and for a rate limit a checked wait. */
+export function readFailure(error: unknown): string {
+  if (error instanceof ReviewError) {
+    if (error.kind === "rate-limited" && error.retryAfterSeconds !== null) {
+      return `${READ_FAILURES["rate-limited"]} Review asked to wait ${error.retryAfterSeconds} seconds.`;
+    }
+    return READ_FAILURES[error.kind];
+  }
+  // A body that is not JSON is the service's fault; anything else stopped the request on the way.
+  if (error instanceof SyntaxError) return READ_FAILURES.service;
+  return READ_FAILURES["no-connection"];
 }
 
 export const readReviewTool = defineAgentTool({

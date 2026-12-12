@@ -7,7 +7,7 @@ import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/prom
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isBlankQuote, MAX_QUOTE_LENGTH, QUOTE_TOO_LONG, type ReviewComment, type ReviewSnapshot } from "../shared/review";
-import { hasShareShape, isShareUrl, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
+import { hasShareShape, isShareUrl, type LinkRefusal, linkRefusalIn, notReviewOriginMessage, refusalMessage } from "../shared/review";
 import { names, type OkStatusOf, PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
 
 /**
@@ -107,7 +107,33 @@ async function saveSessions(): Promise<void> {
   await chmod(file, 0o600);
 }
 
-export class ReviewError extends Error {}
+/**
+ * What kind of failure a ReviewError is. An agent tool tells its caller only the kind, in fixed words, never
+ * the message, which can carry what a server answered.
+ */
+export type ReviewErrorKind = "bad-link" | "unknown-server" | "revoked-or-expired" | "rate-limited" | "service";
+
+export class ReviewError extends Error {
+  constructor(
+    message: string,
+    readonly kind: ReviewErrorKind = "service",
+    /** For a rate limit: the wait Review asked for, in whole seconds, when it gave a small plain number. */
+    readonly retryAfterSeconds: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+/** The longest Retry-After, in seconds, that is passed on. A longer or other value is left out. */
+const MAX_RETRY_AFTER_SECONDS = 3600;
+
+/** A Retry-After header as whole seconds, or null unless it is a small plain number. */
+export function retryAfterSeconds(header: string | null): number | null {
+  const value = header?.trim() ?? "";
+  if (!/^\d{1,4}$/.test(value)) return null;
+  const seconds = Number(value);
+  return seconds <= MAX_RETRY_AFTER_SECONDS ? seconds : null;
+}
 
 /** A Review request stopped at an HTTP redirect, which the plugin does not follow. */
 class RedirectRefused extends ReviewError {}
@@ -123,8 +149,8 @@ export async function countsNow(url: string): Promise<boolean> {
 /** The share link as given (fragment dropped); refused, before any request, unless it counts now. */
 async function checkedLink(shareUrl: string): Promise<string> {
   const url = shareUrl.trim().replace(/#.*$/, "");
-  if (!hasShareShape(url)) throw new ReviewError("That is not a Spacedock Review share link.");
-  if (!(await countsNow(url))) throw new ReviewError(notReviewOriginMessage(url));
+  if (!hasShareShape(url)) throw new ReviewError("That is not a Spacedock Review share link.", "bad-link");
+  if (!(await countsNow(url))) throw new ReviewError(notReviewOriginMessage(url), "unknown-server");
   return url;
 }
 
@@ -142,17 +168,18 @@ export function redact(text: string, secrets: ReadonlyArray<string | undefined>)
 
 /**
  * A short reason for a refused request. A server or proxy can echo the request back, so every
- * credential the request carried is passed as `secrets` and removed before the text is used.
+ * credential the request carried is passed as `secrets` and removed before the text is used: from the raw
+ * text, and again from the JSON `error` field once decoded, where an escaped credential becomes plain.
  */
 export async function errorText(response: Response, secrets: ReadonlyArray<string | undefined> = []): Promise<string> {
-  const text = redact(await response.text().catch(() => ""), secrets);
+  const raw = await response.text().catch(() => "");
   try {
-    const body = JSON.parse(text) as { error?: unknown; code?: unknown };
-    if (typeof body.error === "string") return body.error;
+    const body = JSON.parse(raw) as { error?: unknown; code?: unknown };
+    if (typeof body.error === "string") return redact(body.error, secrets);
   } catch {
     // Not JSON; fall through.
   }
-  return text.slice(0, 200) || redact(response.statusText, secrets);
+  return redact(raw, secrets).slice(0, 200) || redact(response.statusText, secrets);
 }
 
 /** The credentials a Room request carries: the cookie, its value alone, and the CSRF token. */
@@ -217,14 +244,17 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
       },
       body: JSON.stringify({ action: "enter" }),
     });
+    // Only a small plain number of seconds is read; anything else in the header is left out.
+    const wait = retryAfterSeconds(response.headers.get("retry-after"));
     if (!response.ok) {
       const refusal = linkRefusalIn(response.status, await response.clone().text().catch(() => ""));
-      if (refusal) throw new ReviewError(refusalMessage(refusal));
+      if (refusal) throw new ReviewError(refusalMessage(refusal), refusalKind(refusal), refusal.stop ? null : wait);
     }
     if (response.status === 429) {
-      const wait = response.headers.get("retry-after");
       throw new ReviewError(
-        `Review refused a new session: ${await errorText(response, sessionSecrets(sent))}${wait ? ` (retry in ${wait}s)` : ""}`,
+        `Review refused a new session: ${await errorText(response, sessionSecrets(sent))}${wait !== null ? ` (retry in ${wait}s)` : ""}`,
+        "rate-limited",
+        wait,
       );
     }
     if (!response.ok) {
@@ -247,6 +277,13 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
     return { answer, link, origin };
   }
   throw new ReviewError("Review redirected more than once.");
+}
+
+/** The kind of a link refusal: a limit that passes, a link that leads to no review, or one closed for good. */
+function refusalKind(refusal: LinkRefusal): ReviewErrorKind {
+  if (!refusal.stop) return "rate-limited";
+  if (refusal.label === "Link not found") return "bad-link";
+  return "revoked-or-expired";
 }
 
 async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {

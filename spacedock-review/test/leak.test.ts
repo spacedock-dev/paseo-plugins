@@ -40,7 +40,19 @@ const echo = (call: Call) =>
     .map(([k, v]) => `${k}: ${v}`)
     .join("\n")}\n${typeof call.body === "string" ? call.body : JSON.stringify(call.body ?? "")}`;
 
-type Mode = "reject" | "echo-text" | "echo-json" | "malformed-json" | "echo-429" | "echo-status-text";
+/** JSON whose letters, digits and underscores are all written as \u escapes: it decodes to `value`. */
+const escapedJson = (value: unknown) =>
+  JSON.stringify(value).replace(/[A-Za-z0-9_]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+type Mode =
+  | "reject"
+  | "echo-text"
+  | "echo-json"
+  | "escaped-json"
+  | "malformed-json"
+  | "echo-429"
+  | "echo-retry-after"
+  | "echo-status-text";
 
 function failing(mode: Mode, call: Call): Response | Promise<Response> {
   switch (mode) {
@@ -50,16 +62,29 @@ function failing(mode: Mode, call: Call): Response | Promise<Response> {
       return new Response(echo(call), { status: 400 });
     case "echo-json":
       return json({ error: `refused: ${echo(call)}` }, { status: 403 });
+    case "escaped-json":
+      return new Response(escapedJson({ error: `refused: ${echo(call)}` }), { status: 400 });
     case "malformed-json":
       return new Response(`{"oops": ${JSON.stringify(echo(call))}`, { status: 200 });
     case "echo-429":
       return json({ error: echo(call) }, { status: 429, headers: { "retry-after": "5" } });
+    case "echo-retry-after":
+      return new Response("", { status: 429, headers: { "retry-after": echo(call).replace(/\n/g, " ").slice(0, 400) } });
     case "echo-status-text":
       return new Response("", { status: 502, statusText: echo(call).replace(/\n/g, " ").slice(0, 400) });
   }
 }
 
-const MODES: Mode[] = ["reject", "echo-text", "echo-json", "malformed-json", "echo-429", "echo-status-text"];
+const MODES: Mode[] = [
+  "reject",
+  "echo-text",
+  "echo-json",
+  "escaped-json",
+  "malformed-json",
+  "echo-429",
+  "echo-retry-after",
+  "echo-status-text",
+];
 
 /** A Room enter that succeeds and hands out the fake cookie and CSRF token. */
 const goodEnter = () =>
