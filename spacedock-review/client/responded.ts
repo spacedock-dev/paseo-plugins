@@ -7,8 +7,20 @@ export const SENT_LABEL = "Sent to agent";
 export const RESPOND_FAILED =
   "Could not tell the agent you responded. Check the connection and press I've responded again.";
 
+/** How the host client starts an error a retry cannot fix: the host itself must be updated. */
+export const HOST_UPDATE_PREFIX = "Update the Paseo host";
+
+/** The toast for a failed send: the host's own words when it must be updated, else the generic text. */
+export function respondFailedMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return message.startsWith(HOST_UPDATE_PREFIX) ? message : RESPOND_FAILED;
+}
+
 /** Longer than the host's own 150 s send timeout, so a send that never settles still ends. */
 export const SEND_GIVE_UP_MS = 160_000;
+
+/** Every label the button shows, so it can keep the width of the longest and the row does not reflow. */
+export const RESPOND_LABELS = [RESPONDED_LABEL, SENDING_LABEL, SENT_LABEL] as const;
 
 export type RespondState = "idle" | "sending" | "sent";
 
@@ -63,9 +75,9 @@ export function createResponder(deps: {
       });
       try {
         await Promise.race([deps.send(text, { activeTurnBehavior: "queue", messageId: id }), giveUp]);
-      } catch {
+      } catch (error) {
         set("idle");
-        deps.onError(RESPOND_FAILED);
+        deps.onError(respondFailedMessage(error));
         return false;
       } finally {
         clearTimeout(timer);

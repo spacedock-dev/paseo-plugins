@@ -2,7 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createResponder,
+  HOST_UPDATE_PREFIX,
   RESPOND_FAILED,
+  RESPOND_LABELS,
+  respondFailedMessage,
   RESPONDED_LABEL,
   type RespondState,
   respondButton,
@@ -43,32 +46,53 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 afterEach(() => void vi.useRealTimers());
 
+const TAIL = "Please read my decision and comments on that link.";
+
 describe("the fixed message", () => {
   // B1, B6
   it("names the title and share link and starts with a plain word", () => {
     const text = respondedMessage("Demo plan", SHARE);
-    expect(text).toBe(
-      `I've responded on Spacedock Review to "Demo plan" (${SHARE}). Please read my decision and comments on that link.`,
-    );
+    expect(text).toBe(`I've responded on Spacedock Review to "Demo plan" (${SHARE}). ${TAIL}`);
     expect(text.startsWith(RESPONDED_PREFIX)).toBe(true);
     expect(text).toMatch(/^[A-Za-z]/);
   });
 
-  // B6: no title can make it a command or break it up
-  it.each(["/sh rm demo", "! demo", "/demo", "Line one\nline two", "  `demo` *x* [y](z) <b> @someone 計畫  "])(
-    "keeps the title %j quoted on one line, after the prefix",
-    (title) => {
-      const text = respondedMessage(title, SHARE);
-      expect(text.startsWith(`${RESPONDED_PREFIX} "`)).toBe(true);
-      expect(text).not.toMatch(/^(!|\/)/);
-      expect(text).not.toContain("\n");
-      expect(text).toContain(`(${SHARE})`);
-      expect(text).toContain(title.replace(/\s+/g, " ").trim());
-    },
-  );
+  // B1, B6 (T5, T6): the exact text for every title input; no title can make it a command or break it up
+  const LONG_TITLE = `Demo ${"t".repeat(195)}`;
+  const LONG_QUESTION = `Demo question ${"q".repeat(485)}?`;
+  it.each([
+    ["a shell run", "/sh rm demo", "/sh rm demo"],
+    ["a bang", "! demo", "! demo"],
+    ["a slash command", "/demo", "/demo"],
+    ["a newline", "Line one\nline two", "Line one line two"],
+    ["markdown, tags, a mention and CJK", "  `demo` *x* [y](z) <b> @someone 計畫  ", "`demo` *x* [y](z) <b> @someone 計畫"],
+    ["quotes", 'Demo "quoted" \'plan\'', 'Demo "quoted" \'plan\''],
+    ["an emoji and RTL text", "Demo 🚀 خطة", "Demo 🚀 خطة"],
+    ["tabs and runs of spaces", "Demo\t\tplan   two", "Demo plan two"],
+    ["the maximum title (200)", LONG_TITLE, LONG_TITLE],
+    ["the maximum question (500)", LONG_QUESTION, LONG_QUESTION],
+    ["only spaces", "  \n ", "Spacedock Review"],
+    ["nothing", "", "Spacedock Review"],
+  ])("with %s it sends the exact text, quoted on one line after the prefix", (_name, title, quoted) => {
+    const text = respondedMessage(title, SHARE);
+    expect(text).toBe(`I've responded on Spacedock Review to "${quoted}" (${SHARE}). ${TAIL}`);
+    expect(text).not.toMatch(/^(!|\/)/);
+    expect(text).not.toContain("\n");
+  });
 
-  it("still names the review when the title is blank", () => {
-    expect(respondedMessage("  \n ", SHARE)).toContain('"Spacedock Review"');
+  // Revision: a v1 card's press and a v2 card's press for the same link say which version was answered
+  it("names the card's version when it has one", () => {
+    const v1 = respondedMessage("Demo plan", SHARE, 1);
+    const v2 = respondedMessage("Demo plan", SHARE, 2);
+    expect(v1).toBe(`I've responded on Spacedock Review to "Demo plan" (version 1) (${SHARE}). ${TAIL}`);
+    expect(v2).toBe(`I've responded on Spacedock Review to "Demo plan" (version 2) (${SHARE}). ${TAIL}`);
+    expect(v1).not.toBe(v2);
+  });
+
+  it.each([null, undefined, 0, -1, 1.5, Number.NaN])("leaves the version out when it is %s", (version) => {
+    expect(respondedMessage("Demo plan", SHARE, version)).toBe(
+      `I've responded on Spacedock Review to "Demo plan" (${SHARE}). ${TAIL}`,
+    );
   });
 });
 
@@ -78,6 +102,13 @@ describe("the button's look", () => {
     expect(respondButton("idle")).toEqual({ label: RESPONDED_LABEL, icon: "Send", disabled: false });
     expect(respondButton("sending")).toEqual({ label: SENDING_LABEL, icon: "Send", disabled: true });
     expect(respondButton("sent")).toEqual({ label: SENT_LABEL, icon: "Check", disabled: false });
+  });
+
+  // B7: the button is sized by every label it can show
+  it("lists every label the button shows", () => {
+    expect([...RESPOND_LABELS].sort()).toEqual(
+      [...new Set((["idle", "sending", "sent"] as const).map((state) => respondButton(state).label))].sort(),
+    );
   });
 
   // B7: no state makes the label much wider than the idle one, so the row does not re-wrap on a press
@@ -145,6 +176,31 @@ describe("createResponder", () => {
     expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-1"]);
     expect(states).toEqual(["sending", "idle", "sending", "sent"]);
     expect(errors).toHaveLength(1);
+  });
+
+  // B4: a host that must be updated says so in its own words; a retry would not help
+  it("shows the host's own message when the host must be updated", async () => {
+    const upgrade = "Update the Paseo host to queue a message behind a running turn without an agent sender.";
+    const { send, settle } = manualSend();
+    const { responder, errors } = setup(send);
+    const pressed = responder.press("t");
+    settle[0].reject(new Error(upgrade));
+    await expect(pressed).resolves.toBe(false);
+    expect(errors).toEqual([upgrade]);
+    expect(responder.state()).toBe("idle");
+  });
+
+  it.each([
+    ["an upgrade Error", new Error(`${HOST_UPDATE_PREFIX} to demo.`), `${HOST_UPDATE_PREFIX} to demo.`],
+    ["an upgrade string", `${HOST_UPDATE_PREFIX} to demo.`, `${HOST_UPDATE_PREFIX} to demo.`],
+    ["an offline Error", new Error("offline"), RESPOND_FAILED],
+    ["an unknown agent", new Error("Agent not found: demo"), RESPOND_FAILED],
+    ["a timeout", new Error("timed out"), RESPOND_FAILED],
+    ["an upgrade word later in the text", new Error(`Demo: ${HOST_UPDATE_PREFIX}`), RESPOND_FAILED],
+    ["a non-Error object", { message: `${HOST_UPDATE_PREFIX} to demo.` }, RESPOND_FAILED],
+    ["undefined", undefined, RESPOND_FAILED],
+  ])("the toast for %s", (_name, error, toast) => {
+    expect(respondFailedMessage(error)).toBe(toast);
   });
 
   // B4

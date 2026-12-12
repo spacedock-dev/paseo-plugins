@@ -4,7 +4,9 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COPY_FAILED, LINK_COPIED } from "../client/copy-link";
-import { RESPOND_FAILED } from "../client/responded";
+import { RESPOND_FAILED, type RespondState, respondButton } from "../client/responded";
+
+const respondButtonLabel = (state: string) => respondButton(state as RespondState).label;
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -155,7 +157,7 @@ describe("I've responded on the chat card", () => {
     const [agentId, text, options] = calls.sent[0];
     expect(agentId).toBe("a1");
     expect(text).toBe(
-      `I've responded on Spacedock Review to "Demo question?" (${SHARE}). Please read my decision and comments on that link.`,
+      `I've responded on Spacedock Review to "Demo question?" (version 1) (${SHARE}). Please read my decision and comments on that link.`,
     );
     expect(options).toEqual({ activeTurnBehavior: "queue", messageId: expect.any(String) });
     expect(options).not.toHaveProperty("sourceAgentId");
@@ -189,11 +191,36 @@ describe("I've responded on the chat card", () => {
     expect(a).not.toBe(b);
   });
 
-  // B1: the title falls back as the card's own title does
-  it("names the question or document when the card has no title", async () => {
-    respondedOf(card({ title: null as never, question: null as never })).press();
+  // B1 (T1-T6): the title falls back as the card's own title does; the exact text for each input
+  const LONG_TITLE = `Demo ${"t".repeat(195)}`;
+  const LONG_QUESTION = `Demo question ${"q".repeat(485)}?`;
+  it.each([
+    ["a title", { title: "Demo plan" }, "Demo plan"],
+    ["only a question", { title: null, documentName: null, question: "Ship the demo?" }, "Ship the demo?"],
+    ["only a document name", { title: null, question: null, documentName: "demo.md" }, "demo.md"],
+    ["everything absent", { title: null, question: null, documentName: null }, "Spacedock Review"],
+    ["special characters", { title: '/sh `demo` *x* [y](z) <b> "q" @someone 計畫 🚀\nnext' }, '/sh `demo` *x* [y](z) <b> "q" @someone 計畫 🚀 next'],
+    ["the maximum title (200)", { title: LONG_TITLE }, LONG_TITLE],
+    ["the maximum question (500), no title", { title: null, question: LONG_QUESTION }, LONG_QUESTION],
+  ] as [string, Record<string, unknown>, string][])("with %s it sends the exact text", async (_name, data, quoted) => {
+    respondedOf(card(data as Partial<typeof DEMO>)).press();
     await flush();
-    expect(calls.sent[0][1]).toContain('"demo.md"');
+    expect(calls.sent.map(([, text]) => text)).toEqual([
+      `I've responded on Spacedock Review to "${quoted}" (version 1) (${SHARE}). Please read my decision and comments on that link.`,
+    ]);
+  });
+
+  // Revision: a v1 card and a v2 card for the same link send different text; a card with no version names none
+  it("names the pressed card's version", async () => {
+    respondedOf(card({ version: 1 })).press();
+    respondedOf(card({ version: 2 })).press();
+    respondedOf(card({ version: null as never })).press();
+    await flush();
+    expect(calls.sent.map(([, text]) => text)).toEqual([
+      `I've responded on Spacedock Review to "Demo question?" (version 1) (${SHARE}). Please read my decision and comments on that link.`,
+      `I've responded on Spacedock Review to "Demo question?" (version 2) (${SHARE}). Please read my decision and comments on that link.`,
+      `I've responded on Spacedock Review to "Demo question?" (${SHARE}). Please read my decision and comments on that link.`,
+    ]);
   });
 
   // B2: the look follows the state; Pressable is disabled while sending
@@ -211,6 +238,15 @@ describe("I've responded on the chat card", () => {
     await flush();
     expect(calls.errors).toEqual([[RESPOND_FAILED]]);
     expect(calls.shown).toEqual([]);
+  });
+
+  // B4: a host that must be updated: the toast is the host's own message, since a retry cannot help
+  it("a send the host refuses until it is updated shows the host's message", async () => {
+    const upgrade = "Update the Paseo host to queue a message behind a running turn without an agent sender.";
+    spies.send = () => Promise.reject(new Error(upgrade));
+    respondedOf(card()).press();
+    await flush();
+    expect(calls.errors).toEqual([[upgrade]]);
   });
 
   // B5: decided cards and cards with comments still offer it, as do cards with no details
@@ -249,5 +285,33 @@ describe("I've responded on the chat card", () => {
       expect(el.props).not.toHaveProperty("width");
       expect(el.props).not.toHaveProperty("minWidth");
     }
+  });
+
+  // B7: the button keeps the width of its longest label in every state, so the row does not reflow
+  it.each(["idle", "sending", "sent"])("I've responded is sized by all its labels when %s", (state) => {
+    spies.respondState = state;
+    const responded = all(card()).find((el) => el.props.label === respondButtonLabel(state));
+    expect(responded!.props.sizeLabels).toEqual(["I've responded", "Sending…", "Sent to agent"]);
+    const others = all(card()).filter((el) => typeof el.props.label === "string" && el.props.label !== responded!.props.label);
+    expect(others).toHaveLength(3);
+    for (const other of others) expect(other.props.sizeLabels).toBeUndefined();
+  });
+
+  // B7: the shared Button lays every size label out hidden under the shown one, with no height
+  it("Button keeps its size labels hidden, with no height, under the shown label", async () => {
+    const { Button, lookOf } = await import("../client/ui");
+    const look = lookOf(theme as never);
+    const texts = (node: ReactNode) => all(node).filter((el) => el.type === "Text");
+    const sized = Button({ look, label: "Sending…", sizeLabels: ["I've responded", "Sending…", "Sent to agent"], onPress: () => {} });
+    const [shown, ...hidden] = texts(sized);
+    expect(shown.props.children).toBe("Sending…");
+    expect(shown.props.style).not.toHaveProperty("height");
+    expect(hidden.map((el) => el.props.children)).toEqual(["I've responded", "Sending…", "Sent to agent"]);
+    for (const el of hidden) {
+      expect(el.props.style).toMatchObject({ height: 0, opacity: 0, overflow: "hidden", fontSize: 13 });
+      expect(el.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" });
+    }
+    const plain = Button({ look, label: "Copy link", onPress: () => {} });
+    expect(texts(plain).map((el) => el.props.children)).toEqual(["Copy link"]);
   });
 });

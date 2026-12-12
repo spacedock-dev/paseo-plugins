@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { reviewCardSchema } from "../shared/review";
 import { respondedMessage } from "../shared/responded";
 import { copyShareLink } from "./copy-link";
-import { createResponder, type RespondState, respondButton } from "./responded";
+import { createResponder, RESPOND_LABELS, type RespondState, respondButton } from "./responded";
 import { useOpenReview } from "./review-card";
 import { Button, lookOf, Mark, Pill, SPACE } from "./ui";
 
@@ -111,7 +111,8 @@ export function ReviewCard({
           label={respond.label}
           icon={respond.icon}
           disabled={respond.disabled}
-          onPress={() => void responder.press(respondedMessage(title, d.shareUrl))}
+          sizeLabels={RESPOND_LABELS}
+          onPress={() => void responder.press(respondedMessage(title, d.shareUrl, d.version))}
         />
       </View>
     </View>

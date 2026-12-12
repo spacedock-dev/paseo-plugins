@@ -146,11 +146,18 @@ export function Button(props: {
   icon?: string;
   primary?: boolean;
   disabled?: boolean;
+  /**
+   * Every label this button can show. Each is laid out hidden, with no height, under the shown one,
+   * so the button keeps the width of the longest at any text size and its row does not reflow.
+   */
+  sizeLabels?: readonly string[];
   onPress(): void;
 }) {
   const { brand, theme } = props.look;
   const c = theme.colors;
   const fg = props.primary ? brand.onAccent : c.foreground;
+  const labelStyle = { color: fg, fontSize: 13, fontWeight: props.primary ? ("700" as const) : ("500" as const) };
+  const label = <Text style={labelStyle}>{props.label}</Text>;
   return (
     <Pressable
       accessibilityRole="button"
@@ -171,7 +178,24 @@ export function Button(props: {
       })}
     >
       {props.icon ? <Icon name={props.icon} size={14} color={fg} /> : null}
-      <Text style={{ color: fg, fontSize: 13, fontWeight: props.primary ? "700" : "500" }}>{props.label}</Text>
+      {props.sizeLabels?.length ? (
+        <View>
+          {label}
+          {props.sizeLabels.map((text) => (
+            <Text
+              key={text}
+              aria-hidden
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{ ...labelStyle, height: 0, opacity: 0, overflow: "hidden" }}
+            >
+              {text}
+            </Text>
+          ))}
+        </View>
+      ) : (
+        label
+      )}
     </Pressable>
   );
 }

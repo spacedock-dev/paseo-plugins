@@ -104,8 +104,23 @@ describe("the instruction", () => {
     expect(line).toMatch(/revoked or expired, say so and do nothing else/);
   });
 
+  // Revision: the message names the card's version; a newer one on the link is reported, not acted on
+  it("says to report a newer version than the one the message names and not act on the older one", () => {
+    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"))!;
+    expect(respondedMessage("Demo", "https://review.spacedock.md/r/demo", 2)).toContain("(version 2)");
+    expect(line).toMatch(/If the review has a newer version than the one named, say so and do not act on the older one/);
+  });
+
+  // With no CLI or no shell, the agent has no read path: it says so and asks the person
+  it("says what to do without subspace-relay-client or a shell", () => {
+    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"))!;
+    expect(line).toMatch(
+      /Without `subspace-relay-client` on PATH or a shell, say you cannot read the review from here and ask them to paste or summarize their decision\./,
+    );
+  });
+
   it("is short and generic", () => {
-    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2600);
+    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2800);
     expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/\/home\/|\/Users\/|localhost|127\.0\.0\.1/);
   });
 });

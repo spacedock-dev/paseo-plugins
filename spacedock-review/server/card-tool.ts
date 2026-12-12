@@ -35,8 +35,10 @@ export const REVIEW_CARD_INSTRUCTIONS = [
   `When the person's message starts with "${RESPONDED_PREFIX}", they pressed I've responded on a card: ` +
     "read the comments and decision for that share link (the one in the message, not another review in " +
     "this chat) with `subspace-relay-client feedback <link>`, then tell them what you found. Act only on " +
-    "a decision marked binding: yes; with no binding decision, report the comments and wait. If the read " +
-    "fails or the link is revoked or expired, say so and do nothing else.",
+    "a decision marked binding: yes; with no binding decision, report the comments and wait. If the review " +
+    "has a newer version than the one named, say so and do not act on the older one. If the read fails or " +
+    "the link is revoked or expired, say so and do nothing else. Without `subspace-relay-client` on PATH " +
+    "or a shell, say you cannot read the review from here and ask them to paste or summarize their decision.",
   "If your tools are deferred (listed by name only), load it by name first (it may carry a prefix, such " +
     "as `mcp__paseo__spacedock_review_show`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
