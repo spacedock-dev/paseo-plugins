@@ -37,7 +37,7 @@ You read and comment as a guest reviewer. The plugin pairs this computer with yo
 
   ![Review, light, narrow](design/v0.2/review-light-narrow.png)
 
-- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified). On a phone the composer sits right above the keyboard while you type, and a long comment scrolls inside its field.
+- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified). On a phone the composer sits right above the keyboard while you type; with the keyboard up a long comment scrolls inside its field, and a composer taller than the room left scrolls as a whole.
 
   ![Comment, light, narrow](design/v0.2/comment-light-narrow.png)
 

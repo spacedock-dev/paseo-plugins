@@ -59,8 +59,13 @@ vi.mock("react", async (importOriginal) => ({
 const device = vi.hoisted(() => ({
   os: "web",
   statusBar: 0,
+  screen: { width: 390, height: 800 },
   listeners: new Map<string, Set<(event: unknown) => void>>(),
   removed: 0,
+  /** The keyboard React Native last announced; its Keyboard.metrics() and isVisible() read only the did-show and did-hide events. */
+  shown: null as { endCoordinates: { screenX: number; screenY: number; width: number; height: number } } | null,
+  /** Callbacks waiting for the next frame. */
+  frames: [] as ((time: number) => void)[],
 }));
 vi.mock("react-native", () => ({
   Keyboard: {
@@ -74,7 +79,10 @@ vi.mock("react-native", () => ({
         },
       };
     },
+    isVisible: () => device.shown !== null,
+    metrics: () => device.shown?.endCoordinates,
   },
+  Dimensions: { get: () => device.screen },
   Platform: {
     get OS() {
       return device.os;
@@ -245,6 +253,12 @@ beforeEach(() => {
   device.statusBar = 0;
   device.listeners.clear();
   device.removed = 0;
+  device.shown = null;
+  device.frames = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => device.frames.push(callback));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    device.frames[id - 1] = () => {};
+  });
 });
 
 describe("each passage shows its comments under it, without selecting it", () => {
@@ -527,11 +541,20 @@ describe("a refresh that changes other passages' comments schedules no scroll", 
 describe("on a phone the composer sits right above the keyboard", () => {
   const document = "Alpha is here.\n\nBeta is here.\n";
 
-  /** Fires a keyboard event as React Native sends it to every listener of that name. */
-  const fire = (name: string, keyboard: { screenY: number; height: number } = { screenY: 0, height: 0 }) => {
-    for (const listener of device.listeners.get(name) ?? []) {
-      listener({ endCoordinates: { screenX: 0, width: 390, ...keyboard }, duration: 250, easing: "keyboard" });
-    }
+  /** Runs what waits for the next frame. */
+  const nextFrame = () => {
+    for (const callback of device.frames.splice(0)) callback(16);
+  };
+  /**
+   * Fires a keyboard event as React Native sends it: its own Keyboard state first, then every listener of
+   * that name; then the next frame passes, unless `frame` is false.
+   */
+  const fire = (name: string, keyboard = { screenY: 0, height: 0 }, frame = true) => {
+    const event = { endCoordinates: { screenX: 0, width: 390, ...keyboard }, duration: 250, easing: "keyboard" };
+    if (name === "keyboardDidShow") device.shown = event;
+    if (name === "keyboardDidHide") device.shown = null;
+    for (const listener of device.listeners.get(name) ?? []) listener(event);
+    if (frame) nextFrame();
   };
   /** The panel's frame as measureInWindow gives it: from `y`, `height` high. */
   const placePanel = (tree: El, frame: { y: number; height: number }) => {
@@ -607,13 +630,38 @@ describe("on a phone the composer sits right above the keyboard", () => {
         layoutPanel(tree);
       };
       if (layoutFirst) resized();
-      fire("keyboardDidShow", ANDROID_KEYBOARD);
-      if (!layoutFirst) {
-        // Between the two the panel is padded for a moment, until the layout says the window shrank.
-        expect(inset(render(true))).toBe(300);
-        resized();
-      }
+      // Before the frame after the event, the panel's last measure dates from before the keyboard.
+      fire("keyboardDidShow", ANDROID_KEYBOARD, false);
       expect(inset(render(true))).toBe(0);
+      if (!layoutFirst) {
+        resized();
+        expect(inset(render(true))).toBe(0);
+      }
+      nextFrame();
+      expect(inset(render(true))).toBe(0);
+    });
+
+    it("window panned for the keyboard (adjustPan): measured after the pan, the panel ends at the keyboard; nothing is added", () => {
+      const tree = openOnBeta("android", EDGE_PANEL, 24);
+      layoutPanel(tree);
+      fire("keyboardDidShow", ANDROID_KEYBOARD, false);
+      // The pan lifts the whole window by the keyboard's height; no layout event comes with it.
+      placePanel(tree, { y: 32 - 300, height: 744 });
+      nextFrame();
+      expect(inset(render(true))).toBe(0);
+    });
+
+    it("a panel laid out with the keyboard already up (it never heard the show event) reads the keyboard React Native last announced", () => {
+      device.os = "android";
+      device.statusBar = 24;
+      device.shown = { endCoordinates: { screenX: 0, width: 390, ...ANDROID_KEYBOARD } };
+      current = snapshotOf(document, []);
+      rowOf(render(true), "Beta").tap();
+      let tree = render(true);
+      placePanel(tree, EDGE_PANEL);
+      layoutPanel(tree);
+      tree = render(true);
+      expect(inset(tree)).toBe(300);
     });
 
     it("a keyboard raised while no composer is open moves nothing; a composer opened then rises at once", () => {
@@ -640,10 +688,11 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(again.props.style).toEqual(first.props.style);
     });
 
-    it("no keyboard event at all (autoFocus raised none): the panel is as it was, the body still autofocused", () => {
+    it("no keyboard event at all (autoFocus raised none): the panel and comment field are as they were, the body autofocused", () => {
       const tree = openOnBeta("android", EDGE_PANEL, 24);
       expect(tree.props.style).toEqual({ flex: 1, backgroundColor: "#000000" });
       expect(composer(tree)!.props.autoFocus).toBe(true);
+      expect((composer(tree)!.props.style as object[])[1]).toEqual({ minHeight: 84 });
     });
 
     it("a table passage (row picker, a taller composer) rises the same", () => {
@@ -660,11 +709,30 @@ describe("on a phone the composer sits right above the keyboard", () => {
   });
 
   describe("a long comment, or the Quote or as field, stays above the keyboard", () => {
-    it("on a phone the comment field stops growing at 160 and scrolls inside; Quote keeps its own 160", () => {
-      const tree = openOnBeta("android", EDGE_PANEL, 24);
+    it("with the keyboard up the comment field stops growing at 160 and scrolls inside; Quote keeps its own 160", () => {
+      openOnBeta("android", EDGE_PANEL, 24);
+      fire("keyboardDidShow", ANDROID_KEYBOARD);
+      const tree = render(true);
       expect(styleOf(field(tree, "body"))).toMatchObject({ minHeight: 84, maxHeight: 160 });
       expect(styleOf(field(tree, "quote"))).toMatchObject({ maxHeight: 160 });
       expect(field(tree, "body").props.multiline).toBe(true);
+    });
+
+    it("a composer taller than the room above the keyboard shrinks to it and scrolls: every field and button stays reachable", () => {
+      openOnBeta("android", EDGE_PANEL, 24);
+      fire("keyboardDidShow", ANDROID_KEYBOARD);
+      const tree = render(true);
+      const outer = all(tree).find((el) => el !== tree && el.type === "View" && all(el).includes(composer(tree)!))!;
+      expect(outer.props.style).toMatchObject({ flexShrink: 1 });
+      const scrolls = all(tree).filter((el) => el.type === "ScrollView");
+      expect(scrolls).toHaveLength(2);
+      const fields = scrolls[1];
+      expect(fields.props.keyboardShouldPersistTaps).toBe("handled");
+      expect(fields.props.style).toMatchObject({ flexGrow: 0, flexShrink: 1 });
+      const inside = all(fields);
+      for (const label of ["quote", "body", "as"]) expect(inside).toContain(field(tree, label));
+      expect(inside).toContain(button(tree, "Send"));
+      expect(inside).toContain(button(tree, "Cancel"));
     });
 
     it("a long paste in the comment, and a quote long enough to bring its warning line, keep the padding", () => {
@@ -785,15 +853,34 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(inset(render(true))).toBe(0);
     });
 
-    it("closed and quickly reopened on another passage, a late hide then a show: it settles above the keyboard", () => {
-      openOnBeta("android", EDGE_PANEL, 24);
-      fire("keyboardDidShow", ANDROID_KEYBOARD);
-      (button(render(true), "Cancel").props.onPress as () => void)();
-      rowOf(render(true), "Alpha").tap();
-      fire("keyboardDidHide");
-      expect(inset(render(true))).toBe(0);
-      fire("keyboardDidShow", ANDROID_KEYBOARD);
-      expect(inset(render(true))).toBe(300);
+    describe("closed and quickly reopened on another passage, then the first keyboard's late hide", () => {
+      const reopen = () => {
+        openOnBeta("android", EDGE_PANEL, 24);
+        fire("keyboardDidShow", ANDROID_KEYBOARD);
+        (button(render(true), "Cancel").props.onPress as () => void)();
+        rowOf(render(true), "Alpha").tap();
+        expect(inset(render(true))).toBe(300);
+        fire("keyboardDidHide");
+      };
+
+      it("the reopened composer's keyboard comes back: the padding is kept throughout", () => {
+        reopen();
+        expect(inset(render(true))).toBe(300);
+        fire("keyboardDidShow", ANDROID_KEYBOARD);
+        expect(inset(render(true))).toBe(300);
+      });
+
+      it("no keyboard comes back: the hide applies a moment later", () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          reopen();
+          expect(inset(render(true))).toBe(300);
+          vi.advanceTimersByTime(1000);
+          expect(inset(render(true))).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
     });
 
     it("the panel going away removes every keyboard listener it added", () => {
@@ -830,6 +917,14 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(inset(render(true))).toBe(55);
     });
 
+    it("a floating keyboard, its frame stopping short of the screen's bottom, covers no strip of the panel: no padding", () => {
+      openOnBeta("ios", { y: 0, height: 800 });
+      fire("keyboardWillShow", { screenY: 464, height: 336 });
+      expect(inset(render(true))).toBe(336);
+      fire("keyboardWillChangeFrame", { screenY: 520, height: 160 });
+      expect(inset(render(true))).toBe(0);
+    });
+
     it("a frame change to off screen (the keyboard leaving) leaves no padding", () => {
       openOnBeta("ios", { y: 0, height: 800 });
       fire("keyboardWillShow", { screenY: 464, height: 336 });
@@ -864,6 +959,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(tree.props.style).toEqual({ flex: 1, backgroundColor: "#000000" });
       expect(styleOf(field(tree, "body"))).toMatchObject({ minHeight: 84 });
       expect(styleOf(field(tree, "body"))).not.toHaveProperty("maxHeight");
+      expect(all(tree).filter((el) => el.type === "ScrollView")).toHaveLength(1);
       expect(composer(tree)!.props.autoFocus).toBe(true);
     });
   });

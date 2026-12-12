@@ -490,6 +490,18 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     setFocus(next);
   };
 
+  // On a phone the composer's fields always sit in a ScrollView, so the keyboard coming up changes no
+  // element above the focused field (that would remount it and drop the keyboard), and its buttons take a
+  // tap with the keyboard up.
+  const scrollOnPhone = (fields: ReactNode) =>
+    keyboard.native ? (
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+        {fields}
+      </ScrollView>
+    ) : (
+      fields
+    );
+
   return (
     <View
       {...keyboard.panelProps}
@@ -650,57 +662,69 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
             borderTopColor: c.border,
             backgroundColor: c.surface1,
             paddingVertical: SPACE.lg,
+            // With the keyboard up, a composer taller than the room above it shrinks to that room (the
+            // reading view above gives way first) and its fields scroll inside.
+            ...(keyboard.up ? { flexShrink: 1 } : {}),
           }}
         >
-          <View style={[column, { gap: SPACE.md }]}>
-            {selected.kind === "table" ? (
-              <RowPicker look={look} rows={tableRows(selected)} value={row} onChange={(i) => pickRow(selected, i)} />
-            ) : null}
-            <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
-            <TextInput
-              style={[inputStyle(look), { maxHeight: 160 }]}
-              value={quote}
-              onChangeText={setQuote}
-              multiline
-            />
-            {quoteTooLong ? (
-              <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{QUOTE_TOO_LONG}</Text>
-            ) : notPlaced ? (
-              <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
-            ) : null}
-            <TextInput
-              // On a phone a long comment scrolls inside the field, so the composer keeps its place above
-              // the keyboard; on the web the field still grows as before.
-              style={[inputStyle(look), keyboard.native ? { minHeight: 84, maxHeight: 160 } : { minHeight: 84 }]}
-              value={body}
-              onChangeText={setBody}
-              placeholder="Your comment"
-              placeholderTextColor={c.foregroundMuted}
-              multiline
-              autoFocus
-            />
-            {comment.isError ? (
-              <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{comment.error.message}</Text>
-            ) : null}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
-              <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>as</Text>
+          {scrollOnPhone(
+            <View style={[column, { gap: SPACE.md }]}>
+              {selected.kind === "table" ? (
+                <RowPicker
+                  look={look}
+                  rows={tableRows(selected)}
+                  value={row}
+                  onChange={(i) => pickRow(selected, i)}
+                />
+              ) : null}
+              <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
               <TextInput
-                style={[inputStyle(look), { flex: 1, minWidth: 100, paddingVertical: 7 }]}
-                value={name ?? snapshot.reviewerName}
-                onChangeText={setName}
-                accessibilityLabel="Comment as"
+                style={[inputStyle(look), { maxHeight: 160 }]}
+                value={quote}
+                onChangeText={setQuote}
+                multiline
               />
-              <Button look={look} label="Cancel" onPress={() => setFocus(null)} />
-              <Button
-                look={look}
-                label={comment.isPending ? "Sending…" : "Send"}
-                icon="Send"
-                primary
-                disabled={comment.isPending || !body.trim() || isBlankQuote(sentQuote(selected, quote)) || quoteTooLong}
-                onPress={() => comment.mutate({ key: selected.key, quote: sentQuote(selected, quote) })}
+              {quoteTooLong ? (
+                <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{QUOTE_TOO_LONG}</Text>
+              ) : notPlaced ? (
+                <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
+              ) : null}
+              <TextInput
+                // With a phone's keyboard up a long comment scrolls inside the field, so the composer keeps
+                // its place above the keyboard; without one (and on the web) the field grows as before.
+                style={[inputStyle(look), keyboard.up ? { minHeight: 84, maxHeight: 160 } : { minHeight: 84 }]}
+                value={body}
+                onChangeText={setBody}
+                placeholder="Your comment"
+                placeholderTextColor={c.foregroundMuted}
+                multiline
+                autoFocus
               />
+              {comment.isError ? (
+                <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{comment.error.message}</Text>
+              ) : null}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+                <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>as</Text>
+                <TextInput
+                  style={[inputStyle(look), { flex: 1, minWidth: 100, paddingVertical: 7 }]}
+                  value={name ?? snapshot.reviewerName}
+                  onChangeText={setName}
+                  accessibilityLabel="Comment as"
+                />
+                <Button look={look} label="Cancel" onPress={() => setFocus(null)} />
+                <Button
+                  look={look}
+                  label={comment.isPending ? "Sending…" : "Send"}
+                  icon="Send"
+                  primary
+                  disabled={
+                    comment.isPending || !body.trim() || isBlankQuote(sentQuote(selected, quote)) || quoteTooLong
+                  }
+                  onPress={() => comment.mutate({ key: selected.key, quote: sentQuote(selected, quote) })}
+                />
+              </View>
             </View>
-          </View>
+          )}
         </View>
       ) : (
         <View

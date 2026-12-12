@@ -28,6 +28,19 @@ describe("keyboardTopOf", () => {
   it("a height of 0 (a floating keyboard, or one that left): no keyboard", () => {
     expect(keyboardTopOf({ endCoordinates: { screenX: 0, screenY: 800, width: 390, height: 0 } })).toBeNull();
   });
+
+  it("given the screen's bottom (iOS), a frame that stops short of it floats: no keyboard", () => {
+    expect(keyboardTopOf({ endCoordinates: { screenX: 0, screenY: 520, width: 390, height: 160 } }, 800)).toBeNull();
+  });
+
+  it("given the screen's bottom, a docked frame reaching it, or one leaving below it, keeps its top", () => {
+    const frame = (screenY: number, height: number) => ({
+      endCoordinates: { screenX: 0, screenY, width: 390, height },
+    });
+    expect(keyboardTopOf(frame(464, 336), 800)).toBe(464);
+    expect(keyboardTopOf(frame(464.4, 335.4), 800)).toBe(464.4);
+    expect(keyboardTopOf(frame(800, 336), 800)).toBe(800);
+  });
 });
 
 describe("composerInset", () => {
