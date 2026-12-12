@@ -20,7 +20,7 @@ describe("the Compass package check", { timeout: 60_000 }, () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "compass-check-"));
     copy = join(dir, "compass");
-    for (const file of [manifest, "package.json", "tsconfig.json", "assets", client, server, "server",
+    for (const file of [manifest, "package.json", "tsconfig.json", "assets", client, server, "client", "server",
       "node_modules/@getpaseo/plugin/package.json"]) {
       await cp(join(root, file), join(copy, file), { recursive: true });
     }
@@ -49,8 +49,30 @@ describe("the Compass package check", { timeout: 60_000 }, () => {
     }
   }
 
-  it("accepts the unmodified plugin", async () => {
-    expect((await check()).stdout).toContain("check-plugin: compass ok");
+  it("The reader installs the real npm archive without examples or tests", async () => {
+    const { stdout } = await run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", dir], { cwd: root });
+    const paths = JSON.parse(stdout)[0].files.map((file: { path: string }) => file.path);
+    expect(paths).toContain("client/data.tsx");
+    expect(paths).not.toContainEqual(expect.stringMatching(/^(design|test)\//));
+    const result = await run(process.execPath, [join(root, "scripts/check-plugin.mjs")]);
+    expect(result.stdout).toContain("check-plugin: compass ok");
+  });
+
+  it("The reader gets a package error if npm includes design or test files", async () => {
+    const pkg = JSON.parse(await readFile(join(copy, "package.json"), "utf8"));
+    await patch("package.json", { files: [...pkg.files, "design/", "test/"] });
+    await write("design/example.ts", "export {};");
+    await write("test/example.ts", "export {};");
+    await refuses("archive includes design/example.ts", "archive includes test/example.ts");
+  });
+
+  it("The reader gets a package error for a renamed selector or synthetic data in the client", async () => {
+    await cp(join(root, "design/data.tsx"), join(copy, "client/selector.tsx"));
+    await cp(join(root, "design/states.ts"), join(copy, "client/replies.ts"));
+    await write("client/partial.json", JSON.stringify({ title: "Build the address form" }));
+    await write("client/other.json", JSON.stringify({ title: "Polish checkout copy" }));
+    await refuses("archive includes demo content in client/other.json", "archive includes demo content in client/selector.tsx",
+      "archive includes demo content in client/replies.ts", "archive includes demo content in client/partial.json");
   });
 
   it("reports invalid listing fields", async () => {

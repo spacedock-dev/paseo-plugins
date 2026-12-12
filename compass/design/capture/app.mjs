@@ -41,13 +41,13 @@ async function connect(p, host) {
   await p.waitForURL(connected);
 }
 
-export function panelClip({ size, width, height }, panel) {
-  const expected = { desktop: 520, narrow: 320, phone: width }[size];
+export function panelClip({ size, width, height, desktopWidth = 520 }, panel) {
+  const expected = { desktop: desktopWidth, narrow: 320, phone: width }[size];
   if (panel !== expected) throw new Error(`Expected Explorer at ${expected}px, got ${panel}px`);
   return { x: width - panel, y: 0, width: panel, height };
 }
 
-export async function placeholder(p, shot) {
+export async function openPanel(p, shot) {
   const button = (name) => p.getByRole("button", { name, exact: true });
   const consent = p.getByRole("dialog").filter({ hasText: "(compass)" });
   await consent.getByRole("button", { name: "Allow", exact: true }).click();
@@ -62,13 +62,15 @@ export async function placeholder(p, shot) {
   await button("Browse workspace files").waitFor();
   await button("New tab").last().click();
   await p.getByText("Compass", { exact: true }).click();
-  const panel = p.getByText("Compass is not connected yet.", { exact: true }).locator("..");
+  const panel = shot.state === "placeholder"
+    ? p.getByText("Compass is not connected yet.", { exact: true }).locator("..")
+    : p.getByTestId("compass-panel");
   await panel.waitFor();
   if (shot.size === "desktop") {
     const { x } = await panel.boundingBox();
     await p.mouse.move(x, 400);
     await p.mouse.down();
-    await p.mouse.move(shot.width - 520, 400, { steps: 20 });
+    await p.mouse.move(shot.width - (shot.desktopWidth ?? 520), 400, { steps: 20 });
     await p.mouse.up();
   }
   await p.mouse.move(0, 0);
