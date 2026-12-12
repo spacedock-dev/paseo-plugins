@@ -1,4 +1,4 @@
-import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import type { PluginClientContribution, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
 
 function CompassPanel({ theme }: PluginWorkspacePanelProps) {
@@ -9,7 +9,7 @@ function CompassPanel({ theme }: PluginWorkspacePanelProps) {
   );
 }
 
-export default function contribute(client: PluginClientContext) {
+const contribute: PluginClientContribution = (client) => {
   return client.addWorkspacePanel({
     id: "compass",
     title: "Compass",
@@ -17,4 +17,6 @@ export default function contribute(client: PluginClientContext) {
     locations: ["explorer"],
     Component: CompassPanel,
   });
-}
+};
+
+export default contribute;

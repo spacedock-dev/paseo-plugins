@@ -6,7 +6,7 @@ export async function request(url: string, init?: RequestInit): Promise<Response
 
   // eslint-disable-next-line no-restricted-globals -- The only network call in the plugin.
   const response = await fetch(target.href, { ...init, redirect: "manual" });
-  if (response.status >= 300 && response.status < 400) {
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error("Compass refused an HTTP redirect.");
   }
