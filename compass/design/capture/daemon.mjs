@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
-import { copyFileSync, cpSync, mkdirSync } from "node:fs";
+import { constants, copyFileSync, cpSync, lstatSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,12 +22,28 @@ export function environment(work) {
 
 export function stagePlugin(work) {
   const copy = join(work, "compass");
+  const overlays = ["data.tsx", "states.ts"];
+  const skipped = new Set(overlays.map(file => join(plugin, "client", file)));
+  function rejectLink(path) {
+    if (lstatSync(path).isSymbolicLink()) throw new Error(`Refusing linked plugin path: ${path}`);
+  }
   mkdirSync(copy);
   for (const path of ["paseo-plugin.json", "package.json", "assets", "index.client.tsx", "index.server.ts", "client", "server"]) {
-    cpSync(join(plugin, path), join(copy, path), { recursive: true });
+    cpSync(join(plugin, path), join(copy, path), {
+      recursive: true,
+      filter(source) {
+        // Never bring an overlay destination (including a link to a local edit) into the copy.
+        if (skipped.has(source)) return false;
+        rejectLink(source);
+        return true;
+      },
+    });
   }
-  for (const file of ["data.tsx", "states.ts"]) {
-    copyFileSync(join(plugin, "design", file), join(copy, "client", file));
+  rejectLink(join(plugin, "design"));
+  for (const file of overlays) {
+    const source = join(plugin, "design", file);
+    rejectLink(source);
+    copyFileSync(source, join(copy, "client", file), constants.COPYFILE_EXCL);
   }
   return copy;
 }

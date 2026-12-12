@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { request } from "../../server/request.ts";
 import { environment } from "./daemon.mjs";
 
@@ -105,8 +106,7 @@ function fixture(t, mode) {
   // Do not run a broken home derivation against the filesystem.
   assert.equal(environment(tmpdir()).COMPASS_HOME, join(tmpdir(), ".compass"));
   const dir = mkdtempSync(join(tmpdir(), "capture-test-"));
-  const root = join(dir, "capture");
-  writeFileSync(join(dir, "states.ts"), "export const states = {};");
+  const root = join(dir, "design/capture");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(root, "shots");
   const tmp = join(root, "tmp");
@@ -114,6 +114,13 @@ function fixture(t, mode) {
   for (const dir of [out, tmp, join(modules, ".bin"), join(modules, "playwright")]) {
     mkdirSync(dir, { recursive: true });
   }
+  for (const folder of ["client", "server", "assets"]) mkdirSync(join(dir, folder));
+  for (const file of ["index.client.tsx", "index.server.ts", "paseo-plugin.json", "package.json", "client/data.tsx"]) {
+    writeFileSync(join(dir, file), file.endsWith(".json") ? "{}" : "original");
+  }
+  writeFileSync(join(dir, "design/states.ts"), "export const states = { checking: {} };");
+  writeFileSync(join(dir, "design/data.tsx"), "selector");
+  copyFileSync(join(import.meta.dirname, "app.mjs"), join(root, "real-app.mjs"));
   for (const name of ["daemon.mjs", "demo.mjs", "shots.mjs"]) {
     copyFileSync(join(import.meta.dirname, name), join(root, name));
   }
@@ -134,6 +141,7 @@ esac
   `);
   writeFileSync(join(root, "app.mjs"), `
     import { writeFileSync } from "node:fs";
+    import { panelClip } from "./real-app.mjs";
     import { Server } from "node:net";
     import { setTimeout as delay } from "node:timers/promises";
     const listen = Server.prototype.listen;
@@ -145,17 +153,27 @@ esac
       return listen.call(this, port, host).unref();
     };
     export async function openApp() {
-      return { screenshot: ({ path }) => writeFileSync(path, "new"), context: () => ({ close() {} }) };
+      let selected;
+      return {
+        getByTestId(id) {
+          if (id === "example-picker") return { fill(value) { selected = value; }, blur() {} };
+          if (id === "example-" + selected) return { waitFor() {} };
+          throw Error("Unexpected selection " + id);
+        },
+        screenshot: ({ path, clip }) => writeFileSync(path, JSON.stringify({ selected, clip })),
+        context: () => ({ close() {} }),
+      };
     }
-    export async function openPanel() {
+    export async function openPanel(page, shot) {
       if ("${mode}" === "render") throw Error("render failure");
       if ("${mode}" === "browser") { process.kill(process.pid, "SIGTERM"); await delay(20); }
+      return panelClip(shot, { desktop: shot.desktopWidth ?? 520, narrow: 320, phone: 390 }[shot.size]);
     }
   `);
-  const run = () => spawnSync(process.execPath, ["shots.mjs", "placeholder"], {
+  const run = (id = "placeholder") => spawnSync(process.execPath, ["shots.mjs", id], {
     cwd: root, env: { PATH: process.env.PATH, TMPDIR: tmp }, encoding: "utf8", timeout: 2500,
   });
-  return { root, out, tmp, run, log: () => readFileSync(join(modules, ".bin/paseo.log"), "utf8") };
+  return { dir, root, out, tmp, run, log: () => readFileSync(join(modules, ".bin/paseo.log"), "utf8") };
 }
 
 for (const mode of ["setup", "browser", "render"]) {
@@ -234,3 +252,49 @@ test("The reader sees a 392 pixel Explorer for the approved desktop panel", asyn
   const { captures } = await import("./shots.mjs");
   assert.deepEqual(panelClip(captures("off")[0], 392), { x: 1108, y: 0, width: 392, height: 1654 });
 });
+
+test("The reader gets the selected approved example from the installed temporary plugin at phone size", t => {
+  const { tmp, out, run, log } = fixture(t, "example");
+  const result = run("checking");
+  assert.equal(result.status, 0, result.stderr);
+  const install = log().split("\n").find(line => line.startsWith("plugin install "));
+  const home = install.split(" --home ")[1];
+  assert.ok(home.startsWith(join(tmp, "compass-capture-")));
+  assert.equal(install, `plugin install ${join(home, "../compass")} --json --home ${home}`);
+  for (const theme of ["dark", "light"]) {
+    assert.deepEqual(JSON.parse(readFileSync(join(out, `checking-${theme}-phone.png`), "utf8")), {
+      selected: "checking", clip: { x: 0, y: 0, width: 390, height: 900 },
+    });
+  }
+});
+
+test("The reader keeps local edits behind links at both temporary plugin overlay paths", async t => {
+  const { dir, root, tmp } = fixture(t, "links");
+  const { stagePlugin } = await import(pathToFileURL(join(root, "daemon.mjs")));
+  for (const file of ["data.tsx", "states.ts"]) {
+    const local = join(dir, file);
+    writeFileSync(local, "unsaved " + file);
+    const target = join(dir, "client", file);
+    if (file === "data.tsx") renameSync(target, target + ".old");
+    symlinkSync(local, target);
+  }
+  const copy = stagePlugin(tmp);
+  for (const file of ["data.tsx", "states.ts"]) {
+    assert.equal(readFileSync(join(dir, file), "utf8"), "unsaved " + file);
+    assert.deepEqual(readFileSync(join(copy, "client", file)), readFileSync(join(dir, "design", file)));
+  }
+});
+
+for (const path of ["client", "client/nested", "design/data.tsx"]) {
+  test(`The reader keeps source files when the temporary plugin refuses a linked ${path}`, async t => {
+    const { dir, root, tmp } = fixture(t, "links");
+    const { stagePlugin } = await import(pathToFileURL(join(root, "daemon.mjs")));
+    const local = join(dir, "local");
+    if (path === "client/nested") mkdirSync(local);
+    else renameSync(join(dir, path), local);
+    symlinkSync(local, join(dir, path));
+    assert.throws(() => stagePlugin(tmp), /link/);
+    assert.equal(readFileSync(join(dir, "client/data.tsx"), "utf8"), "original");
+    assert.equal(readFileSync(join(dir, "design/data.tsx"), "utf8"), "selector");
+  });
+}

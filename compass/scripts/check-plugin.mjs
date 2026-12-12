@@ -3,6 +3,7 @@
 // resolve (bundled with esbuild, host-provided modules left external), and the client bundle pulls
 // in only modules the Paseo app provides, never Node built-ins or server code.
 import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +61,24 @@ for (const entry of Object.values(entries)) {
 }
 for (const dir of ["client", "server", "shared"]) {
   if (existsSync(join(root, dir)) && !pkg.files?.includes(`${dir}/`)) fail(`package.json files does not ship ${dir}/`);
+}
+
+// npm includes unimported files too. Check the actual pack list, including renamed copies
+// of the capture selector and synthetic replies anywhere in the shipped sources.
+const [archive] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
+  cwd: root, encoding: "utf8",
+}));
+const demoMarkers = [
+  "example-picker", "Capture example", "Mockup only.", "storefront/checkout-redesign",
+  "Build the address form", "Polish checkout copy", "a1-7f3c2e", "a3-7f3c2e",
+];
+for (const { path } of archive.files) {
+  if (/^(design|test)\//.test(path)) {
+    fail(`archive includes ${path}`);
+  } else {
+    const contents = readFileSync(join(root, path));
+    if (demoMarkers.some(marker => contents.includes(marker))) fail(`archive includes demo content in ${path}`);
+  }
 }
 
 // Modules the Paseo app hands to plugins at runtime.

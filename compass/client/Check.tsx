@@ -1,5 +1,5 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { Text, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
 import type { Departure, Level, Reading, Result } from "./types";
 import { Button, Next, useStyles } from "./ui";
 
@@ -142,7 +142,7 @@ function Body({ data, edit }: Props) {
     case "job":
       return <>
         <View style={[s.row, { marginTop: 12, gap: 10 }]}>
-          <Icon name="LoaderCircle" color={s.c.foregroundMuted} size={16} />
+          <ActivityIndicator size="small" color={s.c.foreground} />
           <Text style={[s.body, { flex: 1 }]}>{check.phase}</Text>
         </View>
         <View style={s.actions}><Button label="Cancel" /></View>

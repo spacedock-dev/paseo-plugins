@@ -110,7 +110,7 @@ export function Panel({ theme, compact, data }: { theme: Theme; compact: boolean
             <Text style={s.question}>{data.problem.reason}</Text>
             <Next>{data.problem.next}</Next>
           </View> :
-          <SessionBody key={data.provider + data.session.sid} data={data} />}
+          <SessionBody key={data.provider + ":" + data.session.sid} data={data} />}
       </ScrollView>
     </Appearance.Provider>
   );
