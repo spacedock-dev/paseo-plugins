@@ -295,12 +295,12 @@ type ServerModule = typeof import("../index.server");
 const PAIR_NAMES = ["pair.start", "pair.watch", "pair.overview", "pair.cancel", "pair.check", "pair.again"];
 
 describe("case 3: with pairing off, agents get no pairing tool, and direct pair calls start nothing", () => {
-  it("fresh, reopened and reloaded agents get spacedock_review_show and nothing about pairing", async () => {
+  it("fresh, reopened and reloaded agents get spacedock_review_show and spacedock_review_read and nothing about pairing", async () => {
     for (let reload = 0; reload < 2; reload += 1) {
       const { default: contribute } = await withSwitch<ServerModule>(false, "../index.server");
       const daemon = fakeServer();
       const dispose = contribute(daemon.server as never);
-      for (let open = 0; open < 3; open += 1) expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show"]);
+      for (let open = 0; open < 3; open += 1) expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show", "spacedock_review_read"]);
       dispose();
     }
   });
@@ -309,7 +309,7 @@ describe("case 3: with pairing off, agents get no pairing tool, and direct pair 
     const { default: contribute } = await withSwitch<ServerModule>(true, "../index.server");
     const daemon = fakeServer();
     const dispose = contribute(daemon.server as never);
-    expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show", "spacedock_review_pair"]);
+    expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show", "spacedock_review_read", "spacedock_review_pair"]);
     expect(PAIR_NAMES.every((name) => daemon.handlers.has(name))).toBe(true);
     dispose();
   });

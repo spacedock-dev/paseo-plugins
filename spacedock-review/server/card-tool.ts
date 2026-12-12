@@ -2,11 +2,17 @@
 // The card is a plugin-owned timeline row, so no other plugin's message transformer can claim it.
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { hasShareShape, notReviewOriginMessage, REVIEW_CARD_KIND, type ReviewCardData } from "../shared/review";
+import {
+  hasShareShape,
+  notReviewOriginMessage,
+  REVIEW_CARD_KIND,
+  type ReviewCardData,
+  type ReviewSnapshot,
+} from "../shared/review";
 import { SHARE_PREFIX } from "../shared/review-paths";
 import { RESPONDED_PREFIX } from "../shared/responded";
 import { publishMarkdown } from "./publish";
-import { countsNow, openReview } from "./relay";
+import { countsNow, openReview, ReviewError } from "./relay";
 
 /**
  * Appended to every agent's system prompt with the tool, so an agent knows when to call it even where
@@ -32,15 +38,17 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "instead. After a successful call, reply briefly, naming the document by its title, " +
     "without its path or link. If the call fails, say what failed; you may then give the local path. " +
     "`path` takes a Markdown file; a share link works for any review.",
-  `When the person's message starts with "${RESPONDED_PREFIX}", they pressed I've responded on a card: ` +
-    "read the comments and decision for that share link (the one in the message, not another review in " +
-    "this chat) with `subspace-relay-client feedback <link>`, then tell them what you found. Act only on " +
-    "a decision marked binding: yes; with no binding decision, report the comments and wait. If the review " +
-    "has a newer version than the one named, say so and do not act on the older one. If the read fails or " +
-    "the link is revoked or expired, say so and do nothing else. Without `subspace-relay-client` on PATH " +
-    "or a shell, say you cannot read the review from here and ask them to paste or summarize their decision.",
-  "If your tools are deferred (listed by name only), load it by name first (it may carry a prefix, such " +
-    "as `mcp__paseo__spacedock_review_show`).",
+  `When the person's message starts with "${RESPONDED_PREFIX}", they pressed I've responded on a card for ` +
+    "the link in the message (not another review in this chat). Call `spacedock_review_read` with " +
+    "that link first. If its version is newer than the one the message names, say a newer version is out " +
+    "and do not act. Act only when binding is true; otherwise report the comments and " +
+    "wait. With commentSource session, the comments may be partial; say so. If the read fails or the link " +
+    "is revoked or expired, say so and do nothing else. Without that tool, run " +
+    "`subspace-relay-client feedback <link>`, act only on binding: yes, and say you could not check for a " +
+    "newer version; without either, say you cannot read the review from here and ask them to paste or " +
+    "summarize their decision.",
+  "If your tools are deferred (listed by name only), load a tool by name first (it may carry a prefix, " +
+    "such as `mcp__paseo__spacedock_review_show`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
     "edit a file or run commands: answer those as usual.",
 ].join("\n");
@@ -125,6 +133,91 @@ export const showReviewTool = defineAgentTool({
   },
 });
 
+
+/**
+ * What `spacedock_review_read` returns: the review's current version, the owner's decision and the comments
+ * the plugin's own read path (openReview) could see. Built from the snapshot alone, so it carries no session
+ * cookie, CSRF token or device secret: the snapshot holds none.
+ */
+export interface ReviewRead {
+  shareUrl: string;
+  /** The version the link serves now. Review's Room read gives no list of earlier versions. */
+  version: number;
+  documentName: string;
+  question: string | null;
+  publishedAt: string | null;
+  /** The owner's decision, as the panel shows it under Decided; null while the review is open. */
+  decision: { value: string; reason: string | null; by: string | null; at: string | null } | null;
+  /** True only for the owner's decision. openReview never returns anyone else's as the decision. */
+  binding: boolean;
+  /**
+   * "publisher": every comment, read with this computer's paired device, which published the review.
+   * "session": only this session's own comments and any the review shares with readers.
+   */
+  commentSource: ReviewSnapshot["commentSource"];
+  comments: Array<{
+    authorKind: ReviewSnapshot["comments"][number]["authorKind"];
+    author: string;
+    quote: string | null;
+    body: string;
+    /** True for a comment written on an earlier version. */
+    earlierVersion: boolean;
+  }>;
+  /** Set when the publisher read stopped (a refused redirect), so the comments came from the session. */
+  readWarning: string | null;
+}
+
+export function reviewRead(snapshot: ReviewSnapshot): ReviewRead {
+  const decision = snapshot.decision;
+  return {
+    shareUrl: snapshot.shareUrl,
+    version: snapshot.version,
+    documentName: snapshot.documentName,
+    question: snapshot.question,
+    publishedAt: snapshot.publishedAt,
+    decision: decision ? { value: decision.decision, reason: decision.reason, by: decision.by, at: decision.at } : null,
+    binding: decision !== null,
+    commentSource: snapshot.commentSource,
+    comments: snapshot.comments.map((c) => ({
+      authorKind: c.authorKind,
+      author: c.author,
+      quote: c.quote,
+      body: c.body,
+      earlierVersion: c.earlierVersion,
+    })),
+    readWarning: snapshot.publisherReadError,
+  };
+}
+
+/** The message a failed read returns: Review's own wording for a refusal, or a plain line for anything else. */
+function readFailure(error: unknown): string {
+  if (error instanceof ReviewError) return `Could not read the review: ${error.message}`;
+  return "Could not read the review: Spacedock Review could not be reached. Check the connection and try again.";
+}
+
+export const readReviewTool = defineAgentTool({
+  name: "spacedock_review_read",
+  title: "Read a Spacedock Review response",
+  description:
+    "Read a Spacedock Review share link (https://review.spacedock.md/r/...) and return JSON: `version`, " + // check-api: not-a-route
+    "the version the link serves now; `decision` and `binding` (true only for the owner's decision; act " +
+    "only on that); `commentSource` (\"publisher\": every comment, read with this computer's paired device; " +
+    "\"session\": only this session's own comments and any the review shares with readers); and `comments` " +
+    "(authorKind, author, quote, body, earlierVersion). It gives no list of earlier versions. Use it when " +
+    "the person says they responded on a review. It uploads and changes nothing. A bad, revoked or expired " +
+    "link, or no connection, comes back as an error message.",
+  input: z.object({
+    url: z.string().describe("Share link: https://review.spacedock.md/r/<id>"), // check-api: not-a-route
+  }),
+  async execute({ url }) {
+    try {
+      const read = reviewRead(await openReview(url));
+      return { text: JSON.stringify(read, null, 2), structuredContent: { ...read } };
+    } catch (error) {
+      return { isError: true, text: readFailure(error) };
+    }
+  },
+});
 
 const pendingCards = new Map<string, Array<{ id: string; data: ReviewCardData }>>();
 

@@ -1,7 +1,7 @@
 // Every agent open gets the spacedock_review_show tool and the instruction saying when to use it.
 import { describe, expect, it } from "vitest";
 import contribute from "../index.server";
-import { REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "../server/card-tool";
+import { readReviewTool, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "../server/card-tool";
 import { RESPONDED_PREFIX, respondedMessage } from "../shared/responded";
 
 type OpenRequest = { appendSystemPrompt?: string[]; tools: unknown[]; [key: string]: unknown };
@@ -28,8 +28,8 @@ describe("agent.open.before", () => {
       { tools: [{ name: "other_tool" }], appendSystemPrompt: ["Another plugin's instruction"] },
     ] satisfies OpenRequest[]) {
       const opened = await hook({ request: { ...request, env: {}, mcpServers: {} } });
-      expect(opened.tools.slice(0, request.tools.length + 1)).toEqual([...request.tools, showReviewTool]);
-      expect(opened.tools.map((tool) => (tool as { name?: string }).name).slice(request.tools.length + 1)).toEqual(["spacedock_review_pair"]);
+      expect(opened.tools.slice(0, request.tools.length + 2)).toEqual([...request.tools, showReviewTool, readReviewTool]);
+      expect(opened.tools.map((tool) => (tool as { name?: string }).name).slice(request.tools.length + 2)).toEqual(["spacedock_review_pair"]);
       expect(opened.appendSystemPrompt).toEqual([...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS]);
       expect(opened.env).toEqual({});
     }
@@ -92,30 +92,39 @@ describe("the instruction", () => {
   });
 
   // B6: what to do when the person presses I've responded on a card
-  it("says how to read a response the I've responded button announces, and when to act on it", () => {
-    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"));
+  const respondedLine = () =>
+    REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"))!;
+
+  it("says to read a response the I've responded button announces with spacedock_review_read first", () => {
+    const line = respondedLine();
     expect(line).toBeDefined();
     expect(line).toContain(`"${RESPONDED_PREFIX}"`);
     expect(line).toContain(respondedMessage("Demo", "https://review.spacedock.md/r/demo").slice(0, RESPONDED_PREFIX.length));
-    expect(line).toContain("`subspace-relay-client feedback <link>`");
-    expect(line).toMatch(/comments and decision for that share link/);
-    expect(line).toMatch(/not another review in this chat/);
-    expect(line).toMatch(/Act only on a decision marked binding: yes/);
-    expect(line).toMatch(/revoked or expired, say so and do nothing else/);
+    expect(line).toMatch(/Call `spacedock_review_read` with that link first/);
+    expect(line).toMatch(/the link in the message \(not another review in this chat\)/);
+    expect(line.indexOf("spacedock_review_read")).toBeLessThan(line.indexOf("subspace-relay-client"));
+    expect(readReviewTool.name).toBe("spacedock_review_read");
   });
 
-  // Revision: the message names the card's version; a newer one on the link is reported, not acted on
-  it("says to report a newer version than the one the message names and not act on the older one", () => {
-    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"))!;
+  // Revision: the message names the card's version; the tool's version is the link's current one
+  it("says to compare the read version with the one named, and to report a newer one without acting", () => {
     expect(respondedMessage("Demo", "https://review.spacedock.md/r/demo", 2)).toContain("(version 2)");
-    expect(line).toMatch(/If the review has a newer version than the one named, say so and do not act on the older one/);
+    expect(respondedLine()).toMatch(
+      /If its version is newer than the one the message names, say a newer version is out and do not act\./,
+    );
   });
 
-  // With no CLI or no shell, the agent has no read path: it says so and asks the person
-  it("says what to do without subspace-relay-client or a shell", () => {
-    const line = REVIEW_CARD_INSTRUCTIONS.split("\n").find((text) => text.startsWith("When the person's message starts with"))!;
-    expect(line).toMatch(
-      /Without `subspace-relay-client` on PATH or a shell, say you cannot read the review from here and ask them to paste or summarize their decision\./,
+  it("says to act only on a binding decision, flag a session read as partial, and stop on a failed read", () => {
+    const line = respondedLine();
+    expect(line).toMatch(/Act only when binding is true; otherwise report the comments and wait\./);
+    expect(line).toMatch(/With commentSource session, the comments may be partial; say so\./);
+    expect(line).toMatch(/If the read fails or the link is revoked or expired, say so and do nothing else\./);
+  });
+
+  // Without the tool: the CLI, which shows no version; without either: ask the person
+  it("falls back to subspace-relay-client feedback, then to asking the person", () => {
+    expect(respondedLine()).toMatch(
+      /Without that tool, run `subspace-relay-client feedback <link>`, act only on binding: yes, and say you could not check for a newer version; without either, say you cannot read the review from here and ask them to paste or summarize their decision\./,
     );
   });
 
