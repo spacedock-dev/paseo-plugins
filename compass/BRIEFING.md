@@ -29,6 +29,8 @@ refuses redirects. Nothing calls it yet.
 
 The [draft mockup](design/mockup.html) and [reference images](design/images/)
 show the proposed screens. Only the disconnected message ships today.
+The [capture harness](design/capture/) shows that message in Paseo on desktop,
+in a 320 px Explorer and on a phone, in both themes.
 
 ## 5. Open decisions
 
