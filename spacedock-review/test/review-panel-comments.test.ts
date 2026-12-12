@@ -488,6 +488,14 @@ function drawn(card: El) {
   };
 }
 const inlineCards = (tree: El) => all(tree).filter((el) => named(el, "CommentCard"));
+/** Every string the cards draw in Text, whatever its style, so a quote in plain Text still counts. */
+const cardStrings = (cards: El[]) =>
+  cards.flatMap((card) => drawn(card).texts.flat(Infinity as 1).filter((t) => t != null).map(String));
+/** The quote is in no Text the document view's cards draw, and in some Text the Comments tab draws. */
+function expectQuoteOnlyInCommentsTab(tree: El, quote: string) {
+  for (const text of cardStrings(inlineCards(tree))) expect(text).not.toContain(quote);
+  expect(cardStrings(inlineCards(commentsTab(tree)))).toContain(quote);
+}
 function commentsTab(tree: El): El {
   const tabs = all(tree).find((el) => named(el, "Segmented"))!;
   (tabs.props.onChange as (v: string) => void)("comments");
@@ -514,6 +522,7 @@ describe("the document view never prints a comment's quote; the Comments tab kee
     expect(cards.map((card) => (card.props.comment as ReviewComment).body)).toEqual(["whole"]);
     expect(drawn(cards[0]).quote).toEqual([]);
     expect(drawn(cards[0]).texts).toContain("whole");
+    expectQuoteOnlyInCommentsTab(tree, quote);
     tree = commentsTab(tree);
     expect(drawn(inlineCards(tree)[0]).quote).toEqual([quote]);
   });
@@ -551,6 +560,7 @@ describe("the document view never prints a comment's quote; the Comments tab kee
     expect(card.quote).toEqual([]);
     expect(card.texts).toEqual(expect.arrayContaining(["Jo", "partial"]));
     expect(card.pills).toEqual(["owner"]);
+    expectQuoteOnlyInCommentsTab(tree, quote);
     tree = commentsTab(tree);
     expect(drawn(inlineCards(tree)[0]).quote).toEqual([quote]);
   });
@@ -612,9 +622,13 @@ describe("the document view never prints a comment's quote; the Comments tab kee
   it("Q3 one comment under two identical fences shows no quote in either; the Comments tab shows it once with it", () => {
     current = snapshotOf("```\nping()\n```\n\n```\nping()\n```\n", [{ quote: "ping()", body: "both" }]);
     let tree = render();
+    const fences = rows(tree);
+    expect(fences).toHaveLength(2);
+    for (const fence of fences) expect(bodies(fence)).toEqual(["both"]);
     const cards = inlineCards(tree);
     expect(cards).toHaveLength(2);
     for (const card of cards) expect(drawn(card).quote).toEqual([]);
+    expectQuoteOnlyInCommentsTab(tree, "ping()");
     tree = commentsTab(tree);
     expect(inlineCards(tree).map((card) => drawn(card).quote)).toEqual([["ping()"]]);
   });

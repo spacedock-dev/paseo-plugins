@@ -103,4 +103,3 @@ describe("defaultQuote", () => {
     expect(defaultQuote(block("## Steps", "heading", "Steps"))).toBe("Steps");
   });
 });
-
