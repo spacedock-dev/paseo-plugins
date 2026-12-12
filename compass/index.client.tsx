@@ -10,7 +10,7 @@ function CompassPanel({ theme }: PluginWorkspacePanelProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  client.addWorkspacePanel({
+  return client.addWorkspacePanel({
     id: "compass",
     title: "Compass",
     icon: "Compass",
