@@ -108,32 +108,76 @@ async function saveSessions(): Promise<void> {
 }
 
 /**
- * What kind of failure a ReviewError is. An agent tool tells its caller only the kind, in fixed words, never
- * the message, which can carry what a server answered.
+ * What kind of failure stopped a request to Review. Outside this process (an agent tool's result, the
+ * panel's RPC errors) a failure is told only by its kind, in fixed words: what a server answered (a body,
+ * a status text, a header such as Retry-After) and an error's own message can carry the session cookie.
  */
-export type ReviewErrorKind = "bad-link" | "unknown-server" | "revoked-or-expired" | "rate-limited" | "service";
+export type FailureKind = "bad-link" | "unknown-server" | "revoked-or-expired" | "rate-limited" | "service" | "no-connection";
+
+/** The kinds a ReviewError carries. A failure with no ReviewError stopped the request on the way. */
+export type ReviewErrorKind = Exclude<FailureKind, "no-connection">;
+
+/** Why a request to Review failed: one fixed reason per kind, completed by a lead such as "Could not read the review". */
+export const FAILURE_REASONS: Record<FailureKind, string> = {
+  "bad-link": "the link is not a Spacedock Review share link, or it leads to no review.",
+  "unknown-server":
+    "the link is not on a Spacedock Review service this computer knows. Only review.spacedock.md links, or " +
+    "links on a server this computer is paired with, can be read.",
+  "revoked-or-expired": "the link has been withdrawn or has expired, or reviews on it are closed.",
+  "rate-limited": "Spacedock Review is refusing requests for now. Try again later.",
+  service: "Spacedock Review answered with an error. Try again later.",
+  "no-connection": "Spacedock Review could not be reached. Check the connection and try again.",
+};
+
+/**
+ * Texts the plugin itself writes for the person posting a comment, shown in the panel as they are. A
+ * ReviewError names one by its key, so no other text can be shown this way.
+ */
+export const NOTICES = {
+  "write-first": "Write a comment first.",
+  "needs-quote": "A comment needs a quote from the document.",
+  "quote-too-long": QUOTE_TOO_LONG,
+  "newer-version": "A newer version of this document arrived. Refresh and comment again.",
+} as const;
 
 export class ReviewError extends Error {
   constructor(
+    /** For tests and this process only; never shown outside it. */
     message: string,
     readonly kind: ReviewErrorKind = "service",
-    /** For a rate limit: the wait Review asked for, in whole seconds, when it gave a small plain number. */
-    readonly retryAfterSeconds: number | null = null,
+    /** A link refusal Review Web would name, shown in the panel as Review Web shows it. */
+    readonly refusal: LinkRefusal | null = null,
+    /** A text the plugin wrote for the person, shown as it is. */
+    readonly notice: keyof typeof NOTICES | null = null,
   ) {
     super(message);
   }
 }
 
-/** The longest Retry-After, in seconds, that is passed on. A longer or other value is left out. */
-const MAX_RETRY_AFTER_SECONDS = 3600;
-
-/** A Retry-After header as whole seconds, or null unless it is a small plain number. */
-export function retryAfterSeconds(header: string | null): number | null {
-  const value = header?.trim() ?? "";
-  if (!/^\d{1,4}$/.test(value)) return null;
-  const seconds = Number(value);
-  return seconds <= MAX_RETRY_AFTER_SECONDS ? seconds : null;
+/** The kind of any failure: a ReviewError's own, a body that is not JSON a service error, anything else no connection. */
+export function failureKind(error: unknown): FailureKind {
+  if (error instanceof ReviewError) return error.kind;
+  if (error instanceof SyntaxError) return "service";
+  return "no-connection";
 }
+
+/**
+ * The only text a failure shows outside this process: "<lead>: <the kind's reason>", or a link refusal or a
+ * plugin notice the error names. Nothing a server sent and no error message is read.
+ */
+export function failureText(error: unknown, lead: string): string {
+  if (error instanceof ReviewError) {
+    if (error.refusal) return refusalMessage(error.refusal);
+    if (error.notice) return NOTICES[error.notice];
+  }
+  return `${lead}: ${FAILURE_REASONS[failureKind(error)]}`;
+}
+
+/** How a failed comment begins in the panel. */
+export const COMMENT_LEAD = "Could not send the comment";
+
+/** What the panel and the read tool say when the publisher read stopped at an HTTP redirect. */
+export const REDIRECT_REFUSED = "Review answered with an HTTP redirect, which the plugin does not follow.";
 
 /** A Review request stopped at an HTTP redirect, which the plugin does not follow. */
 class RedirectRefused extends ReviewError {}
@@ -157,36 +201,6 @@ async function checkedLink(shareUrl: string): Promise<string> {
 /** Where a review's Room requests go: its redirect target when it has one, else the link itself. */
 function roomUrl(link: string, held: RoomSession | undefined): string {
   return held?.target ?? link;
-}
-
-/** `text` with every credential in `secrets` replaced, for text that may go into an error message. */
-export function redact(text: string, secrets: ReadonlyArray<string | undefined>): string {
-  let out = text;
-  for (const secret of secrets) if (secret) out = out.split(secret).join("[redacted]");
-  return out;
-}
-
-/**
- * A short reason for a refused request. A server or proxy can echo the request back, so every
- * credential the request carried is passed as `secrets` and removed before the text is used: from the raw
- * text, and again from the JSON `error` field once decoded, where an escaped credential becomes plain.
- */
-export async function errorText(response: Response, secrets: ReadonlyArray<string | undefined> = []): Promise<string> {
-  const raw = await response.text().catch(() => "");
-  try {
-    const body = JSON.parse(raw) as { error?: unknown; code?: unknown };
-    if (typeof body.error === "string") return redact(body.error, secrets);
-  } catch {
-    // Not JSON; fall through.
-  }
-  return redact(raw, secrets).slice(0, 200) || redact(response.statusText, secrets);
-}
-
-/** The credentials a Room request carries: the cookie, its value alone, and the CSRF token. */
-function sessionSecrets(session: Partial<RoomSession> | undefined): string[] {
-  if (!session) return [];
-  const value = session.cookie?.slice(session.cookie.indexOf("=") + 1);
-  return [session.cookie, value, session.csrf].filter((s): s is string => Boolean(s));
 }
 
 // ---------------------------------------------------------------- Room (reviewer) side
@@ -217,7 +231,7 @@ export async function request(url: string, init: RequestInit): Promise<Response>
   const response = await fetch(url, { ...init, redirect: "manual" });
   if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
     await response.body?.cancel().catch(() => undefined);
-    throw new RedirectRefused("Review answered with an HTTP redirect, which the plugin does not follow.");
+    throw new RedirectRefused(REDIRECT_REFUSED);
   }
   return response;
 }
@@ -244,21 +258,12 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
       },
       body: JSON.stringify({ action: "enter" }),
     });
-    // Only a small plain number of seconds is read; anything else in the header is left out.
-    const wait = retryAfterSeconds(response.headers.get("retry-after"));
     if (!response.ok) {
-      const refusal = linkRefusalIn(response.status, await response.clone().text().catch(() => ""));
-      if (refusal) throw new ReviewError(refusalMessage(refusal), refusalKind(refusal), refusal.stop ? null : wait);
-    }
-    if (response.status === 429) {
-      throw new ReviewError(
-        `Review refused a new session: ${await errorText(response, sessionSecrets(sent))}${wait !== null ? ` (retry in ${wait}s)` : ""}`,
-        "rate-limited",
-        wait,
-      );
-    }
-    if (!response.ok) {
-      throw new ReviewError(`Could not open the review: ${await errorText(response, sessionSecrets(sent))}`);
+      // The body is read only to name a refusal by its exact wording; none of it goes into the error.
+      const refusal = linkRefusalIn(response.status, await response.text().catch(() => ""));
+      if (refusal) throw new ReviewError(refusalMessage(refusal), refusalKind(refusal), refusal);
+      if (response.status === 429) throw new ReviewError("Review refused a new session.", "rate-limited");
+      throw new ReviewError(`Could not open the review (${response.status}).`);
     }
     const answer = await replyJson(response, "POST", PATHS.room);
     if (names(answer, "redirect") && hasText(answer.redirect)) {
@@ -309,14 +314,15 @@ async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
       body: JSON.stringify(body),
     });
     if (response.ok) return replyJson(response, "POST", PATHS.room);
-    const text = await errorText(response, sessionSecrets(held));
+    // The body is read only to tell a refused CSRF token; none of it goes into the error.
+    const text = await response.text().catch(() => "");
     // Re-enter only for a refused CSRF token, as the Room page does; a revoked session is not
     // silently replaced.
     if (attempt === 0 && /csrf/i.test(text)) {
       await enter(link);
       continue;
     }
-    throw new ReviewError(`Review refused (${response.status}): ${text}`);
+    throw new ReviewError(`Review refused (${response.status}).`, response.status === 429 ? "rate-limited" : "service");
   }
   throw new ReviewError("Review refused the request.");
 }
@@ -436,7 +442,10 @@ async function publisherRead(
   if (!/^briefing:[A-Za-z0-9_-]+$/.test(briefingId)) return null;
   const list = await request(reviewUrl(origin, "GET", PATHS.briefingResults, { b: briefingId }), { headers });
   if (list.status === 401 || list.status === 403 || list.status === 404) return null;
-  if (!list.ok) throw new ReviewError(`Could not list comments: ${await errorText(list, [credential.secret])}`);
+  if (!list.ok) {
+    await list.body?.cancel().catch(() => undefined);
+    throw new ReviewError(`Could not list comments (${list.status}).`);
+  }
   const { results } = await replyJson(list, "GET", PATHS.briefingResults);
   const comments: ReviewComment[] = [];
   let decision: ReviewSnapshot["decision"] = null;
@@ -509,7 +518,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
   // the reader; any other failure stays silent, as before.
   let publisherReadError: string | null = null;
   const publisher = await publisherRead(origin, answer.briefingId!).catch((error: unknown) => {
-    if (error instanceof RedirectRefused) publisherReadError = error.message;
+    if (error instanceof RedirectRefused) publisherReadError = REDIRECT_REFUSED;
     return null;
   });
   // This session's own comments come back on every enter; the publisher's listing can lag them.
@@ -599,10 +608,10 @@ export async function postComment(input: {
   const body = input.body.trim();
   // The quote goes exactly as the panel gives it: a diagram or code body keeps its whitespace.
   const quote = input.quote;
-  if (!body) throw new ReviewError("Write a comment first.");
-  if (isBlankQuote(quote)) throw new ReviewError("A comment needs a quote from the document.");
+  if (!body) throw new ReviewError(NOTICES["write-first"], "service", null, "write-first");
+  if (isBlankQuote(quote)) throw new ReviewError(NOTICES["needs-quote"], "service", null, "needs-quote");
   // Review refuses a longer quote; cutting it would quote something the person did not choose.
-  if (quote.length > MAX_QUOTE_LENGTH) throw new ReviewError(QUOTE_TOO_LONG);
+  if (quote.length > MAX_QUOTE_LENGTH) throw new ReviewError(QUOTE_TOO_LONG, "service", null, "quote-too-long");
 
   const { answer, link } = await enter(input.shareUrl);
   // Only the answer to entering has `read`; from here on `answer` is that shape.
@@ -611,7 +620,7 @@ export async function postComment(input: {
   // Only a read that carries the document has `briefing`.
   const briefing = (names(read, "briefing") ? read.briefing : undefined)!;
   if (answer.briefingId !== input.briefingId) {
-    throw new ReviewError("A newer version of this document arrived. Refresh and comment again.");
+    throw new ReviewError(NOTICES["newer-version"], "service", null, "newer-version");
   }
   let label = read.reviewer?.displayName ?? read.anonymousAlias ?? answer.anonymousAlias ?? "";
   const wanted = input.name.trim();

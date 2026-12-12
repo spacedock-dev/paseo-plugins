@@ -12,7 +12,7 @@ import {
 import { SHARE_PREFIX } from "../shared/review-paths";
 import { RESPONDED_PREFIX } from "../shared/responded";
 import { publishMarkdown } from "./publish";
-import { countsNow, openReview, ReviewError } from "./relay";
+import { countsNow, FAILURE_REASONS, failureKind, type FailureKind, openReview } from "./relay";
 
 /**
  * Appended to every agent's system prompt with the tool, so an agent knows when to call it even where
@@ -189,33 +189,20 @@ export function reviewRead(snapshot: ReviewSnapshot): ReviewRead {
   };
 }
 
+/** How a failed read begins, in the read tool and in the panel. */
+export const READ_LEAD = "Could not read the review";
+
 /**
  * The fixed text a failed read returns for each kind of failure. Nothing a server answered (a body, a status
- * text, a header) and no error message reaches the agent: those can carry the session cookie.
+ * text, a header such as Retry-After) and no error message reaches the agent: those can carry the session cookie.
  */
-export const READ_FAILURES = {
-  "bad-link": "Could not read the review: the link is not a Spacedock Review share link, or it leads to no review.",
-  "unknown-server":
-    "Could not read the review: the link is not on a Spacedock Review service this computer knows. Only " +
-    "review.spacedock.md links, or links on a server this computer is paired with, can be read.",
-  "revoked-or-expired":
-    "Could not read the review: the link has been withdrawn or has expired, or reviews on it are closed.",
-  "rate-limited": "Could not read the review: Spacedock Review is refusing requests for now. Try again later.",
-  service: "Could not read the review: Spacedock Review answered with an error. Try again later.",
-  "no-connection": "Could not read the review: Spacedock Review could not be reached. Check the connection and try again.",
-} as const;
+export const READ_FAILURES = Object.fromEntries(
+  Object.entries(FAILURE_REASONS).map(([kind, reason]) => [kind, `${READ_LEAD}: ${reason}`]),
+) as Record<FailureKind, string>;
 
-/** The message a failed read returns: the fixed text for its kind, and for a rate limit a checked wait. */
+/** The message a failed read returns: the fixed text for its kind, and nothing else. */
 export function readFailure(error: unknown): string {
-  if (error instanceof ReviewError) {
-    if (error.kind === "rate-limited" && error.retryAfterSeconds !== null) {
-      return `${READ_FAILURES["rate-limited"]} Review asked to wait ${error.retryAfterSeconds} seconds.`;
-    }
-    return READ_FAILURES[error.kind];
-  }
-  // A body that is not JSON is the service's fault; anything else stopped the request on the way.
-  if (error instanceof SyntaxError) return READ_FAILURES.service;
-  return READ_FAILURES["no-connection"];
+  return READ_FAILURES[failureKind(error)];
 }
 
 export const readReviewTool = defineAgentTool({

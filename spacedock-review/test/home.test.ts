@@ -160,7 +160,7 @@ describe("listHome", () => {
     await writeCredential(state.dir, ORIGIN);
     const { listHome } = await load();
     mockFetch(() => json({ error: "device unknown" }, { status: 401 }));
-    expect((await listHome()).listError).toBe(`${ORIGIN} answered 401: device unknown`);
+    expect((await listHome()).listError).toBe(`${ORIGIN} answered 401.`);
   });
 
   it("sets listError for a listing whose briefings is not a list", async () => {

@@ -172,23 +172,18 @@ describe("spacedock_review_read: each kind of failure has one fixed text", () =>
     expect(await read()).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
   });
 
-  it("the hourly entry limit: rate limited, with the wait Review gave", async () => {
-    mockFetch(() => json({ error: "hourly Room entry limit for this network reached" }, { status: 429, headers: { "retry-after": "120" } }));
-    expect(await read()).toEqual({ isError: true, text: `${READ_FAILURES["rate-limited"]} Review asked to wait 120 seconds.` });
-  });
-
-  it("a 429 with a small number of seconds: rate limited, with that wait", async () => {
-    mockFetch(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": " 30 " } }));
-    expect(await read()).toEqual({ isError: true, text: `${READ_FAILURES["rate-limited"]} Review asked to wait 30 seconds.` });
-  });
-
-  it.each(["soon", "Wed, 21 Oct 2026 07:28:00 GMT", "99999", "3601", "-5", "1.5", "5, 6", "0x10"])(
-    "a 429 with Retry-After %j, not a small number: no wait",
+  it.each(["120", " 30 ", "0", "3600", "soon", "Wed, 21 Oct 2026 07:28:00 GMT", "99999", "-5", "1.5", "5, 6", "0x10"])(
+    "a 429 with Retry-After %j: the fixed rate-limited text, never a wait",
     async (header) => {
       mockFetch(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": header } }));
       expect(await read()).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
     },
   );
+
+  it("the hourly entry limit with a Retry-After: the fixed rate-limited text, never a wait", async () => {
+    mockFetch(() => json({ error: "hourly Room entry limit for this network reached" }, { status: 429, headers: { "retry-after": "120" } }));
+    expect(await read()).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
+  });
 
   it.each([
     ["a 503", () => json({ error: "temporarily unavailable" }, { status: 503 })],
@@ -234,6 +229,21 @@ describe("spacedock_review_read: a held session cookie never comes back in an er
     return failed;
   }
 
+  it("a 429 whose Retry-After is an all-digit cookie", async () => {
+    const digits = "1234";
+    const tool = await readTool();
+    const calls = mockFetch((_call, i) =>
+      i === 0
+        ? json(enterAnswer(), { cookies: [roomCookie(digits)] })
+        : json({ error: "slow down" }, { status: 429, headers: { "retry-after": digits } }),
+    );
+    await tool.execute({ url: SHARE }, { agent: { id: "a1" } } as never);
+    const failed = (await tool.execute({ url: SHARE }, { agent: { id: "a1" } } as never)) as ToolResult;
+    expect(calls[calls.length - 1].headers.cookie).toBe(`relay_room_session=${digits}`);
+    expect(failed).toEqual({ isError: true, text: READ_FAILURES["rate-limited"] });
+    expect(failed.text).not.toContain(digits);
+  });
+
   it("a 429 whose Retry-After echoes the cookie", async () => {
     const failed = await readAfterHeldSession(() =>
       json({ error: "slow down" }, { status: 429, headers: { "retry-after": `5 relay_room_session=${COOKIE}` } }),
@@ -249,52 +259,6 @@ describe("spacedock_review_read: a held session cookie never comes back in an er
     expect(failed.isError).toBe(true);
     expect(failed.text).not.toContain(COOKIE);
     expect(failed.text).not.toContain("relay_room_session");
-  });
-});
-
-describe("relay: the panel's errors drop the same two leaks", () => {
-  const COOKIE = "ck_SYNTHETICSECRET";
-
-  async function openTwice(fail: () => Response): Promise<string> {
-    vi.resetModules();
-    const relay = await import("../server/relay");
-    mockFetch((_call, i) => (i === 0 ? json(enterAnswer(), { cookies: [roomCookie(COOKIE)] }) : fail()));
-    await relay.openReview(SHARE);
-    return relay.openReview(SHARE).then(
-      () => "",
-      (error: Error) => error.message,
-    );
-  }
-
-  it("a Retry-After that is not a number is left out of the message", async () => {
-    const message = await openTwice(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": `soon ${COOKIE}` } }));
-    expect(message).toBe("Review refused a new session: slow down");
-  });
-
-  it("a Retry-After of a small number of seconds is kept", async () => {
-    const message = await openTwice(() => json({ error: "slow down" }, { status: 429, headers: { "retry-after": "5" } }));
-    expect(message).toBe("Review refused a new session: slow down (retry in 5s)");
-  });
-
-  it("a JSON-escaped cookie is redacted once decoded", async () => {
-    const message = await openTwice(() => new Response(escapedJson({ error: `bad session ${COOKIE}` }), { status: 400 }));
-    expect(message).toBe("Could not open the review: bad session [redacted]");
-  });
-
-  it.each([
-    ["5", 5],
-    [" 0 ", 0],
-    ["3600", 3600],
-    ["3601", null],
-    ["99999", null],
-    ["soon", null],
-    ["1.5", null],
-    ["-1", null],
-    ["", null],
-    [null, null],
-  ])("retryAfterSeconds(%j) is %j", async (header, seconds) => {
-    const { retryAfterSeconds } = await import("../server/relay");
-    expect(retryAfterSeconds(header)).toBe(seconds);
   });
 });
 

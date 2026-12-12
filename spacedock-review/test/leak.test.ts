@@ -181,8 +181,8 @@ describe("credentials never leak", () => {
     const seen = await settle(
       relay.postComment({ shareUrl: SHARE, briefingId: "briefing:abc123", quote: "q", body: "b", name: "" }),
     );
-    expect(seen).toContain("Review refused (403)");
-    expect(seen).toContain("[redacted]");
+    expect(seen).toContain("Review refused (403).");
+    expect(seen).not.toContain("invalid CSRF token");
     expectClean(seen);
   });
 

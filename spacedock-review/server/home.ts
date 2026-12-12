@@ -12,7 +12,7 @@ import { CredentialError, loadCredential } from "./credential";
 import { readPublishRecords } from "./publish";
 import { isText, readBinding } from "./review-api";
 import { PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
-import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
+import { deviceCredential, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
 const OPENED_LIMIT = 50;
@@ -146,7 +146,9 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
     signal: abort.signal,
   }).finally(() => clearTimeout(timer));
   if (!response.ok) {
-    throw new Error(`${origin} answered ${response.status}: ${await errorText(response, [credential.secret])}`);
+    // Only the status is told: the body can echo the device credential.
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`${origin} answered ${response.status}.`);
   }
   const body = await replyJson(response, "GET", PATHS.briefings);
   return (body.briefings ?? [])

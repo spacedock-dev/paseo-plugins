@@ -1,12 +1,12 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { flushCards, readReviewTool, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "./server/card-tool";
+import { flushCards, READ_LEAD, readReviewTool, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
 import { PAIRING } from "./shared/features";
 import { pairSessions } from "./server/pair";
 import { flushPairCards, pairTool } from "./server/pair-tool";
 import { publishMarkdown } from "./server/publish";
 import { watchOrigins } from "./server/origins";
-import { openReview, pairedOrigins, postComment } from "./server/relay";
+import { COMMENT_LEAD, failureText, openReview, pairedOrigins, postComment } from "./server/relay";
 import {
   pairAgainRpc,
   pairCancelRpc,
@@ -17,9 +17,22 @@ import {
 } from "./shared/pair";
 import { commentRpc, homeRpc, openReviewRpc, originsRpc, originsSubscription, publishRpc, REVIEW_ORIGIN } from "./shared/review";
 
+/**
+ * `work`, or on failure an Error whose message is only failureText: the panel shows that message, so no
+ * server text, header or error message reaches it.
+ */
+async function shown<T>(work: () => Promise<T>, lead: string): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw new Error(failureText(error, lead));
+  }
+}
+
 export default function contribute(server: PluginServerContext) {
   server.handle(openReviewRpc, async ({ shareUrl }) => {
-    const snapshot = await openReview(shareUrl);
+    // Opening fails with the same fixed texts spacedock_review_read gives.
+    const snapshot = await shown(() => openReview(shareUrl), READ_LEAD);
     // Home lists reviews opened here; failing to remember one must not fail the open.
     await recordOpened(snapshot).catch(() => {});
     return snapshot;
@@ -30,7 +43,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(originsSubscription, (_input, { push, signal }) => {
     void watchOrigins(push, signal).catch(() => {});
   });
-  server.handle(commentRpc, (input) => postComment(input));
+  server.handle(commentRpc, (input) => shown(() => postComment(input), COMMENT_LEAD));
   server.handle(publishRpc, ({ path, question }) => publishMarkdown(path, question));
 
   // Pairing: the code and link go to the person's app over pair.watch only. With pairing off, none of
