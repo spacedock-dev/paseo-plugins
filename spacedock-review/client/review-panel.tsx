@@ -24,6 +24,7 @@ import { copyShareLink } from "./copy-link";
 import { DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
+import { useComposerInset } from "./keyboard";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
@@ -356,6 +357,10 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // comments does not by itself schedule one. The selected row's own layout event (onLayout below) and
   // the ScrollView's also run a reveal.
   useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
+  // On a phone the panel is padded above the keyboard while the composer is open. Opening or closing
+  // the keyboard changes the ScrollView's height, and its layout event reruns the reveal then, with
+  // the height the keyboard leaves (an effect here would still read the old one).
+  const keyboard = useComposerInset(Boolean(selected && focus?.composing));
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);
@@ -486,7 +491,10 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+    <View
+      {...keyboard.panelProps}
+      style={{ flex: 1, backgroundColor: c.surface0, ...(keyboard.inset > 0 ? { paddingBottom: keyboard.inset } : {}) }}
+    >
       <Toolbar
         look={look}
         crumb="Reviews"
@@ -661,7 +669,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
               <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
             ) : null}
             <TextInput
-              style={[inputStyle(look), { minHeight: 84 }]}
+              // On a phone a long comment scrolls inside the field, so the composer keeps its place above
+              // the keyboard; on the web the field still grows as before.
+              style={[inputStyle(look), keyboard.native ? { minHeight: 84, maxHeight: 160 } : { minHeight: 84 }]}
               value={body}
               onChangeText={setBody}
               placeholder="Your comment"
