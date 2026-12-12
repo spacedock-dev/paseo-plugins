@@ -8,31 +8,91 @@ const id = z.string().min(1).max(256);
 const who = z.strictObject({ agentId: id, workspaceId: id });
 const binding = z.string().regex(/^[a-f0-9]{64}$/);
 const bound = who.extend({ binding });
-const record = z.looseObject({});
-export const job = z.looseObject({ id, phase: z.string(), cancelling: z.boolean() });
-export const notice = record;
+// Parse the board at the daemon boundary. Zod objects ignore additions without
+// forwarding arbitrary board fields, including in nested lists.
+const text = z.string();
+const number = z.number();
+const flag = z.boolean();
+const strings = z.array(text);
+const count = revision.nullable();
+const time = number.nullable();
+export const notice = z.object({
+  kind: text, provider: text, destination: text, content: number, tool_output: text, at: number,
+}).partial();
+export const job = z.object({
+  id, phase: text, cancelling: flag, phase_at: number.optional(), started_at: number.optional(),
+  provider: text.optional(), notice: notice.optional(), steps: z.array(z.object({ phase: text, text })).optional(),
+  mode: text.optional(), blocked_reason: text.optional(),
+  progress: z.object({
+    version: number, stage: text,
+    source: z.object({ streams_total: count, streams_verified: count, bytes_read: count, pages_read: count }),
+    evidence: z.object({ planned: count, ended: number, current: count }),
+    reconciliation: z.object({ ordinal: number, state: text }),
+    accounting: z.object({
+      state: text, totals: z.object({ calls: number, prompt_bytes: number, reply_bytes: number }).nullable(),
+    }),
+  }).nullish(),
+});
+const capacity = z.object({
+  kind: text, policy: text, maximum_prompt_bytes: number, window_tokens: count, window_source: text,
+  generation_reserve_tokens: number, cli_reserve_tokens: number, estimated_system_tokens: number,
+  estimate_method: text, fit_verified: flag, policy_verified: flag, configuration_reason: text,
+  reason: text, can_lower_prompt_setting: flag,
+}).partial();
+const route = z.object({
+  label: text, vendor: text, reason: text, note: text, disclosure: text, disclosure_parts: strings,
+  fallback: flag, destination: text, tool_output: text, words_destination: text, ci_read: text,
+  capacity, notice_due: flag, learned_context: z.object({ limit_tokens: number, learned_at: number }),
+}).partial().extend({ harness, provider: text.nullable(), model: text.nullable() });
+const line = z.object({
+  key: text, state: text, result: text, why: text, lean: text, rests_on: text, limit: text,
+  clause: text, detail: text, cites: strings, numbers: strings, unloaded: number, partial: flag,
+}).partial();
+const drift = z.object({
+  annotate: flag, reading: flag, malformed: text, unsettled: flag, unsettled_count: number,
+  drafted: flag, limited: flag, entry_count: count, window_count: count, lines: z.array(line),
+  departures: strings, cited: strings,
+  priors: z.array(z.object({ key: text, read_at: time, answer: text, cites: strings,
+    numbers: strings, clause: text, detail: text }).partial()),
+  live_on: flag, revision: count, so_far: flag, latest_check_withheld: flag,
+  analysis: z.object({ level: text, reasons: strings, withheld: flag }).nullable(),
+  estimate: z.object({ level: text, source: text, save: flag }).partial().nullable(),
+  pill: z.object({ level: text, source: text, so_far: flag }).nullable(),
+  stale: z.object({ kind: text, before: time }).nullable(),
+}).partial().extend({ harness, sid });
+const monitor = z.object({
+  on: flag, episode: count, started_at: time, banner_due_at: time, deadline: time, confirm_by: time,
+  visible: flag, last_end: z.object({ reason: text, at: number }).nullable(),
+  level: z.object({ level: text, at: number, reasons: strings }).partial().nullable(),
+  label: text, destination: text.nullable(), notice_due: flag, disclosure: text.nullable(),
+  model: text.nullable(), interval_sec: number, now: number,
+}).partial();
+const citation = z.object({
+  fact_id: text, type: text, summary: text, number: text.nullable(), at: time,
+  subject: text, result: text, entry_id: text, uuid: text, ordinal: revision,
+}).partial();
 
-// Keep v1 additions (including per-entry identity) at every level.
-export const panel = z.looseObject({
+export const panel = z.object({
   contract_version: z.literal(1),
-  session: z.looseObject({
-    harness, sid, resume_id: sid.nullable(), state: z.string(),
-    annotation_goal: z.string().nullable(), annotation_revision: revision.nullable(),
-    annotation_goal_unreadable: z.boolean().nullable(),
-    annotation_reading_withheld_reason: z.string().nullable(),
+  session: z.object({
+    state_detail: text.nullable(), ended_at: time, annotation_binding_why: text.nullable(),
+    annotation_goal_why: text.nullable(), annotation_goal_source: text.nullable(),
+    annotation_goal_source_at: time, annotation_goal_saved_at: time, annotation_at: time,
+    annotation_discarded_at: time, annotation_reading_refused: flag, annotation_not_accurate: flag,
+    annotation_reading_withheld: text, annotation_reading_withheld_at: time,
+    reading_eligibility: z.object({ ok: flag, reason: text.nullable(), until: time, sentence: text.nullable() }).nullable(),
+  }).partial().extend({
+    harness, sid, resume_id: sid.nullable(), state: text,
+    annotation_goal: text.nullable(), annotation_revision: count, annotation_goal_unreadable: flag.nullable(),
+    annotation_reading_withheld_reason: text.nullable(),
   }),
-  annotate: z.boolean(), annotate_unreadable: z.string(),
-  goal_history: z.array(record).nullable(),
-  draft: z.looseObject({
-    source: z.string(), text: z.string(), at: z.number(), fact_id: z.string().optional(),
-  }).nullable(),
-  citations: z.array(record), drift_view: record, checked_at: z.number().nullable(),
-  revision_read: revision.nullable(), prompt_size: record.nullable(),
-  reading_route: z.looseObject({
-    harness, provider: z.string().nullable(), model: z.string().nullable(),
-  }).nullable(),
-  reading_job: job.nullable(), checks_left: revision.nullable(), reading_reason: z.string().nullable(),
-  live_monitor: record.nullable(),
+  annotate: flag, annotate_unreadable: text,
+  goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),
+  draft: z.object({ source: text, text, at: number, fact_id: text.optional(), cut: flag.optional() }).nullable(),
+  citations: z.array(citation), drift_view: drift, checked_at: time, entries_since: count.optional(),
+  revision_read: count, prompt_size: z.object({ prompt_bytes: number, maximum_prompt_bytes: number }).nullable(),
+  reading_route: route.nullable(), reading_job: job.nullable(), checks_left: count,
+  reading_reason: text.nullable(), live_monitor: monitor.nullable(),
 });
 export type Panel = z.infer<typeof panel>;
 export const badge = z.discriminatedUnion("status", [
@@ -48,7 +108,7 @@ export const failure = z.object({
     "home-missing", "no-board", "update-compass", "update-plugin", "starting", "unsupported-provider",
     "not-found", "ambiguous", "invalid-request", "forbidden", "unavailable", "changed",
     "model-calls-paused", "daily-cap", "run-disabled", "store-unavailable", "revision-changed",
-    "adoption-refused", "save-refused", "failed", "cancelled", "not-running",
+    "adoption-refused", "save-refused", "failed", "cancelled", "retry",
     "nothing", "too-long", "correction-refused", "registration-refused",
   ]),
   revision: revision.optional(), reason: z.string().optional(),
@@ -76,7 +136,9 @@ export const pressRpc = defineRpc({
 });
 export const cancelRpc = defineRpc({
   name: "cancel", input: bound.extend({ job: id }),
-  output: z.union([failure, z.object({ state: z.literal("cancelling") })]),
+  output: z.union([failure, z.object({ state: z.literal("cancelling") }),
+    z.object({ state: z.literal("not-running"), panel: panel.optional(), binding: binding.optional(), port: z.int().optional() }),
+  ]),
 });
 export const saveRpc = defineRpc({
   name: "save", input: bound.extend({ revision, goal: z.string().refine(s => Array.from(s).length <= 1000) }),

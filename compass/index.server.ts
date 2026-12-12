@@ -1,4 +1,4 @@
-import { nodeSignal } from "./server/request";
+import { nodeSignal, Peer } from "./server/request";
 import type { PluginHandlerContext, PluginServerContext, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
 import { badgesRpc, cancelRpc, correctionRpc, panelRpc, pressRpc, registerRpc, saveRpc, watch } from "./shared/compass";
@@ -19,21 +19,40 @@ export default function contribute(server: PluginServerContext) {
   server.handle(panelRpc, (input, context) => read(input, context, signal));
   server.handle(badgesRpc, (_, { paseo }) => respond(signal => badges({ paseo, signal }), signal));
 
-  function action<I extends Action, T>(run: (input: I, current: Awaited<ReturnType<typeof resolvePanel>>,
-    context: Context) => Promise<T>) {
-    return (input: I, { paseo }: PluginHandlerContext) => respond(async signal => {
-      const context = { paseo, signal };
+  function write<T>({ paseo }: PluginHandlerContext, stop: AbortSignal, run: (context: Context) => Promise<T>) {
+    return respond(async signal => {
+      const peer = new Peer();
+      const close = () => peer.destroy();
+      signal.addEventListener("abort", close, { once: true });
+      try {
+        return await run({ paseo, signal, peer });
+      } finally {
+        signal.removeEventListener("abort", close);
+        close();
+      }
+    }, stop);
+  }
+
+  function action<I extends Action, T>(run: (input: I, current: Awaited<ReturnType<typeof resolvePanel>>) => Promise<T>) {
+    return (input: I, host: PluginHandlerContext) => write(host, signal, async context => {
       const current = await resolvePanel(input, context);
       const { panel, binding } = current.result;
       if (input.revision !== undefined && input.revision !== (panel.session.annotation_revision ?? 0)) {
         return { state: "revision-changed" as const, revision: panel.session.annotation_revision ?? 0 };
       }
       if (input.binding !== binding) throw new Refusal("changed");
-      return run(input, current, context);
-    }, signal);
+      return run(input, current);
+    });
   }
   server.handle(pressRpc, action(press));
-  server.handle(cancelRpc, action(cancel));
+  server.handle(cancelRpc, async (input, host) => {
+    const stop = nodeSignal.any([signal, nodeSignal.timeout(25000)]);
+    const answer = await write(host, stop, context => cancel(input, context));
+    if (answer.state !== "not-running") return answer;
+    // A failed or timed-out reread cannot undo the board's acknowledgement.
+    const fresh = await read(input, host, stop);
+    return fresh.state === "panel" ? { ...fresh, state: "not-running" as const } : answer;
+  });
   server.handle(saveRpc, action(save));
   server.handle(correctionRpc, action(compose));
   server.handle(registerRpc, action(register));

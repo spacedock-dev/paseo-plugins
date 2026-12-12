@@ -51,7 +51,9 @@ The server checks contract version 1 on both reads.
 The watch reads immediately, then every ten seconds or every two during a job.
 It also reads about two seconds after a turn ends. Closing the watch leaves
 the job running. Only the reader's [check action](server/actions.ts) starts
-a job. Cancel names the job. Goal edits carry the displayed revision.
+a job. Cancel verifies the session against the stored checks and names
+the job, even when the transcript is changing. Goal edits carry the
+displayed revision.
 Steer back uses the reader's clock. Codex copy receipts stay on the daemon.
 The server never sends a message to an agent.
 
@@ -69,6 +71,15 @@ are disabled. Paseo handles closing Explorer on phones.
 
 ## 5. Open decisions
 
+The board must keep the verified HTTP connection open through the action.
+The current HTTP/1.0 board closes it after each reply. Reads still work.
+The server refuses writes until Compass supports connection reuse.
+
+Copy and Put in composer require explicit confirmation from Compass for
+both providers. Today's Claude route returns only `ok`, even on a refusal.
+The plugin refuses Claude copies and inserts until Compass returns both
+`ok: true` and `registered: true`.
+
 The last release before the board routes was 3.7.1. The server requires
 a newer stable release with the version 1 replies. Pin the minimum when
 Compass publishes its first release with these routes.
@@ -82,6 +93,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Bound writes to the verified board connection and separated Cancel from transcript reads.
 - Added the local board connection and server calls.
 - Added the panel views and captures for all 49 examples.
 - Added the Explorer panel and the idle server entry.

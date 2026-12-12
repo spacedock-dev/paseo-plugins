@@ -2,8 +2,8 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import {
   cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc,
 } from "../shared/compass";
-import { object, published, Refusal } from "./board";
-import { resolvePanel, type Context } from "./session";
+import { object, Refusal } from "./board";
+import { resolveCancel, type resolvePanel, type Context } from "./session";
 
 type Current = Awaited<ReturnType<typeof resolvePanel>>;
 type Input = RpcInput<typeof pressRpc>;
@@ -29,7 +29,7 @@ export async function press(input: Input, { result, board, key }: Current): Prom
       ...(draft.fact_id && { prompt_fact: draft.fact_id }),
     }),
   });
-  const answer = object(published(body));
+  const answer = object(body);
   const running = job.safeParse(answer.job);
   if (status === 202 && answer.ok === true && running.success) {
     return { state: "running", job: running.data, ...(answer.notice != null && { notice: notice.parse(answer.notice) }) };
@@ -45,20 +45,23 @@ export async function press(input: Input, { result, board, key }: Current): Prom
   if (status === 400) throw new Refusal("invalid-request");
   const code = reason === "withheld" ? answer.withheld : reason;
   if (code === "cancelled" || code === "cancelled-unsent") throw new Refusal("cancelled");
-  return { state: "failed", ...(reason === "withheld" && typeof code === "string" && /^[a-z-]{1,64}$/.test(code) && { reason: code }) };
+  // Only eligibility codes from the board's press-time check are public.
+  if (reason === "withheld" && (code === "turn-stop" || code === "idle-unknown" || code === "unobservable" ||
+      code === "settling" || code === "stop-settling" || code === "revision-after-end")) {
+    return { state: "failed", reason: code };
+  }
+  return { state: "failed" };
 }
 
-export async function cancel(input: RpcInput<typeof cancelRpc>, { board, key, result }: Current,
-  context: Context): Promise<RpcOutput<typeof cancelRpc>> {
-  if (result.panel.reading_job?.id !== input.job) throw new Refusal("not-running");
+export async function cancel(input: RpcInput<typeof cancelRpc>, context: Context): Promise<RpcOutput<typeof cancelRpc>> {
+  const { board, key } = await resolveCancel(input, context);
   const { status, body } = await board.post("/api/reading/cancel", {
     ...key, job: input.job, press: true, observer_model: 1,
   });
   const answer = object(body);
   if (status === 202 && answer.ok === true && answer.cancelling === true) return { state: "cancelling" };
   if (status === 409 && answer.reason === "not-running") {
-    await resolvePanel(input, context);
-    throw new Refusal("not-running");
+    return { state: "not-running" };
   }
   throw new Refusal(status === 403 ? "forbidden" : "failed");
 }
@@ -73,7 +76,8 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Curr
       (answer.outcome === "stored" || answer.outcome === "unchanged")) {
     return { state: "saved", revision: saved.data };
   }
-  const current = revision.safeParse(answer.revision);
+  const discarded = status === 200 && answer.outcome === "refused" && answer.revision === null;
+  const current = revision.safeParse(discarded ? 0 : answer.revision);
   if (current.success && current.data !== input.revision) return { state: "revision-changed", revision: current.data };
   throw new Refusal(status === 403 ? "forbidden" : "save-refused");
 }
@@ -110,8 +114,7 @@ export function corrections() {
       ...key, ...(codex ? { receipt } : { text: input.text }),
     });
     const answer = object(body);
-    if (status === 403) throw new Refusal("forbidden");
-    if (status !== 200 || answer.ok !== true || (codex && answer.registered !== true) || answer.registered === false) {
+    if (status !== 200 || answer.ok !== true || answer.registered !== true) {
       throw new Refusal("registration-refused");
     }
     return { state: "registered" };
