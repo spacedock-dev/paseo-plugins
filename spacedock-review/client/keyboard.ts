@@ -6,10 +6,11 @@
  * passage reveal again in the room left.
  *
  * The cover is measured, not assumed: the panel's bottom on screen against the keyboard's top, with the
- * panel measured a frame after the keyboard moved. When the window itself shrinks for the keyboard
- * (Android's resize mode), or is shifted up by it (pan mode), the panel measured then already ends at the
- * keyboard's top, so the cover is 0 and nothing is added twice. A measure from before the keyboard moved
- * is never used with its new top. On the web, the desktop app and wide windows included, nothing listens
+ * panel measured once the window has settled for the keyboard (on Android, the panel's next layout or a
+ * short wait with none; on iOS, whose window never resizes, the next frame). When the window itself
+ * shrinks for the keyboard (Android's resize mode), or is shifted up by it (pan mode), the panel measured
+ * then already ends at the keyboard's top, so the cover is 0 and nothing is added twice. A measure from
+ * before the window settled is never used with the keyboard's new top. On the web, the desktop app and wide windows included, nothing listens
  * and nothing changes.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -57,8 +58,19 @@ export function composerInset({
 }
 
 /**
- * How long a hide that may belong to an earlier composer's keyboard waits for this composer's keyboard
- * to come back (Android announces a keyboard only once it settled, a few hundred ms after the focus).
+ * How long, after an Android show event, the panel's own layout has to report the window's change
+ * before the panel is measured anyway. Android announces the keyboard once it settled, but a window
+ * resized for it (adjustResize) reaches the panel's layout a little later, and a measure taken before
+ * that still gives the old panel, whose bottom the keyboard seems to cover. Where the window is not
+ * resized (edge to edge, adjustNothing) no layout comes, and the padding follows after this wait.
+ */
+export const SETTLE_MS = 250;
+
+/**
+ * How long a closed composer's keyboard may take to send its hide. A hide that comes within this time
+ * after a composer closed with the keyboard up, while a new composer is open, is the old keyboard
+ * leaving; it waits this long for the new composer's keyboard to come back. Any other hide (Back) is
+ * applied at once.
  */
 export const LATE_HIDE_MS = 600;
 
@@ -74,56 +86,85 @@ export function useComposerInset(composing: boolean) {
   const native = keyboardEvents(os) !== null;
   const panelRef = useRef<View>(null);
   const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
-  // The panel's bottom, with the keyboard top it was measured under: a measure asked for before the
-  // keyboard moved says nothing about the panel after it (the window may since have shrunk or panned).
-  const [panel, setPanel] = useState<{ bottom: number; under: number | null } | null>(null);
-  // What the event handlers read: the keyboard top as last heard, whether the composer is open, and
-  // when (in event order) the composer last opened and the keyboard was last announced.
-  const live = useRef({ top: null as number | null, composing, openedAt: 0, shownAt: 0, clock: 0 });
-  live.current.composing = composing;
-  const frame = useRef<number | null>(null);
+  // The panel's bottom, with the keyboard top it was measured under once the window had settled for
+  // it; `under` is undefined for a measure taken before then, which says nothing about the panel after
+  // the keyboard moved (the window may yet shrink or pan).
+  const [panel, setPanel] = useState<{ bottom: number; under: number | null | undefined } | null>(null);
+  // What the event handlers read: the keyboard top as last heard, whether the window has settled for
+  // it, and whether the composer is open.
+  const live = useRef({ top: null as number | null, settled: true, composing });
+  const settle = useRef<{ cancel: () => void } | null>(null);
+  // A hide still owed by a composer that closed with the keyboard up, and one held back for that reason.
+  const owedHide = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lateHide = useRef<ReturnType<typeof setTimeout> | null>(null);
   const held = useRef(0);
 
   const measure = useCallback(() => {
-    const under = live.current.top;
+    const under = live.current.settled ? live.current.top : undefined;
     panelRef.current?.measureInWindow((_x, y, _width, height) => setPanel({ bottom: y + height, under }));
+  }, []);
+  const cancelSettle = useCallback(() => {
+    settle.current?.cancel();
+    settle.current = null;
   }, []);
   const moveTo = useCallback(
     (top: number | null) => {
       if (top === live.current.top) return;
       live.current.top = top;
       setKeyboardTop(top);
+      cancelSettle();
+      live.current.settled = top === null;
       if (top === null) return;
-      // Measure once the frame the keyboard moved in has passed, by when a resized or panned window has
-      // moved the panel; the panel's own layout event measures again whenever it changes.
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      frame.current = requestAnimationFrame(() => {
-        frame.current = null;
+      // Measure once the window has settled for the keyboard: on iOS, whose window never resizes, the
+      // next frame; on Android at the panel's next layout, or after SETTLE_MS with none.
+      const done = () => {
+        settle.current = null;
+        live.current.settled = true;
         measure();
-      });
+      };
+      if (Platform.OS === "android") {
+        const timer = setTimeout(done, SETTLE_MS);
+        settle.current = { cancel: () => clearTimeout(timer) };
+      } else {
+        const id = requestAnimationFrame(done);
+        settle.current = { cancel: () => cancelAnimationFrame(id) };
+      }
     },
-    [measure],
+    [measure, cancelSettle],
   );
   const cancelLateHide = useCallback(() => {
     if (lateHide.current !== null) clearTimeout(lateHide.current);
     lateHide.current = null;
   }, []);
-  // A layout of the panel (a resized window, a host bar, the composer opening): measure again, and on
-  // Android first take the keyboard as React Native last announced it, so a panel that missed the event
-  // (laid out while the keyboard was already up) still knows it. Keyboard.metrics() is fed by the same
-  // Android events this hook follows; on iOS the frame-change events it follows are the newer word.
+  const cancelOwedHide = useCallback(() => {
+    if (owedHide.current !== null) clearTimeout(owedHide.current);
+    owedHide.current = null;
+  }, []);
+  // A layout of the panel (a resized window, a host bar, the composer opening): the window has settled
+  // for the keyboard, so measure again. On Android first take the keyboard as React Native last
+  // announced it, so a panel that missed the event (laid out while the keyboard was already up) still
+  // knows it. Keyboard.metrics() is fed by the same Android events this hook follows; on iOS the
+  // frame-change events it follows are the newer word.
   const onLayout = useCallback(() => {
     if (os === "android" && lateHide.current === null) {
       const metrics = Keyboard.metrics();
       moveTo(metrics ? keyboardTopOf({ endCoordinates: metrics }) : null);
     }
+    cancelSettle();
+    live.current.settled = true;
     measure();
-  }, [os, measure, moveTo]);
+  }, [os, measure, moveTo, cancelSettle]);
 
   useEffect(() => {
-    if (composing) live.current.openedAt = ++live.current.clock;
-  }, [composing]);
+    const was = live.current.composing;
+    live.current.composing = composing;
+    // A composer closing with the keyboard up owes a hide, if its keyboard goes; one that has not come
+    // within LATE_HIDE_MS is not coming (the keyboard stayed up).
+    if (was && !composing && live.current.top !== null) {
+      cancelOwedHide();
+      owedHide.current = setTimeout(() => (owedHide.current = null), LATE_HIDE_MS);
+    }
+  }, [composing, cancelOwedHide]);
   useEffect(() => {
     const events = keyboardEvents(Platform.OS);
     if (!events) return;
@@ -136,18 +177,19 @@ export function useComposerInset(composing: boolean) {
       ...events.show.map((name) =>
         Keyboard.addListener(name as "keyboardDidShow", (event) => {
           cancelLateHide();
-          live.current.shownAt = ++live.current.clock;
+          cancelOwedHide();
           moveTo(keyboardTopOf(event, screenBottom()));
         }),
       ),
       ...events.hide.map((name) =>
         Keyboard.addListener(name as "keyboardDidHide", () => {
           cancelLateHide();
-          // A hide for a keyboard announced before this composer opened can be the earlier composer's
-          // keyboard leaving while this one's comes back up: keep the padding until this composer's
-          // keyboard is announced, or for a moment if none is.
-          const now = live.current;
-          if (now.composing && now.top !== null && now.openedAt > now.shownAt) {
+          // The hide a closed composer owed, arriving after another composer opened: the earlier
+          // keyboard leaving while this one's comes back up. Keep the padding until this composer's
+          // keyboard is announced, or for a moment if none is. Any other hide (Back) applies at once.
+          const late = live.current.composing && owedHide.current !== null;
+          cancelOwedHide();
+          if (late) {
             lateHide.current = setTimeout(hide, LATE_HIDE_MS);
             return;
           }
@@ -158,15 +200,15 @@ export function useComposerInset(composing: boolean) {
     return () => {
       subscriptions.forEach((subscription) => subscription.remove());
       cancelLateHide();
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      frame.current = null;
+      cancelOwedHide();
+      cancelSettle();
     };
-  }, [moveTo, cancelLateHide]);
+  }, [moveTo, cancelLateHide, cancelOwedHide, cancelSettle]);
 
   const windowTop = os === "android" ? (StatusBar.currentHeight ?? 0) : 0;
   const up = native && composing && keyboardTop !== null;
-  // Until the panel is measured under the keyboard's current top, the padding stays as it was: 0 when
-  // the keyboard has just come up, the old cover when its height changed.
+  // Until the panel is measured under the keyboard's current top, after the window settled for it, the
+  // padding stays as it was: 0 when the keyboard has just come up, the old cover when its height changed.
   const fresh = panel !== null && panel.under === keyboardTop;
   const inset = !up
     ? 0

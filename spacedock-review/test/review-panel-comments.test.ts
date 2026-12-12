@@ -5,7 +5,7 @@
 // renderer is involved: the tests read the element tree the panel returns, and stand in for the
 // native views a ref would hold. Every name, link and comment here is demo data.
 import type { ReactElement, ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewComment, ReviewSnapshot } from "../shared/review";
 
 let slots: unknown[] = [];
@@ -130,6 +130,7 @@ const { ReviewPanel } = await import("../client/review-panel");
 const { rowQuote, splitBlocks } = await import("../client/blocks");
 const { revealOffset } = await import("../client/scroll");
 const { SPACE } = await import("../client/ui");
+const { LATE_HIDE_MS, SETTLE_MS } = await import("../client/keyboard");
 const { MAX_QUOTE_LENGTH, QUOTE_TOO_LONG } = await import("../shared/review");
 
 const theme = { colors: new Proxy({}, { get: () => "#000000" }) };
@@ -540,21 +541,32 @@ describe("a refresh that changes other passages' comments schedules no scroll", 
 
 describe("on a phone the composer sits right above the keyboard", () => {
   const document = "Alpha is here.\n\nBeta is here.\n";
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   /** Runs what waits for the next frame. */
   const nextFrame = () => {
     for (const callback of device.frames.splice(0)) callback(16);
   };
+  /** The next frame, then Android's wait for a layout of the panel, pass with nothing else happening. */
+  const settle = () => {
+    nextFrame();
+    vi.advanceTimersByTime(SETTLE_MS);
+  };
   /**
    * Fires a keyboard event as React Native sends it: its own Keyboard state first, then every listener of
-   * that name; then the next frame passes, unless `frame` is false.
+   * that name; then the window settles (see settle), unless `frame` is false.
    */
   const fire = (name: string, keyboard = { screenY: 0, height: 0 }, frame = true) => {
     const event = { endCoordinates: { screenX: 0, width: 390, ...keyboard }, duration: 250, easing: "keyboard" };
     if (name === "keyboardDidShow") device.shown = event;
     if (name === "keyboardDidHide") device.shown = null;
     for (const listener of device.listeners.get(name) ?? []) listener(event);
-    if (frame) nextFrame();
+    if (frame) settle();
   };
   /** The panel's frame as measureInWindow gives it: from `y`, `height` high. */
   const placePanel = (tree: El, frame: { y: number; height: number }) => {
@@ -637,8 +649,36 @@ describe("on a phone the composer sits right above the keyboard", () => {
         resized();
         expect(inset(render(true))).toBe(0);
       }
+      settle();
+      expect(inset(render(true))).toBe(0);
+    });
+
+    it("window resized, its layout reaching the panel only after the next frame: no render is padded", () => {
+      // The frame after the show event still measures the old panel (Fabric reads the shadow tree, which
+      // the resize has not reached yet); only the panel's own layout says the window settled.
+      const tree = openOnBeta("android", EDGE_PANEL, 24);
+      layoutPanel(tree);
+      expect(inset(render(true))).toBe(0);
+      fire("keyboardDidShow", ANDROID_KEYBOARD, false);
+      expect(inset(render(true))).toBe(0);
       nextFrame();
       expect(inset(render(true))).toBe(0);
+      placePanel(tree, { y: 32, height: 444 });
+      layoutPanel(tree);
+      expect(inset(render(true))).toBe(0);
+      settle();
+      expect(inset(render(true))).toBe(0);
+    });
+
+    it("window not resized: with no layout of the panel, the padding comes after the short wait for one", () => {
+      const tree = openOnBeta("android", EDGE_PANEL, 24);
+      layoutPanel(tree);
+      fire("keyboardDidShow", ANDROID_KEYBOARD, false);
+      nextFrame();
+      vi.advanceTimersByTime(SETTLE_MS - 1);
+      expect(inset(render(true))).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(inset(render(true))).toBe(300);
     });
 
     it("window panned for the keyboard (adjustPan): measured after the pan, the panel ends at the keyboard; nothing is added", () => {
@@ -647,7 +687,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
       fire("keyboardDidShow", ANDROID_KEYBOARD, false);
       // The pan lifts the whole window by the keyboard's height; no layout event comes with it.
       placePanel(tree, { y: 32 - 300, height: 744 });
-      nextFrame();
+      settle();
       expect(inset(render(true))).toBe(0);
     });
 
@@ -819,6 +859,35 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(composer(tree)).not.toBeNull();
     });
 
+    it("Back with a keyboard that was up before the composer opened: the padding drops at once", () => {
+      device.os = "android";
+      device.statusBar = 24;
+      current = snapshotOf(document, []);
+      let tree = render(true);
+      placePanel(tree, EDGE_PANEL);
+      fire("keyboardDidShow", ANDROID_KEYBOARD);
+      rowOf(render(true), "Beta").tap();
+      tree = render(true);
+      expect(inset(tree)).toBe(300);
+      fire("keyboardDidHide", undefined, false);
+      tree = render(true);
+      expect(inset(tree)).toBe(0);
+      expect(composer(tree)).not.toBeNull();
+    });
+
+    it("Back on a composer reopened after one closed with the keyboard staying up: the padding drops at once", () => {
+      openOnBeta("android", EDGE_PANEL, 24);
+      fire("keyboardDidShow", ANDROID_KEYBOARD);
+      (button(render(true), "Cancel").props.onPress as () => void)();
+      render(true);
+      // No hide comes for the closed composer: the keyboard stayed up.
+      vi.advanceTimersByTime(LATE_HIDE_MS);
+      rowOf(render(true), "Alpha").tap();
+      expect(inset(render(true))).toBe(300);
+      fire("keyboardDidHide", undefined, false);
+      expect(inset(render(true))).toBe(0);
+    });
+
     it.each([
       ["with no hide event after it", false],
       ["with the hide event after it", true],
@@ -871,15 +940,10 @@ describe("on a phone the composer sits right above the keyboard", () => {
       });
 
       it("no keyboard comes back: the hide applies a moment later", () => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        try {
-          reopen();
-          expect(inset(render(true))).toBe(300);
-          vi.advanceTimersByTime(1000);
-          expect(inset(render(true))).toBe(0);
-        } finally {
-          vi.useRealTimers();
-        }
+        reopen();
+        expect(inset(render(true))).toBe(300);
+        vi.advanceTimersByTime(LATE_HIDE_MS);
+        expect(inset(render(true))).toBe(0);
       });
     });
 
