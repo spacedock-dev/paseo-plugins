@@ -84,10 +84,12 @@ describe("openReview (Room side)", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("reports a 429 with its retry-after", async () => {
+  it("reports a 429 as rate limited, with neither its text nor its retry-after", async () => {
     const { openReview } = await load();
     mockFetch(() => json({ error: "Too many sessions" }, { status: 429, headers: { "retry-after": "30" } }));
-    await expect(openReview(SHARE)).rejects.toThrow("Review refused a new session: Too many sessions (retry in 30s)");
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error & { kind: string };
+    expect(error.kind).toBe("rate-limited");
+    expect(error.message).toBe("Review refused a new session.");
   });
 
   it.each([
@@ -108,26 +110,26 @@ describe("openReview (Room side)", () => {
   it("keeps a 5xx retryable even when another field names a refusal", async () => {
     const { openReview } = await load();
     mockFetch(() => json({ error: "temporarily unavailable", context: "room not found" }, { status: 503 }));
-    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
-    expect(error.message).toMatch(/^Could not open the review: /);
-    expect(error.message).not.toContain("Link not found");
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error & { refusal: unknown };
+    expect(error.message).toBe("Could not open the review (503).");
+    expect(error.refusal).toBeNull();
   });
 
   it("reads a refusal only from the error field", async () => {
     const { openReview } = await load();
     mockFetch(() => json({ detail: "room is disabled" }, { status: 403 }));
-    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
-    expect(error.message).toMatch(/^Could not open the review: /);
-    expect(error.message).not.toContain("Reviews closed");
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error & { refusal: unknown };
+    expect(error.message).toBe("Could not open the review (403).");
+    expect(error.refusal).toBeNull();
   });
 
   it("keeps an error that only contains a refusal's wording generic and retryable", async () => {
     const { openReview } = await load();
     const { refusalOfMessage } = await import("../shared/review");
     mockFetch(() => json({ error: "previous room not found; retry" }, { status: 409 }));
-    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error;
-    expect(error.message).toMatch(/^Could not open the review: /);
-    expect(error.message).not.toContain("Link not found");
+    const error = (await openReview(SHARE).catch((e: unknown) => e)) as Error & { refusal: unknown };
+    expect(error.message).toBe("Could not open the review (409).");
+    expect(error.refusal).toBeNull();
     expect(refusalOfMessage(error.message)).toBeNull();
   });
 
@@ -137,18 +139,18 @@ describe("openReview (Room side)", () => {
     expect((await openReview(SHARE)).artifactSha256).toBe("0b98f82" + "a".repeat(57));
   });
 
-  it("reports a non-2xx answer using its error text", async () => {
+  it("reports a non-2xx answer by its status only, never its text", async () => {
     const { openReview, ReviewError } = await load();
     mockFetch(() => new Response("gone for good", { status: 410, statusText: "Gone" }));
     const error = await openReview(SHARE).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ReviewError);
-    expect((error as Error).message).toBe("Could not open the review: gone for good");
+    expect((error as Error).message).toBe("Could not open the review (410).");
   });
 
-  it("falls back to the status text for an empty error body", async () => {
+  it("leaves the status text out", async () => {
     const { openReview } = await load();
     mockFetch(() => new Response("", { status: 500, statusText: "Internal Server Error" }));
-    await expect(openReview(SHARE)).rejects.toThrow("Could not open the review: Internal Server Error");
+    await expect(openReview(SHARE)).rejects.toThrow(/^Could not open the review \(500\)\.$/);
   });
 
   it("follows one redirect to another origin", async () => {
@@ -450,7 +452,7 @@ describe("postComment", () => {
         ? entered()
         : json({ error: "invalid CSRF token" }, { status: 403 }),
     );
-    await expect(postComment(input)).rejects.toThrow("Review refused (403): invalid CSRF token");
+    await expect(postComment(input)).rejects.toThrow(/^Review refused \(403\)\.$/);
   });
 
   it("does not re-enter for other refusals", async () => {
@@ -465,7 +467,7 @@ describe("postComment", () => {
     });
     const error = await postComment(input).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ReviewError);
-    expect((error as Error).message).toBe("Review refused (401): session revoked");
+    expect((error as Error).message).toBe("Review refused (401).");
     expect(enters).toBe(1);
   });
 
