@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { flushCards, READ_LEAD, readReviewTool, REVIEW_CARD_INSTRUCTIONS, showReviewTool } from "./server/card-tool";
+import { flushCards, READ_LEAD, readReviewTool, REVIEW_CARD_INSTRUCTIONS, showReviewTool, takeCards } from "./server/card-tool";
 import { listHome, recordOpened } from "./server/home";
 import { PAIRING } from "./shared/features";
 import { pairSessions } from "./server/pair";
@@ -73,6 +73,8 @@ export default function contribute(server: PluginServerContext) {
   }));
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
     const handle = paseo.agents.ref(agent.id);
+    // Taken before anything is awaited: a newer turn may queue its own card while the read is out.
+    const queued = takeCards(agent.id);
     // The replies of this turn, for share links that no tool call carded. A failed or canceled turn, an
     // unknown turn, a newer turn or a failed read gives none; the tool's own cards are flushed regardless.
     let replies: string[] = [];
@@ -87,7 +89,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     try {
-      await flushCards(agent.id, (row) => handle.timeline.append(row), replies);
+      await flushCards(agent.id, (row) => handle.timeline.append(row), replies, queued);
     } catch {
       // A refused row must not stop the pairing cards below.
     }

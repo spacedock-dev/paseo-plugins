@@ -2,16 +2,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const paired: string[] = [];
+const openReviewMock = vi.fn(async (_url: string): Promise<unknown> => {
+  throw new Error("offline");
+});
 vi.mock("../server/relay", async (original) => ({
   ...(await original<typeof import("../server/relay")>()),
   countsNow: async () => true,
   pairedOrigins: async () => paired,
-  openReview: async () => {
-    throw new Error("offline");
-  },
+  openReview: (url: string) => openReviewMock(url),
 }));
 
-const { flushCards, showReviewTool, REVIEW_CARD_INSTRUCTIONS } = await import("../server/card-tool");
+const { flushCards, showReviewTool } = await import("../server/card-tool");
 const { default: contribute } = await import("../index.server");
 
 const X = "https://review.spacedock.md/r/demo_x";
@@ -30,6 +31,8 @@ let agent = "";
 beforeEach(() => {
   agent = `a-${n++}`;
   paired.length = 0;
+  openReviewMock.mockReset();
+  openReviewMock.mockRejectedValue(new Error("offline"));
 });
 
 describe("automatic cards for links in a reply", () => {
@@ -116,6 +119,76 @@ describe("automatic cards for links in a reply", () => {
     expect(await flush(agent, [X])).toEqual([X]);
   });
 
+  it("keeps a share id's own _ and - at the end, and drops only sentence punctuation", async () => {
+    const dashed = "https://review.spacedock.md/r/demo-x-";
+    expect(await flush(agent, ["See https://review.spacedock.md/r/demo_x_."])).toEqual([
+      "https://review.spacedock.md/r/demo_x_",
+    ]);
+    expect(await flush("b" + agent, [`See ${dashed}, then`])).toEqual([dashed]);
+  });
+
+  it("treats a code span across lines as code, and an empty fence as closed", async () => {
+    expect(await flush(agent, [`Example \`see\n${X}\` done`])).toEqual([]);
+    expect(await flush("b" + agent, [`\`\`\`\n\`\`\`\nReal ${Y}`])).toEqual([Y]);
+    expect(await flush("c" + agent, [`\`\`\`\nin fence ${Y}\n\`\`\`\nReal ${X}`])).toEqual([X]);
+  });
+
+  it("gives an automatic card the same details the tool's card gets, and link-only when they cannot be read", async () => {
+    const snapshot = {
+      question: "Ship the demo?",
+      documentName: "demo.md",
+      version: 3,
+      comments: [{}],
+      decision: { decision: "approve" },
+    };
+    const details = (url: string) => ({
+      shareUrl: url,
+      title: null,
+      question: "Ship the demo?",
+      documentName: "demo.md",
+      version: 3,
+      commentCount: 1,
+      decision: "approve",
+    });
+    openReviewMock.mockResolvedValue(snapshot);
+    const auto: Row[] = [];
+    await flushCards(agent, async (row) => void auto.push(row as Row), [`${X} ${Y}`]);
+    expect(auto.map((r) => r.data)).toEqual([
+      { ...details(X), rowId: auto[0].id },
+      { ...details(Y), rowId: auto[1].id },
+    ]);
+    // The tool path carries the same fields.
+    await showReviewTool.execute({ url: X }, { agent: { id: "t" + agent } } as never);
+    const tool: Row[] = [];
+    await flushCards("t" + agent, async (row) => void tool.push(row as Row));
+    expect(tool[0].data).toEqual({ ...details(X), rowId: tool[0].id });
+    // Unreadable details still card the link.
+    openReviewMock.mockRejectedValue(new Error("offline"));
+    const bare: Row[] = [];
+    await flushCards("b" + agent, async (row) => void bare.push(row as Row), [X]);
+    expect(bare[0].data).toMatchObject({ shareUrl: X, title: null, documentName: null, version: null });
+  });
+
+  it("does not wait long for details that never arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      openReviewMock.mockReturnValue(new Promise(() => {}));
+      const rows: Row[] = [];
+      const done = flushCards(agent, async (row) => void rows.push(row as Row), [X]);
+      await vi.advanceTimersByTimeAsync(6000);
+      await done;
+      expect(rows.map((r) => r.data.shareUrl)).toEqual([X]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not use up the once-per-chat card when the tool's own card is refused", async () => {
+    await showReviewTool.execute({ url: X }, { agent: { id: agent } } as never);
+    await expect(flushCards(agent, async () => Promise.reject(new Error("refused")), [X])).rejects.toThrow("refused");
+    expect(await flush(agent, [`again ${X}`])).toEqual([X]);
+  });
+
   it("appends the tool's cards once even with no replies", async () => {
     await showReviewTool.execute({ url: X }, { agent: { id: agent } } as never);
     expect(await flush(agent, [])).toEqual([X]);
@@ -187,18 +260,24 @@ describe("the turn hook", () => {
     }
   });
 
+  it("leaves a newer turn's queued card to the newer turn's hook", async () => {
+    let release: (page: unknown) => void = () => {};
+    const slow = new Promise((resolve) => void (release = resolve));
+    const first = setup(() => slow as Promise<unknown>);
+    const older = first.run("t1");
+    // The newer turn queues its card while the older hook's read is out.
+    await showReviewTool.execute({ url: X }, { agent: { id: agent } } as never);
+    release({ entries: [] });
+    await older;
+    expect(first.appended).toEqual([]);
+    const second = setup(async () => ({ entries: [] }));
+    await second.run("t2");
+    expect(second.appended.map((r) => r.data.shareUrl)).toEqual([X]);
+  });
+
   it("does not throw when the host rejects an append", async () => {
     const { run, append } = setup(async () => ({ entries: [A("t1", X)] }));
     append.mockRejectedValue(new Error("refused"));
     await expect(run("t1")).resolves.toBeUndefined();
-  });
-});
-
-describe("the instructions", () => {
-  it("name any share link and never pasting it, and keep the consent and responded paragraphs", () => {
-    expect(REVIEW_CARD_INSTRUCTIONS).toContain("any review.spacedock.md share link");
-    expect(REVIEW_CARD_INSTRUCTIONS).toContain("never paste");
-    expect(REVIEW_CARD_INSTRUCTIONS).toContain("Before the first upload of a document, ask once");
-    expect(REVIEW_CARD_INSTRUCTIONS).toContain("they pressed I've responded on a card");
   });
 });

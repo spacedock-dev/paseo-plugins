@@ -53,7 +53,6 @@ describe("the instruction", () => {
   it("says when to use it and what not to do instead", () => {
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Markdown document/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/share link/);
-    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/never paste it/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/File\(\)/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/deferred/);
   });

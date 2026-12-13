@@ -63,6 +63,36 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "edit a file or run commands: answer those as usual.",
 ].join("\n");
 
+/** The card's data for a share link: the review's snapshot details when they can be read, else link-only. */
+async function cardData(
+  shareUrl: string,
+  given: { title: string | null; question: string | null },
+): Promise<ReviewCardData> {
+  const data: ReviewCardData = {
+    shareUrl,
+    title: given.title,
+    question: given.question,
+    documentName: null,
+    version: null,
+    commentCount: null,
+    decision: null,
+  };
+  try {
+    const snapshot = await openReview(shareUrl);
+    data.question = snapshot.question ?? data.question;
+    data.documentName = snapshot.documentName;
+    data.version = snapshot.version;
+    data.commentCount = snapshot.comments.length;
+    data.decision = snapshot.decision?.decision ?? null;
+  } catch {
+    // The card still opens the review; the details are a nicety.
+  }
+  return data;
+}
+
+/** How long turn end waits for the details of the automatic cards, all fetched together. */
+const DETAILS_WAIT_MS = 5000;
+
 export const showReviewTool = defineAgentTool({
   name: "spacedock_review_show",
   title: "Show a Spacedock Review card",
@@ -102,25 +132,7 @@ export const showReviewTool = defineAgentTool({
     if (!hasShareShape(shareUrl)) return { isError: true, text: `Not a Spacedock Review share link: ${shareUrl}` };
     if (!(await countsNow(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
 
-    const data: ReviewCardData = {
-      shareUrl,
-      title: title ?? null,
-      question: question ?? null,
-      documentName: null,
-      version: null,
-      commentCount: null,
-      decision: null,
-    };
-    try {
-      const snapshot = await openReview(shareUrl);
-      data.question = snapshot.question ?? data.question;
-      data.documentName = snapshot.documentName;
-      data.version = snapshot.version;
-      data.commentCount = snapshot.comments.length;
-      data.decision = snapshot.decision?.decision ?? null;
-    } catch {
-      // The card still opens the review; the details are a nicety.
-    }
+    const data = await cardData(shareUrl, { title: title ?? null, question: question ?? null });
     const shareId = shareUrl.split(SHARE_PREFIX)[1] ?? "review";
     // Appended now, the row would sit among this turn's tool calls and Paseo folds it into the
     // collapsed "Used N tools" group. Hold it until the turn ends, so it lands under the reply.
@@ -267,79 +279,118 @@ function linkKey(url: string): string {
   return parsed.origin + parsed.pathname;
 }
 
-/** Text with fenced and inline code removed, so an example link there is left literal. */
+/** Text with fenced and inline code replaced by blanks, so an example link there is left literal. */
 function withoutCode(text: string): string {
-  return text.replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[`~]*[ \t]*(?=\n|$)|$)/g, "$1").replace(/`[^`\n]*`/g, " ");
+  const kept: string[] = [];
+  let fence: { char: string; size: number } | null = null;
+  for (const line of text.split("\n")) {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence.char && close[1].length >= fence.size) fence = null;
+      kept.push("");
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (open) {
+      fence = { char: open[1][0], size: open[1].length };
+      kept.push("");
+      continue;
+    }
+    kept.push(line);
+  }
+  // A code span runs between backtick runs of the same length and does not cross a blank line.
+  return kept.join("\n").replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g, " ");
 }
 
 /**
  * The share links an agent's reply names, in order of first mention, on review.spacedock.md or a paired origin.
- * A link ends at whitespace, a bracket or a quote; sentence punctuation after it is not part of it; a fragment is
- * dropped. A candidate with a query or more path is not a share link.
+ * A link ends at whitespace, a bracket or a quote; sentence punctuation after it is not part of it (a share
+ * id's own `_` and `-` are); a fragment is dropped. A candidate with a query or more path is not a share link.
  */
 export function replyShareLinks(text: string, paired: readonly string[]): string[] {
   const links: string[] = [];
   for (const match of withoutCode(text).matchAll(/https:\/\/[^\s<>()[\]{}"'`]+/gi)) {
-    const candidate = match[0].replace(/#.*$/, "").replace(/[.,;:!?*_]+$/, "");
+    const candidate = match[0].replace(/#.*$/, "").replace(/[.,;:!?*]+$/, "");
     if (!hasShareShape(candidate) || !isShareUrl(candidate, paired)) continue;
-    links.push(new URL(candidate).origin + new URL(candidate).pathname);
+    const url = new URL(candidate);
+    links.push(url.origin + url.pathname);
   }
   return links;
 }
 
 type CardRow = { type: "plugin"; id: string; kind: string; version: number; data: ReviewCardData };
+type QueuedCard = { id: string; data: ReviewCardData };
 
 /**
- * Appends the cards an agent asked for during the turn that just ended, then one card for each share link
- * its replies (`replies`, one string per assistant message) name that has no card yet in this agent's chat.
+ * Takes the cards the agent asked for so far out of the queue. A turn's hook takes them before it awaits
+ * anything, so a newer turn's cards are never taken by an older turn's hook.
+ */
+export function takeCards(agentId: string): QueuedCard[] {
+  const rows = pendingCards.get(agentId) ?? [];
+  pendingCards.delete(agentId);
+  return rows;
+}
+
+/**
+ * Appends `queued` (the cards the agent asked for during the turn that just ended), then one card for each
+ * share link its replies (`replies`, one string per assistant message) name that has no card yet in this
+ * agent's chat. A link counts as shown only once its card was appended.
  */
 export async function flushCards(
   agentId: string,
   append: (row: CardRow) => Promise<unknown>,
   replies: readonly string[] = [],
+  queued: readonly QueuedCard[] = takeCards(agentId),
 ): Promise<void> {
-  const rows = pendingCards.get(agentId) ?? [];
-  pendingCards.delete(agentId);
   const shown = shownLinks.get(agentId) ?? new Set<string>();
   shownLinks.set(agentId, shown);
-  for (const row of rows) {
-    shown.add(linkKey(row.data.shareUrl));
-  }
   let failure: unknown = null;
-  for (const row of rows) {
+  for (const row of queued) {
     try {
       await append({ type: "plugin", id: row.id, kind: REVIEW_CARD_KIND, version: 1, data: row.data });
+      shown.add(linkKey(row.data.shareUrl));
     } catch (error) {
       failure ??= error;
     }
   }
   if (replies.length > 0) {
     const paired = await pairedOrigins().catch(() => []);
+    const fresh: string[] = [];
     for (const reply of replies) {
       for (const shareUrl of replyShareLinks(reply, paired)) {
         const key = linkKey(shareUrl);
-        if (shown.has(key)) continue;
-        const shareId = shareUrl.split(SHARE_PREFIX)[1] ?? "review";
-        const id = `card-${shareId}-auto-${randomUUID()}`;
-        const data: ReviewCardData = {
-          shareUrl,
-          rowId: id,
-          title: null,
-          question: null,
-          documentName: null,
-          version: null,
-          commentCount: null,
-          decision: null,
-        };
-        shown.add(key);
-        try {
-          await append({ type: "plugin", id, kind: REVIEW_CARD_KIND, version: 1, data });
-        } catch {
-          // The host refused the row: forget the link so a later reply may card it.
-          shown.delete(key);
-        }
+        if (shown.has(key) || fresh.some((url) => linkKey(url) === key)) continue;
+        fresh.push(shareUrl);
+      }
+    }
+    // The same details the tool's cards carry, fetched together and for a bounded time.
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(resolve, DETAILS_WAIT_MS, null);
+    });
+    const details = await Promise.all(
+      fresh.map((shareUrl) =>
+        Promise.race([cardData(shareUrl, { title: null, question: null }), timeout]).then(
+          (data) => data ?? cardData0(shareUrl),
+        ),
+      ),
+    ).finally(() => clearTimeout(timer));
+    for (const data of details) {
+      const shareId = data.shareUrl.split(SHARE_PREFIX)[1] ?? "review";
+      const id = `card-${shareId}-auto-${randomUUID()}`;
+      data.rowId = id;
+      try {
+        await append({ type: "plugin", id, kind: REVIEW_CARD_KIND, version: 1, data });
+        shown.add(linkKey(data.shareUrl));
+      } catch {
+        // The host refused the row; the link stays unshown so a later reply may card it.
       }
     }
   }
   if (failure) throw failure;
+}
+
+/** A link-only card's data. */
+function cardData0(shareUrl: string): ReviewCardData {
+  return { shareUrl, title: null, question: null, documentName: null, version: null, commentCount: null, decision: null };
 }
