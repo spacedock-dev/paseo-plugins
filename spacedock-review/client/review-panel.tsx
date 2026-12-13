@@ -321,8 +321,12 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const shareUrl = tabState.history.at(-1) ?? HOME;
   const canGoBack = tabState.history.length > 1;
   const workspaceLayout = useWorkspaceLayout(workspaceId);
-  // Only a tab that is shown looks for news; a tab kept open underneath another does not.
-  const visible = useWorkspaceLayout(workspaceId, (state) => state.focusedTabId === paseoTab.id);
+  // Only a tab that is shown looks for news: the focused one, or the selected tab of any visible pane
+  // (a side pane beside the chat is shown without being focused); a tab kept open underneath another does not.
+  const visible = useWorkspaceLayout(
+    workspaceId,
+    (state) => state.focusedTabId === paseoTab.id || state.panes.some((pane) => pane.activeTabId === paseoTab.id),
+  );
   const look = useMemo(() => lookOf(theme), [theme]);
   const c = theme.colors;
   const pad = gutterFor(layout.compact);
@@ -358,12 +362,15 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     gcTime: 0,
     retry: false,
   });
+  // Who reads the review now, as the stored read just answered. The fresh read is keyed by it, so a read that
+  // another account's panel left pending is never the one this panel waits for.
+  const identity = stored.data?.identity ?? null;
   // Every open reloads in the background (a fresh entry in this client's cache does not skip it), and an
   // open panel looks again every minute. A reload never blocks the screen.
   const query = useQuery({
-    queryKey: ["spacedock-review", shareUrl],
+    queryKey: ["spacedock-review", shareUrl, identity ?? ""],
     queryFn: () => openReview({ shareUrl }),
-    enabled: shareUrl.length > 0,
+    enabled: shareUrl.length > 0 && !stored.isPending,
     staleTime: 0,
     refetchOnMount: "always",
     refetchInterval: visible ? REFRESH_MS : false,
@@ -374,7 +381,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // Whatever this client's cache holds from before this panel opened the link, or from before a refusal, may
   // belong to another account or session: only what arrived since counts.
   const viewStart = useMemo(() => (shareUrl ? Date.now() : 0), [shareUrl]);
-  const [refusedState, setRefusedState] = useState<{ at: number; refusal: LinkRefusal } | null>(null);
+  // A refusal belongs to the link it was given for: another link in this panel is not refused by it.
+  const [refusedAt, setRefusedState] = useState<{ link: string; at: number; refusal: LinkRefusal } | null>(null);
+  const refusedState = refusedAt?.link === shareUrl ? refusedAt : null;
   const floor = Math.max(viewStart, refusedState?.at ?? 0);
   const storedData = stored.data && stored.dataUpdatedAt >= floor ? stored.data : undefined;
   const freshData = query.data && query.dataUpdatedAt >= floor ? query.data : undefined;
@@ -506,10 +515,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const refused = Boolean(refusal?.stop);
   useEffect(() => {
     if (!current?.stop) return;
-    setRefusedState((now) => now ?? { at: Date.now(), refusal: current });
+    setRefusedState((now) => (now?.link === shareUrl ? now : { link: shareUrl, at: Date.now(), refusal: current }));
     setSwap(EMPTY_SWAP);
-    queryClient.removeQueries({ queryKey: ["spacedock-review-stored", shareUrl] });
-  }, [current, queryClient, shareUrl]);
+  }, [current, shareUrl]);
   // A newer read than the refusal ends it.
   useEffect(() => {
     if (refusedState && freshData && !current?.stop) setRefusedState(null);

@@ -248,7 +248,7 @@ export async function request(url: string, init: RequestInit): Promise<Response>
  * Enters the Room of the review `shareUrl` names. Returns the link (the review's identity, as given) and
  * the origin its Room is at, which differs after a redirect.
  */
-async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: string; origin: string }> {
+async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: string; origin: string; session: RoomSession }> {
   const link = await checkedLink(shareUrl);
   const store = await loadSessions();
   const held = store.get(link);
@@ -285,9 +285,11 @@ async function enter(shareUrl: string): Promise<{ answer: RoomReply; link: strin
     if (!cookie) throw new ReviewError("Review did not start a session.");
     // Stored under the link the person opened; a redirect target is only where its requests go.
     const csrf = names(answer, "csrfToken") ? answer.csrfToken : undefined;
-    store.set(link, { cookie, csrf: csrf!, ...(url === link ? {} : { target: url }) });
+    const session: RoomSession = { cookie, csrf: csrf!, ...(url === link ? {} : { target: url }) };
+    store.set(link, session);
     await saveSessions();
-    return { answer, link, origin };
+    // The session this enter itself made, so what is read with it is tied to it even if another enter replaces it meanwhile.
+    return { answer, link, origin, session };
   }
   throw new ReviewError("Review redirected more than once.");
 }
@@ -549,17 +551,23 @@ export function imagesOf(list: unknown): ReviewImage[] {
  * credential for the Room's origin. `owner` is null with no session. A stored read belongs to the identity its
  * request started with, so a re-pairing or a replaced session in between leaves it to nobody else.
  */
-export async function identityOf(link: string): Promise<{ owner: string | null; room: DeviceCredential | null }> {
-  const session = (await loadSessions()).get(link);
-  if (!session) return { owner: null, room: null };
+export async function identityOf(
+  link: string,
+  entered?: RoomSession,
+): Promise<{ owner: string | null; devices: string | null; room: DeviceCredential | null }> {
+  const session = entered ?? (await loadSessions()).get(link);
+  if (!session) return { owner: null, devices: null, room: null };
   const linkOrigin = new URL(link).origin;
   const roomOrigin = new URL(roomUrl(link, session)).origin;
   const linkDevice = await deviceCredential(linkOrigin);
   const room = roomOrigin === linkOrigin ? linkDevice : await deviceCredential(roomOrigin);
-  const owner = createHash("sha256")
-    .update(JSON.stringify([linkDevice?.deviceId ?? null, room?.deviceId ?? null, session.cookie]))
-    .digest("hex");
-  return { owner, room };
+  const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  return {
+    owner: digest([linkDevice?.deviceId ?? null, room?.deviceId ?? null, session.cookie]),
+    // The device part alone: a read that began under other devices than it ended under holds no publisher data.
+    devices: digest([linkDevice?.deviceId ?? null, room?.deviceId ?? null]),
+    room,
+  };
 }
 
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
@@ -570,8 +578,8 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
 export async function openReviewOwned(shareUrl: string): Promise<{ snapshot: ReviewSnapshot; owner: string | null }> {
   // When this read began: replies to overlapping reads are ordered by it, not by when each one finished.
   const startedAt = new Date().toISOString();
-  const { answer, link, origin } = await enter(shareUrl);
-  const { owner, room } = await identityOf(link);
+  const { answer, link, origin, session } = await enter(shareUrl);
+  const { owner, devices, room } = await identityOf(link, session);
   // Only the answer to entering has `read`; from here on `answer` is that shape.
   if (!names(answer, "read") || !isThere(answer.read)) throw new ReviewError("Review answered without the document.");
   const read = answer.read;
@@ -587,11 +595,16 @@ export async function openReviewOwned(shareUrl: string): Promise<{ snapshot: Rev
   // the reader; any other failure stays silent, as before.
   let publisherReadError: string | null = null;
   let failedParts = false;
-  const publisher = await publisherRead(origin, answer.briefingId!, room).catch((error: unknown) => {
+  const listed = await publisherRead(origin, answer.briefingId!, room).catch((error: unknown) => {
     if (error instanceof RedirectRefused) publisherReadError = REDIRECT_REFUSED;
     failedParts = room !== null;
     return null;
   });
+  // The devices changed (a pairing, an unpairing) while it was read: what the old device's publisher read
+  // returned is not for whoever holds the credentials now, so it is left out and nothing of it is stored.
+  const moved = listed !== null && (await identityOf(link, session)).devices !== devices;
+  const publisher = moved ? null : listed;
+  if (moved) failedParts = true;
   // This session's own comments come back on every enter; the publisher's listing can lag them.
   const own: ReviewComment[] = [];
   for (const submission of read.submissions ?? []) {
@@ -672,7 +685,7 @@ export async function openReviewOwned(shareUrl: string): Promise<{ snapshot: Rev
     fetchedAt: startedAt,
     ...(failedParts || (publisher !== null && !publisher.complete) ? { partial: true } : {}),
   };
-  return { snapshot, owner };
+  return { snapshot, owner: moved ? null : owner };
 }
 
 export async function postComment(input: {

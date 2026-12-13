@@ -226,7 +226,12 @@ export const openReviewRpc = defineRpc({
 export const cachedReviewRpc = defineRpc({
   name: "review.cached",
   input: z.object({ shareUrl: z.string() }),
-  output: z.object({ cached: z.boolean(), snapshot: reviewSnapshot.nullable() }),
+  output: z.object({
+    cached: z.boolean(),
+    snapshot: reviewSnapshot.nullable(),
+    /** An opaque digest of who reads the review now (device ids and session); null with no session. The panel keys its reads by it. */
+    identity: z.string().nullable(),
+  }),
 });
 
 /** The longest quote Review takes, in UTF-16 units as Review counts them. */

@@ -6,7 +6,7 @@ import { pairSessions } from "./server/pair";
 import { flushPairCards, pairTool } from "./server/pair-tool";
 import { publishMarkdown } from "./server/publish";
 import { watchOrigins } from "./server/origins";
-import { COMMENT_LEAD, countsNow, failureText, openReviewOwned, pairedOrigins, postComment, ReviewError } from "./server/relay";
+import { COMMENT_LEAD, countsNow, failureText, identityOf, openReviewOwned, pairedOrigins, postComment, ReviewError } from "./server/relay";
 import { beginRead, clearSnapshot, readSnapshot, storeSnapshot } from "./server/snapshot-cache";
 import {
   pairAgainRpc,
@@ -52,8 +52,11 @@ export default function contribute(server: PluginServerContext) {
   // the credentials now. The read tool never goes through here: it always reads fresh.
   server.handle(cachedReviewRpc, async ({ shareUrl }) => {
     const link = shareUrl.trim().replace(/#.*$/, "");
-    const snapshot = (await countsNow(link)) ? await readSnapshot(link).catch(() => null) : null;
-    return { cached: snapshot !== null, snapshot };
+    if (!(await countsNow(link))) return { cached: false, snapshot: null, identity: null };
+    // One identity for the read and for what the panel keys its fresh read by.
+    const { owner } = await identityOf(link);
+    const snapshot = owner === null ? null : await readSnapshot(link, owner).catch(() => null);
+    return { cached: snapshot !== null, snapshot, identity: owner };
   });
   server.handle(homeRpc, () => listHome());
   server.handle(originsRpc, async () => ({ paired: await pairedOrigins() }));

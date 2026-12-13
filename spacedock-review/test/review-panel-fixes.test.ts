@@ -114,26 +114,33 @@ vi.mock("@getpaseo/plugin/client", () => ({
   openExternalUrl: vi.fn(),
   useRpc: () => vi.fn(),
   useSubscription: vi.fn(),
-  useTabState: () => [{ history: [SHARE_URL], shared: false, seen: 0 }, vi.fn()],
+  useTabState: () => [{ history: links, shared: false, seen: 0 }, vi.fn()],
   useWorkspaceLayout: (_id: string, select?: (state: unknown) => unknown) =>
-    select ? select({ focusedTabId: shownTab, panes: [], tabs: [] }) : { get: () => ({ panes: [], tabs: [] }), open: vi.fn(), focus: vi.fn() },
+    select ? select({ focusedTabId: shownTab, panes: panes.map((activeTabId) => ({ activeTabId })), tabs: [] }) : { get: () => ({ panes: [], tabs: [] }), open: vi.fn(), focus: vi.fn() },
 }));
 let shownTab = "t1";
+let panes: string[] = [];
+let links: string[] = [];
+let freshKey: string[] = [];
+let freshEnabled = true;
 let current: ReviewSnapshot | undefined;
 let stamp = 8_000_000_000_000;
-let cached: { cached: boolean; snapshot: ReviewSnapshot | null } | undefined;
+let cached: { cached: boolean; snapshot: ReviewSnapshot | null; identity?: string | null } | undefined;
 let fetchError: Error | null;
 let fetching: boolean;
 let interval: number | false | undefined;
 let sendPending = false;
+let storedPending = false;
 const retry = vi.fn();
 const remove = vi.fn();
 vi.mock("@tanstack/react-query", () => ({
   useMutation: () => {
     return { mutate: () => { sendPending = true; }, reset: vi.fn(), isPending: sendPending, isError: false };
   },
-  useQuery: (options: { queryKey: string[]; refetchInterval?: number | false }) => {
-    if (options.queryKey[0] === "spacedock-review-stored") return { data: cached, dataUpdatedAt: stamp };
+  useQuery: (options: { queryKey: string[]; refetchInterval?: number | false; enabled?: boolean }) => {
+    if (options.queryKey[0] === "spacedock-review-stored") return { data: cached, dataUpdatedAt: stamp, isPending: storedPending };
+    freshKey = options.queryKey;
+    freshEnabled = options.enabled !== false;
     interval = options.refetchInterval;
     return { data: current, isPending: fetching && !current, isError: Boolean(fetchError), error: fetchError, isFetching: fetching, dataUpdatedAt: stamp, refetch: retry };
   },
@@ -141,6 +148,9 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 beforeEach(() => {
   shownTab = "t1";
+  panes = [];
+  links = [SHARE_URL];
+  storedPending = false;
   stamp = 8_000_000_000_000;
   current = undefined;
   cached = undefined;
@@ -351,4 +361,58 @@ it("a version held for an unsent draft is shown, with the draft, by Show", () =>
   const held = render();
   expect(typeof notice(held)?.props.onAction).toBe("function");
   expect(draftOf(held)).toBe("Check this date");
+});
+
+it("polls while its tab is the selected tab of a visible pane that does not have focus", () => {
+  current = snapshotOf(monday, []);
+  shownTab = "t2";
+  panes = ["t1", "t2"];
+  render();
+  expect(interval).toBe(60_000);
+  panes = ["t3", "t2"];
+  render();
+  expect(interval).toBe(false);
+});
+
+it("a refusal given for one link does not hide another link's stored document", async () => {
+  const { linkRefusalIn, refusalMessage } = await import("../shared/review");
+  current = snapshotOf(monday, []);
+  expect(rows(render()).length).toBe(1);
+  stamp += 10;
+  fetchError = new Error(refusalMessage(linkRefusalIn(410, JSON.stringify({ code: "ROOM_EXPIRED" }))!));
+  expect(rows(render()).length).toBe(0);
+  stamp += 10;
+  const other = `${SHARE_URL}-second`;
+  links = [SHARE_URL, other];
+  fetchError = null;
+  current = undefined;
+  cached = { cached: true, snapshot: { ...snapshotOf(friday, []), shareUrl: other } };
+  fetching = true;
+  expect(rows(render()).map((row) => row.source)).toContain(friday);
+});
+
+it("the fresh read is keyed by the link and by who reads it, and waits for the stored read to say who", () => {
+  storedPending = true;
+  render();
+  expect(freshEnabled).toBe(false);
+  storedPending = false;
+  cached = { cached: false, snapshot: null, identity: "account-a" };
+  render();
+  const keyA = freshKey;
+  expect(freshEnabled).toBe(true);
+  cached = { cached: false, snapshot: null, identity: "account-b" };
+  render();
+  expect(freshKey).not.toEqual(keyA);
+  expect(freshKey).toContain(SHARE_URL);
+  expect(keyA).toContain("account-a");
+});
+
+it("a read that lost the publisher's access replaces the comments it allowed", () => {
+  const shown = { ...snapshotOf(monday, [{ body: "Publisher-only comment", quote: monday }]), publisherAccess: true, commentSource: "publisher" as const };
+  current = shown;
+  expect(bodies(rowOf(render(), monday))).toEqual(["Publisher-only comment"]);
+  stamp += 10;
+  current = { ...snapshotOf(monday, []), publisherAccess: false, commentSource: "session" as const, partial: true, fetchedAt: "2099-01-01T00:00:00.000Z" };
+  stamp += 10;
+  expect(bodies(rowOf(render(), monday))).toEqual([]);
 });

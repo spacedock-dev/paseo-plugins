@@ -142,17 +142,30 @@ export function storeSnapshot(snapshot: ReviewSnapshot, began: number, owner: st
   return exclusive(snapshot.shareUrl, () => store(snapshot, began, owner));
 }
 
-async function store(snapshot: ReviewSnapshot, began: number, owner: string | null): Promise<void> {
+async function store(snapshot: ReviewSnapshot, startedAt: number, owner: string | null): Promise<void> {
   const link = snapshot.shareUrl;
   // `owner` is who the read started as; with no session there is no one to keep it for.
-  if (!hasShareShape(link) || owner === null || (cleared.get(link) ?? 0) > began) return;
+  if (!hasShareShape(link) || owner === null || (cleared.get(link) ?? 0) > startedAt) return;
+  // Held only while that identity still reads this link: a replaced session or another pairing ends it.
+  if ((await identityOf(link)).owner !== owner) return;
+  let began = startedAt;
   const existing = await readSnapshot(link, owner);
   if (existing) {
-    // A later version is never replaced by an earlier one, nor a read by an older one of its version.
-    if (existing.version > snapshot.version) return;
-    if (existing.version === snapshot.version && existing.fetchedAt >= snapshot.fetchedAt) return;
-    // A read with a part missing does not replace the complete one of the same version.
-    if (existing.version === snapshot.version && snapshot.partial) return;
+    // Access to the publisher's comments is gone: the copy that held them goes, and so does any write that
+    // began before this one. What was read without them stays only if it is whole.
+    if (existing.publisherAccess && !snapshot.publisherAccess) {
+      counter += 1;
+      cleared.set(link, counter);
+      began = counter;
+      await rm(fileOf(link), { force: true }).catch(() => undefined);
+      if (snapshot.partial) return;
+    } else {
+      // A later version is never replaced by an earlier one, nor a read by an older one of its version.
+      if (existing.version > snapshot.version) return;
+      if (existing.version === snapshot.version && existing.fetchedAt >= snapshot.fetchedAt) return;
+      // A read with a part missing does not replace the complete one of the same version.
+      if (existing.version === snapshot.version && snapshot.partial) return;
+    }
   }
   const text = JSON.stringify({ format: FORMAT, link, owner, snapshot: projection(snapshot) });
   if (Buffer.byteLength(text) > CACHE_MAX_BYTES / 4) return;
@@ -166,6 +179,11 @@ async function store(snapshot: ReviewSnapshot, began: number, owner: string | nu
     return;
   }
   await rename(tmp, file);
+  // The same, for a clear that came while the rename was under way: it already ran, so the file goes now.
+  if ((cleared.get(link) ?? 0) > began) {
+    await rm(file, { force: true }).catch(() => undefined);
+    return;
+  }
   await chmod(file, 0o600);
   await utimes(file, new Date(), new Date()).catch(() => undefined);
   await prune();

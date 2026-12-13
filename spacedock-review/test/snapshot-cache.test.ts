@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewSnapshot } from "../shared/review";
@@ -18,7 +18,7 @@ async function boot() {
   const call = <T,>(name: string, input: unknown) => handlers.get(name)!(input as never) as Promise<T>;
   return {
     open: (shareUrl = SHARE) => call<ReviewSnapshot>("review.open", { shareUrl }),
-    cached: (shareUrl = SHARE) => call<{ cached: boolean; snapshot: ReviewSnapshot | null }>("review.cached", { shareUrl }),
+    cached: (shareUrl = SHARE) => call<{ cached: boolean; snapshot: ReviewSnapshot | null; identity: string | null }>("review.cached", { shareUrl }),
   };
 }
 
@@ -57,7 +57,7 @@ describe("stored snapshot per link", () => {
 
   it("answers a miss for a link never opened", async () => {
     const hit = await (await boot()).cached();
-    expect(hit).toEqual({ cached: false, snapshot: null });
+    expect(hit).toMatchObject({ cached: false, snapshot: null });
   });
 
   it("writes one 0600 file holding no cookie, CSRF, secret, handoff or draft scope", async () => {
@@ -197,11 +197,11 @@ describe("whose snapshot it is", () => {
     expect((await app.cached()).snapshot?.question).toBe("Private question");
     // Another account pairs on this computer.
     await writeCredential(state.dir, ORIGIN, { deviceId: "dev_NEW", secret: "sec_NEW" });
-    expect(await app.cached()).toEqual({ cached: false, snapshot: null });
+    expect(await app.cached()).toMatchObject({ cached: false, snapshot: null });
     // Unpaired: the guest does not see the device's snapshot either.
     const { rm } = await import("node:fs/promises");
     await rm(join(state.dir, "subspace"), { recursive: true });
-    expect(await app.cached()).toEqual({ cached: false, snapshot: null });
+    expect(await app.cached()).toMatchObject({ cached: false, snapshot: null });
     // The original identity again is a hit.
     await writeCredential(state.dir, ORIGIN, { deviceId: "dev_OLD", secret: "sec_OLD" });
     expect((await app.cached()).snapshot?.question).toBe("Private question");
@@ -235,19 +235,18 @@ describe("limits and order", () => {
   });
 
   it("keeps at most the allowed number of links, dropping the oldest", async () => {
-    const { storeSnapshot, readSnapshot, beginRead, CACHE_MAX_ENTRIES } = await import("../server/snapshot-cache");
+    const { readSnapshot, CACHE_MAX_ENTRIES } = await import("../server/snapshot-cache");
     mockFetch(() => room());
-    const base = await (await boot()).open();
-    await mkdir(dirOf(), { recursive: true });
+    const app = await boot();
     for (let i = 0; i < CACHE_MAX_ENTRIES + 1; i += 1) {
-      const link = `${ORIGIN}/r/link_${i}`;
-      await storeSnapshot({ ...base, shareUrl: link }, beginRead(), "owner");
+      await app.open(`${ORIGIN}/r/link_${i}`);
       await new Promise((r) => setTimeout(r, 5));
     }
+    const { identity: owner } = await app.cached(`${ORIGIN}/r/link_0`);
     const files = (await readdir(dirOf())).filter((n) => n.endsWith(".json"));
     expect(files).toHaveLength(CACHE_MAX_ENTRIES);
-    expect(await readSnapshot(`${ORIGIN}/r/link_0`, "owner")).toBeNull();
-    expect(await readSnapshot(`${ORIGIN}/r/link_${CACHE_MAX_ENTRIES}`, "owner")).not.toBeNull();
+    expect(await readSnapshot(`${ORIGIN}/r/link_0`, owner)).toBeNull();
+    expect(await readSnapshot(`${ORIGIN}/r/link_${CACHE_MAX_ENTRIES}`, owner)).not.toBeNull();
   });
 });
 
