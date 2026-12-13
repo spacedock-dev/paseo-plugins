@@ -11,7 +11,7 @@ import type { ZodType } from "zod";
 import contribute from "../index.server";
 import { board, type Reply } from "./board";
 
-// spacedock-dev/compass 3e844edfb780c6c6c76cfeee7160f00d79e12280
+// spacedock-dev/compass 6d056424fe6330b81e05d68163751d7863a252f6
 const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url));
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
@@ -108,7 +108,7 @@ afterEach(async () => {
 });
 
 it("The reader gets the 15 pinned board answers, including the two forbidden query refusals", async () => {
-  expect(createHash("sha256").update(source).digest("hex")).toBe("d0f483960880260998c9481bc3317320776b6275bbc8eb18b9af6afba4b7a387");
+  expect(createHash("sha256").update(source).digest("hex")).toBe("d1ede9cb9995ad2ee6dc07840b1df90f98823923fd5141d70c638e75f2081930");
   expect(examples).toHaveLength(15);
   for (const example of examples) {
     read = example;

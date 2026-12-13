@@ -90,6 +90,7 @@ export const panel = z.object({
     annotation_goal: text.nullable(), annotation_revision: count, annotation_goal_unreadable: flag.nullable(),
     annotation_reading_withheld_reason: text.nullable(),
   }),
+  running_for_seconds: count.optional(), files_changed: count.optional(),
   annotate: flag, annotate_unreadable: text,
   goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),
   draft: z.object({ source: text, text, at: number, fact_id: text.optional(), cut: flag.optional() }).nullable(),
