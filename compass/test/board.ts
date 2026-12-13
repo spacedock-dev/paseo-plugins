@@ -14,13 +14,19 @@ export async function board() {
       socket: request.socket.remotePort, local: request.socket.localAddress, raw: Buffer.concat(chunks).toString() });
     const reply = fake.answer(path);
     if (reply.stall) return;
+    const marked = request.httpVersion === "1.1" && request.headers["x-compass-client"] === "paseo" &&
+      request.headers.connection === "keep-alive" && request.headers.host === "127.0.0.1:" + fake.port &&
+      !Object.keys(request.headers).some(name => /^(origin|user-agent|sec-fetch-|forwarded|via|x-real-ip|x-forwarded-)/.test(name)) &&
+      (request.method !== "GET" || !chunks.length);
+    const body = JSON.stringify(reply.body);
     response.writeHead(reply.status, {
+      ...(body !== undefined && { "Content-Length": Buffer.byteLength(body) }),
+      Connection: marked && !reply.close ? "keep-alive" : "close",
       "Content-Type": "application/json",
       ...(reply.status === 101 && { Connection: "Upgrade", Upgrade: "test" }),
-      ...(reply.close && { Connection: "close" }),
       ...(reply.redirect && { Location: reply.redirect }),
     });
-    response.end(JSON.stringify(reply.body));
+    response.end(body);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

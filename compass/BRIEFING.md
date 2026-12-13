@@ -6,6 +6,13 @@
 
 ## At a glance
 
+Open Compass in Explorer beside a Claude Code or Codex session. The panel
+follows the focused agent and keeps it when you open a file or terminal.
+Each quote shows its entry number and local time when available. Paseo
+doesn't yet offer a jump to an entry.
+
+### Before the live panel
+
 Open Compass in Explorer to see "Compass is not connected yet."
 
 ## 1. What it is and for whom
@@ -15,10 +22,35 @@ their goal while they read the conversation in Paseo.
 
 ## 2. What works today
 
+Check progress uses AI. Open What is sent to read the selected route's
+disclosure. The first check also shows it while the job runs. Only a press
+starts a check. Cancel names that job. Closing Explorer leaves it running.
+Checking a draft saves it as the goal. If another reader saves first, compare
+the new goal with your edit and reload before saving again.
+
+The panel shows the board's next step. Edit goal opens the editor. Follow
+directions about AI use, prompt size or outcome lines on the Compass board.
+Technical details show the port, model, sign-in, session and workspace IDs,
+and daily checks left when available. A count of numbered entries cannot
+tell you which entries went into a prompt. The panel marks the selection
+unavailable until Compass publishes it.
+
+### Original placeholder
+
 The panel uses Paseo's theme. It shows the same message in every workspace.
 It does not read the conversation, check a goal or contact a service.
 
 ## 3. Architecture
+
+The [live panel](client/data.tsx) reads the focused tab's agent ID and keeps
+only the workspace and agent IDs in tab state. It watches while Explorer
+is visible and Compass is active. A new watch reads immediately on return,
+after a disconnect and shortly after a running agent goes idle. The
+[view mapping](client/project.ts) uses Compass's session words and joins
+citations by fact ID. A later entry adds to the count. A changed goal or a
+stale or withdrawn check hides the level. Codex never shows a level.
+
+### Original view and bridge split before the live panel
 
 [`index.client.tsx`](index.client.tsx) registers the Explorer panel.
 The [client entry for panel data](client/data.tsx) returns the disconnected
@@ -34,6 +66,8 @@ session facts, technical details and what a check sends. They share
 [`index.server.ts`](index.server.ts) registers the [shared calls](shared/compass.ts).
 Startup makes no connection. A paired Paseo app can ask the daemon to read
 a session or request an action. The shipped panel does neither yet.
+
+### Current board connection
 
 [Discovery](server/board.ts) looks in the daemon's `PASEO_COMPASS_HOME`,
 then `COMPASS_HOME`, then `~/.compass`, using the first configured location.
@@ -71,6 +105,14 @@ are disabled. Paseo handles closing Explorer on phones.
 
 ## 5. Open decisions
 
+For each action the daemon requests reuse with `X-Compass-Client: paseo`
+and `Connection: keep-alive` on both health checks, the read and the write.
+A board that closes the verified connection can still serve reads. The
+daemon refuses the write. The panel awaits board data for the activity
+tiles. Steer back controls remain in the examples.
+
+### Compatibility notes from the original bridge
+
 The board must keep the verified HTTP connection open through the action.
 The current HTTP/1.0 board closes it after each reply. Reads still work.
 The server refuses writes until Compass supports connection reuse.
@@ -88,11 +130,16 @@ Show What happened only if the board can supply the events without a model call.
 
 ## 6. What's next
 
+The panel subscription below has landed. The badge is a separate change.
+
+### Original integration plan
+
 Connect the panel and badges to the shared calls. Subscribe only while the
 panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Connected the Explorer panel to the focused agent, checks and goal edits.
 - Bound writes to the verified board connection and separated Cancel from transcript reads.
 - Added the local board connection and server calls.
 - Added the panel views and captures for all 49 examples.

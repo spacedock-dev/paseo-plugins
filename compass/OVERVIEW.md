@@ -1,7 +1,13 @@
 # Compass
 
-Open Compass in Paseo's Explorer. The panel says "Compass is not connected yet."
-It makes no network requests and reads no conversation data.
+Open Compass in Paseo's Explorer beside a Claude Code or Codex session.
+The panel follows the focused agent and keeps it when you switch to a file
+or terminal. Read the goal, edit it or press Check progress. The panel
+shows the board's answer with entry numbers and times for quotes.
+
+Check progress uses AI. Expand What is sent for the model's destination
+and the session data it receives. Checking a draft saves it as your goal.
+Cancel stops a running check. Closing the panel only stops watching it.
 
 The plugin server lets paired Paseo apps read Compass session details and
 stored progress checks on the daemon machine. With a compatible board,
