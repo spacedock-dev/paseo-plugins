@@ -9,6 +9,7 @@ import {
   RESPONDED_LABEL,
   type RespondState,
   respondButton,
+  respondRow,
   SEND_GIVE_UP_MS,
   SENDING_LABEL,
   SENT_LABEL,
@@ -245,5 +246,103 @@ describe("createResponder", () => {
     await flush();
     expect(a.calls[0].options.messageId).not.toBe(b.calls[0].options.messageId);
     expect(one.state()).toBe("sent");
+  });
+});
+
+describe("a card row's unacknowledged send outlives a remount", () => {
+  let rows = 0;
+  /** A fresh row for each test: the attempts are kept by row for the whole client session. */
+  const freshRow = () => respondRow("h-demo", "a-demo", 1_700_000_000_000 + ++rows, SHARE);
+  /** A responder for `row`, as one mount of its card makes it. */
+  function mountOn(row: string, send: SendToAgent, ids = { n: 0 }) {
+    const states: RespondState[] = [];
+    const errors: string[] = [];
+    const responder = createResponder({
+      send,
+      row,
+      onState: (state) => void states.push(state),
+      onError: (message) => void errors.push(message),
+      newId: () => `id-${++ids.n}`,
+    });
+    return { responder, states, errors };
+  }
+
+  // B4, review finding 1: the host accepts the send, its acknowledgment is lost, the card remounts, the person retries
+  it("a lost acknowledgment, a remount and a retry reuse one message id", async () => {
+    const row = freshRow();
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    const first = mountOn(row, send, ids);
+    const pressed = first.responder.press("t");
+    settle[0].reject(new Error("socket closed"));
+    await expect(pressed).resolves.toBe(false);
+    // The card scrolls away and back: a new mount of the same row.
+    const second = mountOn(row, send, ids);
+    expect(second.responder.state()).toBe("idle");
+    const retry = second.responder.press("t");
+    settle[1].resolve();
+    await expect(retry).resolves.toBe(true);
+    expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-1"]);
+    expect(new Set(calls.map((c) => c.options.messageId)).size).toBe(1);
+    expect(second.responder.state()).toBe("sent");
+    // Acknowledged: the row's attempt is gone, so a later press, from any mount, is a new response.
+    const third = mountOn(row, send, ids);
+    expect(third.responder.state()).toBe("idle");
+    const later = third.responder.press("t");
+    settle[2].resolve();
+    await later;
+    expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-1", "id-2"]);
+  });
+
+  // B2, review finding 1: a remount while the first send still runs shows it and cannot send beside it
+  it.each([
+    ["accepted", true, "sent"],
+    ["lost", false, "idle"],
+  ] as const)("a mount during a running send shows Sending…, ignores a press and follows the send (%s)", async (_n, ok, after) => {
+    const row = freshRow();
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    const first = mountOn(row, send, ids);
+    const pressed = first.responder.press("t");
+    const second = mountOn(row, send, ids);
+    expect(second.responder.state()).toBe("sending");
+    await expect(second.responder.press("t")).resolves.toBe(false);
+    expect(calls).toHaveLength(1);
+    if (ok) settle[0].resolve();
+    else settle[0].reject(new Error("timed out"));
+    await pressed;
+    await flush();
+    expect(second.responder.state()).toBe(after);
+    expect(second.states).toEqual([after]);
+    // Only the mount that pressed tells the person about a failure.
+    expect(second.errors).toEqual([]);
+    expect(first.errors).toEqual(ok ? [] : [RESPOND_FAILED]);
+    if (!ok) {
+      const retry = second.responder.press("t");
+      settle[1].resolve();
+      await retry;
+      expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-1"]);
+    }
+  });
+
+  // B1, B2: rows are separate; two cards for one review never share an attempt
+  it("another row, even for the same review, keeps its own attempt", async () => {
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    const one = mountOn(respondRow("h-demo", "a-demo", 1, SHARE), send, ids);
+    const two = mountOn(respondRow("h-demo", "a-demo", 2, SHARE), send, ids);
+    const three = mountOn(respondRow("h-demo", "a-other", 1, SHARE), send, ids);
+    const four = mountOn(respondRow("h-other", "a-demo", 1, SHARE), send, ids);
+    const pressed = [one, two, three, four].map((m) => m.responder.press("t"));
+    expect(calls).toHaveLength(4);
+    for (const s of settle) s.reject(new Error("offline"));
+    await Promise.all(pressed);
+    expect(new Set(calls.map((c) => c.options.messageId)).size).toBe(4);
+  });
+
+  it("a row names its host, agent, time and link", () => {
+    expect(respondRow("h1", "a1", new Date(5), SHARE)).toBe(JSON.stringify(["h1", "a1", 5, SHARE]));
+    expect(respondRow("h1", "a1", new Date(5), SHARE)).toBe(respondRow("h1", "a1", 5, SHARE));
+    expect(respondRow("h1", "a1", 5, SHARE)).not.toBe(respondRow("h1", "a1", 6, SHARE));
   });
 });

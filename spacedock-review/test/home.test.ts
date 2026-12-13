@@ -151,7 +151,7 @@ describe("listHome", () => {
     const { listHome } = await load();
     mockFetch(() => Promise.reject(new TypeError("fetch failed")));
     const list = await listHome();
-    expect(list.listError).toBe("fetch failed");
+    expect(list.listError).toBe(`Could not list the reviews on ${ORIGIN}.`);
     expect(list.rows.map((r) => r.shareUrl)).toEqual([url("one"), url("opened"), url("lag"), url("odd")]);
     expect(list.rows.find((r) => r.shareUrl === url("one"))?.createdAt).toBeNull();
   });
@@ -167,7 +167,38 @@ describe("listHome", () => {
     await writeCredential(state.dir, ORIGIN);
     const { listHome } = await load();
     mockFetch(() => json({ briefings: {} }));
-    expect((await listHome()).listError).toBe("(body.briefings ?? []).filter is not a function");
+    expect((await listHome()).listError).toBe(`Could not list the reviews on ${ORIGIN}.`);
+  });
+
+  // A 200 whose body is not JSON: the parse error can quote the body, and the body can echo the
+  // Authorization value. Home gets one fixed text, and nothing of the credential crosses the RPC.
+  const LONG = `sec_SYNTHETICBEARER${"d".repeat(34)}`;
+  // Short enough that Node's parse error quotes the whole body, Authorization value and all.
+  const SHORT = "sec_SYNTHETICBEARER";
+  it.each([
+    ["the bearer secret alone", SHORT, (auth: string) => auth.replace(/^Bearer /, "")],
+    ["a cut-off JSON body", LONG, (auth: string) => `{"echo":"${auth}"`],
+    ["a non-JSON body", LONG, (auth: string) => `echo ${auth}`],
+    ["a JSON body of the wrong shape", LONG, (auth: string) => JSON.stringify({ briefings: { echo: auth } })],
+  ])("a malformed 200 listing (%s) sets a fixed listError with no credential in it", async (_name, secret, body) => {
+    const synthetic = { deviceId: `dev_${"c".repeat(26)}`, secret };
+    await writeCredential(state.dir, ORIGIN, synthetic);
+    const { listHome } = await load();
+    const calls = mockFetch((call) =>
+      call.url.endsWith("/api/briefings")
+        ? new Response(body(String(call.headers.authorization)), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : json({ bound: true }),
+    );
+    const list = await listHome();
+    expect(calls.find((c) => c.url.endsWith("/api/briefings"))?.headers.authorization).toBe(`Bearer ${synthetic.secret}`);
+    expect(list.listError).toBe(`Could not list the reviews on ${ORIGIN}.`);
+    const serialized = JSON.stringify(list);
+    expect(serialized).not.toContain(synthetic.secret);
+    expect(serialized).not.toContain("SYNTHETICBEARER");
+    expect(serialized).not.toContain("Bearer");
   });
 
   it("skips a credential file that is not a credential", async () => {

@@ -117,15 +117,19 @@ describe("the instruction", () => {
   it("says to act only on a binding decision, flag a session read as partial, and stop on a failed read", () => {
     const line = respondedLine();
     expect(line).toMatch(/Act only when binding is true; otherwise report the comments and wait\./);
-    expect(line).toMatch(/With commentSource session, the comments may be partial; say so\./);
+    expect(line).toMatch(/With commentSource session or a readWarning, the comments may be partial; say so\./);
     expect(line).toMatch(/If the read fails or the link is revoked or expired, say so and do nothing else\./);
   });
 
-  // Without the tool: the CLI, which shows no version; without either: ask the person
-  it("falls back to subspace-relay-client feedback, then to asking the person", () => {
-    expect(respondedLine()).toMatch(
-      /Without that tool, run `subspace-relay-client feedback <link>`, act only on binding: yes, and say you could not check for a newer version; without either, say you cannot read the review from here and ask them to paste or summarize their decision\./,
+  // Without the tool: the CLI, which shows no version, so its decision waits for the person's word (review
+  // finding 3); without either: ask the person
+  it("falls back to reporting subspace-relay-client feedback, acting only once the person confirms", () => {
+    const line = respondedLine();
+    expect(line).toMatch(
+      /Without that tool, report what `subspace-relay-client feedback <link>` shows; it gives no version, so act on binding: yes only after they confirm\./,
     );
+    expect(line).toMatch(/Without either, say you cannot read it here and ask them to paste or summarize their decision\./);
+    expect(line).not.toMatch(/act only on binding: yes, and say you could not check/);
   });
 
   it("is short and generic", () => {

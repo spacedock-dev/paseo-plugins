@@ -1,18 +1,40 @@
 // The chat card that spacedock_review_show puts under an agent's reply: Open in panel, Open in browser,
 // Copy link and I've responded. Copy link copies the card's own share link and says how it went, as Home's and the
-// panel's Copy link do. The card is called as a plain function; no renderer is involved. Demo data only.
+// panel's Copy link do. The card is called as a plain function; no renderer is involved. A small harness
+// keeps a mounted card's state and draws it again on each change, as React would. Demo data only.
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COPY_FAILED, LINK_COPIED } from "../client/copy-link";
-import { RESPOND_FAILED, type RespondState, respondButton } from "../client/responded";
+import { RESPOND_FAILED } from "../client/responded";
 
-const respondButtonLabel = (state: string) => respondButton(state as RespondState).label;
+/** A mounted card: its state slots, kept across draws, and its latest drawing. */
+interface Mounted {
+  slots: unknown[];
+  index: number;
+  mounted: boolean;
+  tree: ReactNode;
+  draw(): void;
+}
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useMemo: <T>(make: () => T) => make(),
-  // Each call is a fresh mount; a set state is not kept. A test may draw the card in a given state.
-  useState: <T>(init: T | (() => T)) => [typeof init === "function" ? (init as () => T)() : (spies.respondState ?? init), () => {}],
+  // Outside a mount, each call is a fresh mount and a set state is not kept. Inside one, the state is kept
+  // by call order and a set state draws the card again.
+  useState: <T>(init: T | (() => T)) => {
+    const first = () => (typeof init === "function" ? (init as () => T)() : init);
+    const m = spies.mounted;
+    if (!m) return [first(), () => {}];
+    const i = m.index++;
+    if (!(i in m.slots)) m.slots[i] = first();
+    return [
+      m.slots[i],
+      (next: T | ((prev: T) => T)) => {
+        m.slots[i] = typeof next === "function" ? (next as (prev: T) => T)(m.slots[i] as T) : next;
+        m.draw();
+      },
+    ];
+  },
 }));
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
 const spies = vi.hoisted(() => ({
@@ -22,7 +44,7 @@ const spies = vi.hoisted(() => ({
   openExternalUrl: (_url: string) => {},
   open: (_url: string) => {},
   send: (_agentId: string, _text: string, _options: unknown): Promise<void> => Promise.resolve(),
-  respondState: undefined as string | undefined,
+  mounted: null as Mounted | null,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: "Icon",
@@ -58,9 +80,42 @@ const DEMO = {
   commentCount: 0,
   decision: null as string | null,
 };
-/** Draws one card (a fresh mount). */
+let rowTime = 1_700_000_000_000;
+/** One card row's props; each call is another row unless `at` names the same time. */
+function propsOf(data: Partial<typeof DEMO> = {}, agentId = "a1", compact = false, at = ++rowTime) {
+  return {
+    agentId,
+    item: { data: { ...DEMO, ...data } },
+    timestamp: new Date(at),
+    host: { id: "h-demo", label: "Demo host" },
+    theme,
+    layout: { compact },
+  } as never;
+}
+/** Draws one card (a fresh mount of a new row). */
 function card(data: Partial<typeof DEMO> = {}, agentId = "a1", compact = false) {
-  return ReviewCard({ agentId, item: { data: { ...DEMO, ...data } }, theme, layout: { compact } } as never);
+  return ReviewCard(propsOf(data, agentId, compact));
+}
+/** Mounts a card: its state is kept and it is drawn again on each change. */
+function mount(props: never): Mounted {
+  const m: Mounted = {
+    slots: [],
+    index: 0,
+    mounted: true,
+    tree: null,
+    draw() {
+      if (!m.mounted) return;
+      spies.mounted = m;
+      m.index = 0;
+      try {
+        m.tree = ReviewCard(props);
+      } finally {
+        spies.mounted = null;
+      }
+    },
+  };
+  m.draw();
+  return m;
 }
 /** A card's buttons, by label, in order. */
 function buttonsOf(node: ReactNode) {
@@ -78,6 +133,16 @@ function buttons() {
   return buttonsOf(card());
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Makes each send wait until the test settles it; returns the sends' settlers in order. */
+function deferSends() {
+  const pending: { resolve(): void; reject(error: unknown): void }[] = [];
+  spies.send = (agentId, text, options) => {
+    calls.sent.push([agentId, text, options]);
+    return new Promise<void>((resolve, reject) => void pending.push({ resolve, reject }));
+  };
+  return pending;
+}
+const idsSent = () => calls.sent.map(([, , options]) => (options as { messageId: string }).messageId);
 
 let calls: {
   copied: string[];
@@ -89,7 +154,7 @@ let calls: {
 };
 beforeEach(() => {
   calls = { copied: [], shown: [], errors: [], external: [], opened: [], sent: [] };
-  spies.respondState = undefined;
+  spies.mounted = null;
   spies.send = (agentId, text, options) => {
     calls.sent.push([agentId, text, options]);
     return Promise.resolve();
@@ -223,12 +288,74 @@ describe("I've responded on the chat card", () => {
     ]);
   });
 
-  // B2: the look follows the state; Pressable is disabled while sending
-  it("shows Sending… (disabled) while sending and Sent to agent (pressable) after", () => {
-    spies.respondState = "sending";
-    expect(respondedOf(card())).toMatchObject({ label: "Sending…", disabled: true });
-    spies.respondState = "sent";
-    expect(respondedOf(card())).toMatchObject({ label: "Sent to agent", icon: "Check", disabled: false });
+  // B2, review finding 6: a mounted card's press drives its button: Sending… (disabled) until the host
+  // answers, then Sent to agent (pressable); a press while sending sends nothing more
+  it("a press shows Sending… (disabled), then Sent to agent once the send settles", async () => {
+    const pending = deferSends();
+    const m = mount(propsOf());
+    expect(respondedOf(m.tree)).toMatchObject({ label: "I've responded", icon: "Send", disabled: false });
+    respondedOf(m.tree).press();
+    expect(respondedOf(m.tree)).toMatchObject({ label: "Sending…", icon: "Send", disabled: true });
+    respondedOf(m.tree).press();
+    expect(calls.sent).toHaveLength(1);
+    pending[0].resolve();
+    await flush();
+    expect(respondedOf(m.tree)).toMatchObject({ label: "Sent to agent", icon: "Check", disabled: false });
+    // A press again later is a new response, with a new id.
+    respondedOf(m.tree).press();
+    expect(respondedOf(m.tree)).toMatchObject({ label: "Sending…", disabled: true });
+    pending[1].resolve();
+    await flush();
+    expect(respondedOf(m.tree)).toMatchObject({ label: "Sent to agent" });
+    expect(new Set(idsSent()).size).toBe(2);
+  });
+
+  // B4, review finding 6: a failed send puts the mounted card's button back, with a toast
+  it("a failed send on a mounted card shows a toast and I've responded again", async () => {
+    const pending = deferSends();
+    const m = mount(propsOf());
+    respondedOf(m.tree).press();
+    expect(respondedOf(m.tree)).toMatchObject({ label: "Sending…", disabled: true });
+    pending[0].reject(new Error("offline"));
+    await flush();
+    expect(respondedOf(m.tree)).toMatchObject({ label: "I've responded", disabled: false });
+    expect(calls.errors).toEqual([[RESPOND_FAILED]]);
+  });
+
+  // B4, review finding 1: the host takes the send but its answer is lost; the card scrolls away and back;
+  // the person presses again. The retry reuses the message id, so the host delivers it once.
+  it("a lost acknowledgment, a remount and a retry send one message id, reused", async () => {
+    const pending = deferSends();
+    const props = propsOf();
+    const first = mount(props);
+    respondedOf(first.tree).press();
+    pending[0].reject(new Error("socket closed"));
+    await flush();
+    first.mounted = false;
+    const second = mount(props);
+    expect(respondedOf(second.tree)).toMatchObject({ label: "I've responded", disabled: false });
+    respondedOf(second.tree).press();
+    pending[1].resolve();
+    await flush();
+    expect(idsSent()).toHaveLength(2);
+    expect(new Set(idsSent()).size).toBe(1);
+    expect(respondedOf(second.tree)).toMatchObject({ label: "Sent to agent" });
+  });
+
+  // B2, review finding 1: a remount while the first send runs shows it, sends nothing beside it, and follows it
+  it("a card remounted during a send shows Sending… and cannot send beside it", async () => {
+    const pending = deferSends();
+    const props = propsOf();
+    const first = mount(props);
+    respondedOf(first.tree).press();
+    first.mounted = false;
+    const second = mount(props);
+    expect(respondedOf(second.tree)).toMatchObject({ label: "Sending…", disabled: true });
+    respondedOf(second.tree).press();
+    expect(calls.sent).toHaveLength(1);
+    pending[0].resolve();
+    await flush();
+    expect(respondedOf(second.tree)).toMatchObject({ label: "Sent to agent", disabled: false });
   });
 
   // B4: a failed send shows a toast
@@ -288,13 +415,23 @@ describe("I've responded on the chat card", () => {
   });
 
   // B7: the button keeps the width of its longest label in every state, so the row does not reflow
-  it.each(["idle", "sending", "sent"])("I've responded is sized by all its labels when %s", (state) => {
-    spies.respondState = state;
-    const responded = all(card()).find((el) => el.props.label === respondButtonLabel(state));
-    expect(responded!.props.sizeLabels).toEqual(["I've responded", "Sending…", "Sent to agent"]);
-    const others = all(card()).filter((el) => typeof el.props.label === "string" && el.props.label !== responded!.props.label);
-    expect(others).toHaveLength(3);
-    for (const other of others) expect(other.props.sizeLabels).toBeUndefined();
+  it("I've responded is sized by all its labels when idle, sending and sent", async () => {
+    const pending = deferSends();
+    const m = mount(propsOf());
+    const check = (label: string) => {
+      const labelled = all(m.tree).filter((el) => typeof el.props.label === "string");
+      const responded = labelled.find((el) => el.props.label === label);
+      expect(responded!.props.sizeLabels).toEqual(["I've responded", "Sending…", "Sent to agent"]);
+      const others = labelled.filter((el) => el !== responded);
+      expect(others).toHaveLength(3);
+      for (const other of others) expect(other.props.sizeLabels).toBeUndefined();
+    };
+    check("I've responded");
+    respondedOf(m.tree).press();
+    check("Sending…");
+    pending[0].resolve();
+    await flush();
+    check("Sent to agent");
   });
 
   // B7: the shared Button lays every size label out hidden under the shown one, with no height

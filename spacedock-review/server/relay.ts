@@ -338,12 +338,14 @@ async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
 }
 
 /**
- * Whether a comment's `earlierVersion` arrived as `true`, the only value the plugin has ever counted. The
- * service's document types the field as a version number; the parameter is that type, so a document that
- * retypes the field fails `tsc` at the call.
+ * Whether a comment's `earlierVersion` marks it as written on an earlier version. The service's document
+ * types the field as the version number the comment was written on, present only for an earlier one, so any
+ * positive number counts; a legacy `true` counts too. Anything else (absent, 0, a negative, NaN, a string)
+ * does not. The parameter is the document's type, so a document that retypes the field fails `tsc` at the call.
  */
-function sentAsTrue(earlierVersion: number | undefined): boolean {
-  return typeof earlierVersion === "boolean" && earlierVersion;
+export function isEarlierVersion(earlierVersion: number | undefined): boolean {
+  const value: unknown = earlierVersion;
+  return value === true || (typeof value === "number" && Number.isFinite(value) && value > 0);
 }
 
 /** Whether a reply field the document types as a boolean is set. */
@@ -543,7 +545,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
         body: annotation.body ?? "",
         quote: annotation.quote ?? annotation.anchor?.exact ?? null,
         receivedAt: submission.receivedAt ?? null,
-        earlierVersion: sentAsTrue(annotation.earlierVersion),
+        earlierVersion: isEarlierVersion(annotation.earlierVersion),
         mine: true,
       });
     }
@@ -574,7 +576,8 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
             body: peer.body ?? "",
             quote: peer.quote ?? null,
             receivedAt: peer.receivedAt ?? null,
-            earlierVersion: false,
+            // Of the two feedback answers the document lists, only one types the marker; read it on either.
+            earlierVersion: isEarlierVersion((peer as { earlierVersion?: number }).earlierVersion),
             mine: false,
           });
         }
@@ -598,6 +601,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     publisherAccess: publisher !== null,
     commentSource: publisher ? "publisher" : "session",
     publisherReadError,
+    publisherIncomplete: publisher !== null && !publisher.complete,
     // Only a complete publisher read is sure this computer owns the review; any uncertain part hides the button.
     decideUrl: publisher?.complete && new URL(link).origin === origin ? `${link}${DECIDE_FRAGMENT}` : null,
     comments,

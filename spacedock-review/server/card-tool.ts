@@ -42,11 +42,11 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "the link in the message (not another review in this chat). Call `spacedock_review_read` with " +
     "that link first. If its version is newer than the one the message names, say a newer version is out " +
     "and do not act. Act only when binding is true; otherwise report the comments and " +
-    "wait. With commentSource session, the comments may be partial; say so. If the read fails or the link " +
-    "is revoked or expired, say so and do nothing else. Without that tool, run " +
-    "`subspace-relay-client feedback <link>`, act only on binding: yes, and say you could not check for a " +
-    "newer version; without either, say you cannot read the review from here and ask them to paste or " +
-    "summarize their decision.",
+    "wait. With commentSource session or a readWarning, the comments may be partial; say so. If the read " +
+    "fails or the link is revoked or expired, say so and do nothing else. Without that tool, report what " +
+    "`subspace-relay-client feedback <link>` shows; it gives no version, so act on binding: yes only after " +
+    "they confirm. Without either, say you cannot read it here and ask them to paste or summarize their " +
+    "decision.",
   "If your tools are deferred (listed by name only), load a tool by name first (it may carry a prefix, " +
     "such as `mcp__paseo__spacedock_review_show`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
@@ -163,9 +163,17 @@ export interface ReviewRead {
     /** True for a comment written on an earlier version. */
     earlierVersion: boolean;
   }>;
-  /** Set when the publisher read stopped (a refused redirect), so the comments came from the session. */
+  /**
+   * A fixed text when the read may be partial: the publisher read stopped (a refused redirect), so the
+   * comments came from the session; or some listed responses could not be read, so comments or the decision
+   * may be missing. Null for a complete read.
+   */
   readWarning: string | null;
 }
+
+/** The read tool's warning when the publisher listed responses it could not all return. */
+export const PUBLISHER_INCOMPLETE =
+  "Some responses could not be read, so comments or the decision may be missing. Report these results as partial.";
 
 export function reviewRead(snapshot: ReviewSnapshot): ReviewRead {
   const decision = snapshot.decision;
@@ -185,7 +193,7 @@ export function reviewRead(snapshot: ReviewSnapshot): ReviewRead {
       body: c.body,
       earlierVersion: c.earlierVersion,
     })),
-    readWarning: snapshot.publisherReadError,
+    readWarning: snapshot.publisherReadError ?? (snapshot.publisherIncomplete ? PUBLISHER_INCOMPLETE : null),
   };
 }
 
@@ -212,8 +220,9 @@ export const readReviewTool = defineAgentTool({
     "Read a Spacedock Review share link (https://review.spacedock.md/r/...) and return JSON: `version`, " + // check-api: not-a-route
     "the version the link serves now; `decision` and `binding` (true only for the owner's decision; act " +
     "only on that); `commentSource` (\"publisher\": every comment, read with this computer's paired device; " +
-    "\"session\": only this session's own comments and any the review shares with readers); and `comments` " +
-    "(authorKind, author, quote, body, earlierVersion). It gives no list of earlier versions. Use it when " +
+    "\"session\": only this session's own comments and any the review shares with readers); `comments` " +
+    "(authorKind, author, quote, body, earlierVersion); and `readWarning`, set when comments or the " +
+    "decision may be missing: then report the results as partial. It gives no list of earlier versions. Use it when " +
     "the person says they responded on a review. It uploads and changes nothing. A bad, revoked or expired " +
     "link, or no connection, comes back as an error message.",
   input: z.object({

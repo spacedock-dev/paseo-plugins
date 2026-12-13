@@ -1,7 +1,7 @@
 // spacedock_review_read: what an agent reads after the person presses I've responded. A scripted fetch
 // plays the Review service; every link, name and credential here is demo data.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { READ_FAILURES } from "../server/card-tool";
+import { PUBLISHER_INCOMPLETE, READ_FAILURES } from "../server/card-tool";
 import { enterAnswer, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
 
 let state: Awaited<ReturnType<typeof tempState>>;
@@ -137,6 +137,108 @@ describe("spacedock_review_read: the comments", () => {
     expect(Object.keys(out).sort()).toEqual(
       ["binding", "commentSource", "comments", "decision", "documentName", "publishedAt", "question", "readWarning", "shareUrl", "version"],
     );
+  });
+});
+
+// Review finding 4: the document types earlierVersion as the version a comment was written on, so a number
+// marks an earlier version on both Room paths (this session's own comments, and peers' shared comments)
+describe("spacedock_review_read: a numeric earlierVersion marks an earlier version", () => {
+  const MARKERS: Array<[string, unknown, boolean]> = [
+    ["version 1 on version 2", 1, true],
+    ["version 3", 3, true],
+    ["legacy true", true, true],
+    ["absent", undefined, false],
+    ["0", 0, false],
+    ["a negative", -1, false],
+    ["false", false, false],
+    ["a string", "1", false],
+  ];
+
+  it.each(MARKERS)("this session's own comment, marker %s", async (_name, marker, earlier) => {
+    mockFetch(() =>
+      entered(undefined, {
+        version: 2,
+        submissions: [
+          {
+            receivedAt: "2026-12-12T01:00:00Z",
+            annotations: [{ by: "person:Quiet Otter", body: "Old point", quote: "Plan", earlierVersion: marker }],
+          },
+        ],
+      }),
+    );
+    const out = (await read()).structuredContent!;
+    expect(out).toMatchObject({ version: 2, commentSource: "session" });
+    expect(out.comments).toEqual([{ authorKind: "person", author: "Quiet Otter", quote: "Plan", body: "Old point", earlierVersion: earlier }]);
+  });
+
+  it.each(MARKERS)("a peer's shared comment, marker %s", async (_name, marker, earlier) => {
+    const calls = mockFetch((call) =>
+      (call.body as { action?: string }).action === "enter"
+        ? entered(undefined, { version: 2, feedbackSharing: { peersAvailable: true } })
+        : json({
+            briefingId: "briefing:abc123",
+            version: 2,
+            feedback: [
+              { id: "p1", by: "agent:helper", body: "Peer note", quote: "Plan", receivedAt: "2026-12-12T02:00:00Z", earlierVersion: marker },
+            ],
+            next: null,
+          }),
+    );
+    const out = (await read()).structuredContent!;
+    expect(calls[1].body).toEqual({ action: "reviewer-feedback", after: null });
+    expect(out).toMatchObject({ version: 2, commentSource: "session" });
+    expect(out.comments).toEqual([{ authorKind: "agent", author: "helper", quote: "Plan", body: "Peer note", earlierVersion: earlier }]);
+  });
+});
+
+// Review finding 5: the publisher's list answers, but one listed response does not: the read says it is partial
+describe("spacedock_review_read: a partial publisher read is flagged", () => {
+  const owner = {
+    resultId: "r1",
+    owner: true as const,
+    body: { annotations: [{ by: "person:Demo Owner", body: "Ship it", selectors: [{ type: "TextQuoteSelector", exact: "Do it." }] }] },
+  };
+
+  it("a complete read has no warning", async () => {
+    await writeCredential(state.dir, ORIGIN, { deviceId: "dev_DEMO", secret: "sec_DEMO" });
+    publisherRoom([owner]);
+    expect((await read()).structuredContent).toMatchObject({ commentSource: "publisher", readWarning: null });
+  });
+
+  it.each([
+    ["answers 503", { status: 503 }],
+    ["answers 404", { status: 404 }],
+    ["is not a result object", { body: ["not", "a", "result"] }],
+  ])("one listed response that %s: the fixed partial warning, and the rest still reported", async (_name, failing) => {
+    await writeCredential(state.dir, ORIGIN, { deviceId: "dev_DEMO", secret: "sec_DEMO" });
+    const resultsJson = `${ORIGIN}/api/briefing/briefing:abc123/result/r2/result.json`;
+    const room = entered();
+    mockFetch((call) => {
+      if (call.method === "POST") return room.clone();
+      if (call.url === results) {
+        return json({
+          results: [
+            { resultId: "r1", receivedAt: "2026-12-12T01:00:00Z", owner: true },
+            { resultId: "r2", receivedAt: "2026-12-12T02:00:00Z" },
+          ],
+        });
+      }
+      if (call.url.endsWith("/result/r1/result.json")) return json(owner.body);
+      if (call.url === resultsJson) {
+        return "status" in failing ? json({ error: "unavailable" }, { status: failing.status }) : json(failing.body);
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const result = await read();
+    const out = result.structuredContent!;
+    expect(out).toMatchObject({ commentSource: "publisher", readWarning: PUBLISHER_INCOMPLETE });
+    expect(out.comments).toEqual([{ authorKind: "owner", author: "Demo Owner", quote: "Do it.", body: "Ship it", earlierVersion: false }]);
+    expect(JSON.parse(result.text).readWarning).toBe(PUBLISHER_INCOMPLETE);
+  });
+
+  it("the warning is a fixed text that tells the agent to report partial results", () => {
+    expect(PUBLISHER_INCOMPLETE).toMatch(/partial/);
+    expect(PUBLISHER_INCOMPLETE).not.toMatch(/\d{3}|http|\$\{/);
   });
 });
 
