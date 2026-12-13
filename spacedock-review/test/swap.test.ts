@@ -101,4 +101,19 @@ describe("what a panel shows as snapshots arrive", () => {
     expect(hasUnsent(null, "", true)).toBe(true);
     expect(hasUnsent({ key: "k", composing: false }, "hi", false)).toBe(false);
   });
+
+  it("counts an edited quote with an empty body as unsent", () => {
+    expect(hasUnsent({ key: "k", composing: true }, "", false, true)).toBe(true);
+    expect(hasUnsent({ key: "k", composing: false }, "", false, true)).toBe(false);
+    expect(hasUnsent({ key: "k", composing: true }, "", false, false)).toBe(false);
+  });
+
+  it("a newer read with less access replaces the shown comments at once, even with something unsent", () => {
+    const owner = receive(EMPTY_SWAP, snap(1, 1, { publisherAccess: true, commentSource: "publisher", comments: [comment] }), false);
+    const s = receive(owner, snap(2, 2, { publisherAccess: false, commentSource: "session", comments: [] }), true);
+    expect(s.shown?.version).toBe(1);
+    expect(s.shown?.comments).toEqual([]);
+    expect(s.shown?.publisherAccess).toBe(false);
+    expect(s.waiting?.version).toBe(2);
+  });
 });

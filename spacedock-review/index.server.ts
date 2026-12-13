@@ -54,8 +54,9 @@ export default function contribute(server: PluginServerContext) {
   // it always reads fresh.
   server.handle(cachedReviewRpc, async ({ shareUrl }) => {
     const link = shareUrl.trim().replace(/#.*$/, "");
-    if (!(await countsNow(link))) return { document: null, identity: null };
-    return { document: await readSnapshot(link).catch(() => null), identity: await identityOf(link) };
+    if (!(await countsNow(link))) return { cached: false, document: null, identity: null };
+    const document = await readSnapshot(link).catch(() => null);
+    return { cached: document !== null, document, identity: await identityOf(link) };
   });
   // Returns at once: a settled promise would close the subscription.
   server.handle(refusalSubscription, (_input, { push, signal }) => {

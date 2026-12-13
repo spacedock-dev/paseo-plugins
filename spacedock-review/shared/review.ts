@@ -237,13 +237,13 @@ export type StoredDocument = z.output<typeof storedDocument>;
 
 /**
  * The stored document for a link, read from this computer's own store with no request to Review; null when
- * nothing is stored (never opened, refused, corrupt). `identity` is an opaque digest of who reads the review
+ * nothing is stored (never opened, refused, corrupt). `cached` is true exactly when `document` is the stored copy. `identity` is an opaque digest of who reads the review
  * now (null with no session); the panel keys its fresh read by it.
  */
 export const cachedReviewRpc = defineRpc({
   name: "review.cached",
   input: z.object({ shareUrl: z.string() }),
-  output: z.object({ document: storedDocument.nullable(), identity: z.string().nullable() }),
+  output: z.object({ cached: z.boolean(), document: storedDocument.nullable(), identity: z.string().nullable() }),
 });
 
 /** A link Review refused for good (expired, withdrawn, closed, not found), sent to every open panel at once. */

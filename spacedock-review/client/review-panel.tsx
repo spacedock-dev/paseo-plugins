@@ -316,6 +316,18 @@ function NoticeBar(props: { look: Look; text: string; tone?: "bad"; action?: str
   );
 }
 
+/** When each reply's request began, keyed by the reply itself. */
+const began = new WeakMap<object, number>();
+function started<I, O extends object>(call: (input: I) => Promise<O>): (input: I) => Promise<O> {
+  return async (input) => {
+    const at = Date.now();
+    const result = await call(input);
+    began.set(result, at);
+    return result;
+  };
+}
+const beganAt = (reply: object, landed: number) => began.get(reply) ?? landed;
+
 export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: PluginWorkspacePanelProps) {
   const [tabState, setTabState] = useTabState(paseoTab, tabStateSchema, { history: [], shared: true, seen: 0 });
   const mountedAt = useRef(Date.now());
@@ -370,7 +382,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // What was shown last time comes from this computer's own store, with no request to Review.
   const stored = useQuery({
     queryKey: ["spacedock-review-stored", shareUrl],
-    queryFn: () => readStored({ shareUrl }),
+    queryFn: () => started(readStored)({ shareUrl }),
     enabled: shareUrl.length > 0,
     // Read again on every open: who may see the stored copy can change between two opens.
     staleTime: 0,
@@ -387,7 +399,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // open panel looks again every minute. A reload never blocks the screen.
   const query = useQuery({
     queryKey: ["spacedock-review", shareUrl, identity ?? ""],
-    queryFn: () => openReview({ shareUrl }),
+    queryFn: () => started(openReview)({ shareUrl }),
     enabled: shareUrl.length > 0 && !stored.isPending,
     staleTime: 0,
     refetchOnMount: "always",
@@ -403,8 +415,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [refusedAt, setRefusedState] = useState<{ link: string; at: number; refusal: LinkRefusal } | null>(null);
   const refusedState = refusedAt?.link === shareUrl ? refusedAt : null;
   const floor = Math.max(viewStart, refusedState?.at ?? 0);
-  const storedDoc = stored.data && stored.dataUpdatedAt >= floor ? stored.data.document : null;
-  const freshData = query.data && query.dataUpdatedAt >= floor ? query.data : undefined;
+  // A reply counts by when its request began, not when it landed: one begun before a refusal never repaints.
+  const storedDoc = stored.data && beganAt(stored.data, stored.dataUpdatedAt) >= floor ? stored.data.document : null;
+  const freshData = query.data && beganAt(query.data, query.dataUpdatedAt) >= floor ? query.data : undefined;
   // What the person had written, kept when the passage it was on is gone from a new version.
   const [anchorSource, setAnchorSource] = useState<string | null>(null);
   // The quote as the tap set it, to tell an edited one.
@@ -434,7 +447,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     },
   });
 
-  const unsent = hasUnsent(focus, body, comment.isPending);
+  const unsent = hasUnsent(focus, body, comment.isPending, quote !== quoteAtTap.current);
   // What is shown is worked out in this render, from what this panel showed and what has arrived, so a new
   // read never waits a frame; the effect keeps it for the next render. Receiving the same read twice changes nothing.
   const folded = useMemo(() => {
@@ -447,7 +460,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   useEffect(() => setSwap(folded), [folded]);
   const snapshot = folded.shown?.shareUrl === shareUrl ? folded.shown : null;
   // The stored document stands in until the fresh read lands; what depends on who reads comes only from that.
-  const commentsLoading = Boolean(snapshot) && !freshData && !query.isError;
+  const storedOnly = Boolean(snapshot) && !freshData;
+  const commentsLoading = storedOnly && !query.isError;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
   // The passage a draft is on is found by its text: a new version that put another passage at the same
   // position does not select it.
@@ -652,7 +666,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   };
   const tap = (block: DocBlock) => {
     // Nothing is written on a document whose comments have not arrived yet.
-    if (commentsLoading) return;
+    if (storedOnly) return;
     const next = tapBubble(focus, block.key);
     if (next) {
       setAnchorSource(block.source);

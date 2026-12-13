@@ -18,7 +18,7 @@ async function boot() {
   const call = <T,>(name: string, input: unknown) => handlers.get(name)!(input as never) as Promise<T>;
   return {
     open: (shareUrl = SHARE) => call<ReviewSnapshot>("review.open", { shareUrl }),
-    cached: (shareUrl = SHARE) => call<{ document: StoredDocument | null; identity: string | null }>("review.cached", { shareUrl }),
+    cached: (shareUrl = SHARE) => call<{ cached: boolean; document: StoredDocument | null; identity: string | null }>("review.cached", { shareUrl }),
   };
 }
 
@@ -49,6 +49,7 @@ describe("stored snapshot per link", () => {
     const reborn = await boot();
     const hit = await reborn.cached();
     expect(calls).toHaveLength(0);
+    expect(hit.cached).toBe(true);
     expect(hit.document?.version).toBe(1);
     expect(hit.document?.document).toContain("Do it.");
     expect(hit.document?.images?.[0]?.bytes).toBe(png);
@@ -57,6 +58,7 @@ describe("stored snapshot per link", () => {
   it("answers a miss for a link never opened", async () => {
     const hit = await (await boot()).cached();
     expect(hit.document).toBeNull();
+    expect(hit.cached).toBe(false);
   });
 
   it("writes one 0600 file holding no cookie, CSRF, secret, handoff or draft scope", async () => {
