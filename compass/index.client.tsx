@@ -1,13 +1,5 @@
-import type { PluginClientContribution, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { Text, View } from "react-native";
-
-function CompassPanel({ theme }: PluginWorkspacePanelProps) {
-  return (
-    <View style={{ flex: 1, padding: 16, backgroundColor: theme.colors.surface0 }}>
-      <Text style={{ color: theme.colors.foreground }}>Compass is not connected yet.</Text>
-    </View>
-  );
-}
+import type { PluginClientContribution } from "@getpaseo/plugin/client";
+import { CompassPanel } from "./client/data";
 
 const contribute: PluginClientContribution = (client) => {
   return client.addWorkspacePanel({
