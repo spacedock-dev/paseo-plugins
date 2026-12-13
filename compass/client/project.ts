@@ -1,4 +1,4 @@
-import type { PanelEvent, Panel } from "../shared/compass";
+import { staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -90,9 +90,8 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (stopped === "cancelled") return { kind: "stopped", reason: "Check cancelled.", action: "retry" };
   const reason = stopped || d.latest_check_withheld || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate
     ? s.annotation_reading_withheld || "Compass withheld the latest check." : undefined;
-  const stale = d.stale?.kind;
-  if (stale === "withdrawn" || stale === "intent" || stale === "work") return { kind: "stale", stale, reason };
-  if (p.revision_read != null && p.revision_read !== s.annotation_revision) return { kind: "stale", stale: "intent", reason };
+  const stale = staleReason(p);
+  if (stale) return { kind: "stale", stale, reason };
   if (reason) return { kind: "stopped", reason, action: "retry" };
 
   const codex = s.harness === "codex";

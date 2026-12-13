@@ -30,8 +30,9 @@ vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", View: "View", Text: "Text", ScrollView: "ScrollView",
   Pressable: "Pressable", TextInput: "TextInput",
 }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon", ProviderIcon: "ProviderIcon" }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon", ProviderIcon: "ProviderIcon", useToast: () => ({}) }));
 vi.mock("@getpaseo/plugin/client", () => ({
+  usePaseo: () => ({}), useComposers: () => [],
   useWorkspaceLayout: (_id: string, select: (state: object) => unknown) => select({
     focusedTabId: focus, tabs, explorer: { visible }, panes: [{ kind: pane, activeTabId: active }],
   }),

@@ -71,12 +71,12 @@ function Evidence({ departures, showTitle }: { departures: Departure[]; showTitl
   );
 }
 
-function Steer({ correction, suggestion }: { correction: Reading["correction"]; suggestion?: string }) {
+function Steer({ data: { correction, actions }, suggestion }: { data: Reading; suggestion?: string }) {
   const s = useStyles();
   if (correction === "refused") return (
     <Next heading={false}>
       <Text style={s.small}>Compass could not record the copy. Your clipboard and composer are unchanged.</Text>
-      <View style={s.actions}><Button label="Refresh" /></View>
+      <View style={s.actions}><Button label="Refresh" onPress={actions?.refresh} /></View>
     </Next>
   );
   if (correction) return (
@@ -94,8 +94,8 @@ function Steer({ correction, suggestion }: { correction: Reading["correction"]; 
       <Text style={[s.label, { marginBottom: 6 }]}>Steer back</Text>
       <Text style={s.font(s.base - 0.5, s.c.foreground, 1.55)}>{suggestion}</Text>
       <View style={s.actions}>
-        <Button label="Put in composer" icon="ArrowDown" />
-        <Button label="Copy" icon="Copy" kind="ghost" />
+        <Button label="Put in composer" icon="ArrowDown" onPress={actions?.put} />
+        <Button label="Copy" icon="Copy" kind="ghost" onPress={actions?.copy} />
       </View>
       <Text style={s.caption}>You edit and send it. Compass never sends a message to the agent.</Text>
     </View>
@@ -128,7 +128,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
         result.next && <Next>{typeof result.next !== "string" ? <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View> : result.next}</Next>
       ) : result.departures.length > 0 && <>
         <Evidence departures={result.departures} showTitle={!!level} />
-        {!blocked && <Steer correction={data.correction} suggestion={result.steer} />}
+        {!blocked && <Steer data={data} suggestion={result.steer} />}
       </>}
       <Steps data={data} edit={edit} />
       {!result.estimate && <Text style={[s.caption, { marginTop: 10 }]}>

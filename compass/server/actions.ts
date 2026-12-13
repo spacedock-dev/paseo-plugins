@@ -86,11 +86,16 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Curr
 // It never crosses Paseo. Eviction or a reload requires composing again.
 export function corrections() {
   const receipts = new Map<string, string>();
+  const receiptKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
+    JSON.stringify([binding, revision, checked_at]);
   async function compose(input: RpcInput<typeof correctionRpc>, { board, key }: Current): Promise<RpcOutput<typeof correctionRpc>> {
-    receipts.delete(input.binding);
+    const scope = receiptKey(input);
     const { status, body } = await board.post("/api/correction", {
       ...key, time_zone: input.time_zone, utc_offset_minutes: input.utc_offset_minutes,
     });
+    // Another paired client can still register the previous preview while
+    // this one is in flight. Invalidate it on reply, including a bad receipt.
+    receipts.delete(scope);
     const answer = object(body);
     if (status === 403) throw new Refusal("forbidden");
     if (status === 200 && answer.ok === false && (answer.reason === "nothing" || answer.reason === "too-long")) {
@@ -102,13 +107,13 @@ export function corrections() {
       const receipt = answer.copy_receipt;
       if (typeof receipt !== "string" || !/^[a-f0-9]{64}$/.test(receipt)) throw new Refusal("registration-refused");
       if (receipts.size >= 100) receipts.delete(receipts.keys().next().value!);
-      receipts.set(input.binding, receipt);
+      receipts.set(scope, receipt);
     }
     return { state: "correction", ...data.data };
   }
   async function register(input: RpcInput<typeof registerRpc>, { board, key }: Current): Promise<RpcOutput<typeof registerRpc>> {
     const codex = key.harness === "codex";
-    const receipt = receipts.get(input.binding);
+    const receipt = receipts.get(receiptKey(input));
     if (codex ? !receipt : !input.text?.trim()) throw new Refusal("registration-refused");
     const { status, body } = await board.post("/api/correction/copied", {
       ...key, ...(codex ? { receipt } : { text: input.text }),
