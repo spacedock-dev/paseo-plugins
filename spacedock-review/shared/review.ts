@@ -235,6 +235,8 @@ export const reviewCardSchema = z.object({
   version: z.number().nullable(),
   commentCount: z.number().nullable(),
   decision: z.string().nullable(),
+  /** The timeline row's own id, unique per card; absent on cards shown before it was added. */
+  rowId: z.string().optional(),
 });
 export type ReviewCardData = z.output<typeof reviewCardSchema>;
 

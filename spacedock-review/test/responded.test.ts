@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createResponder,
   HOST_UPDATE_PREFIX,
+  MAX_UNRESOLVED,
   RESPOND_FAILED,
   RESPOND_LABELS,
   respondFailedMessage,
@@ -340,9 +341,146 @@ describe("a card row's unacknowledged send outlives a remount", () => {
     expect(new Set(calls.map((c) => c.options.messageId)).size).toBe(4);
   });
 
-  it("a row names its host, agent, time and link", () => {
+  it("a row without a row id names its host, agent, time and link", () => {
     expect(respondRow("h1", "a1", new Date(5), SHARE)).toBe(JSON.stringify(["h1", "a1", 5, SHARE]));
     expect(respondRow("h1", "a1", new Date(5), SHARE)).toBe(respondRow("h1", "a1", 5, SHARE));
     expect(respondRow("h1", "a1", 5, SHARE)).not.toBe(respondRow("h1", "a1", 6, SHARE));
+  });
+
+  // Review round 2, finding 1: two cards can share a host, agent, millisecond and link; the row id tells them apart
+  it("a row with a row id is keyed by host, agent and row id, not by time and link", () => {
+    expect(respondRow("h1", "a1", 5, SHARE, "card-x-1")).toBe(JSON.stringify(["h1", "a1", "card-x-1"]));
+    expect(respondRow("h1", "a1", 5, SHARE, "card-x-1")).not.toBe(respondRow("h1", "a1", 5, SHARE, "card-x-2"));
+    expect(respondRow("h1", "a1", 5, SHARE, "card-x-1")).not.toBe(respondRow("h1", "a2", 5, SHARE, "card-x-1"));
+    expect(respondRow("h1", "a1", 5, SHARE, "card-x-1")).not.toBe(respondRow("h2", "a1", 5, SHARE, "card-x-1"));
+    expect(respondRow("h1", "a1", 5, SHARE, "card-x-1")).toBe(respondRow("h1", "a1", 6, "other", "card-x-1"));
+  });
+
+  it("two cards at the same moment for the same link send side by side and keep their own ids", async () => {
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    const at = 1_700_000_000_000 + ++rows;
+    const one = mountOn(respondRow("h-demo", "a-demo", at, SHARE, `card-r2-${rows}-a`), send, ids);
+    const two = mountOn(respondRow("h-demo", "a-demo", at, SHARE, `card-r2-${rows}-b`), send, ids);
+    const first = one.responder.press("t");
+    const second = two.responder.press("t");
+    expect(two.responder.state()).toBe("sending");
+    expect(calls).toHaveLength(2);
+    settle[0].reject(new Error("socket closed"));
+    settle[1].reject(new Error("socket closed"));
+    await Promise.all([first, second]);
+    // After an ambiguous failure, each card's retry reuses its own id, never the other card's.
+    const retryTwo = mountOn(respondRow("h-demo", "a-demo", at, SHARE, `card-r2-${rows}-b`), send, ids).responder.press("t");
+    settle[2].resolve();
+    await retryTwo;
+    expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-2", "id-2"]);
+  });
+
+  // Review round 2, finding 2: the press gives up, then the host acknowledges the original send
+  it("a send acknowledged after the press gave up drops the attempt, so a later press is a new response", async () => {
+    const row = freshRow();
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    const pressed = createResponder({ send, row, onState: () => {}, onError: () => {}, newId: () => `id-${++ids.n}`, giveUpMs: 1 }).press("t");
+    await expect(pressed).resolves.toBe(false);
+    settle[0].resolve();
+    await flush();
+    const later = mountOn(row, send, ids);
+    expect(later.responder.state()).toBe("idle");
+    const fresh = later.responder.press("t");
+    settle[1].resolve();
+    await expect(fresh).resolves.toBe(true);
+    expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-2"]);
+  });
+
+  it("a late acknowledgment never drops a newer attempt for the row", async () => {
+    const row = freshRow();
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    const quick = () =>
+      createResponder({ send, row, onState: () => {}, onError: () => {}, newId: () => `id-${++ids.n}`, giveUpMs: 1 });
+    // id-1 gives up; its retry is acknowledged; a new press (id-2) fails and is kept for its retry.
+    await expect(quick().press("t")).resolves.toBe(false);
+    const retry = quick().press("t");
+    settle[1].resolve();
+    await expect(retry).resolves.toBe(true);
+    const next = mountOn(row, send, ids).responder.press("t");
+    settle[2].reject(new Error("offline"));
+    await expect(next).resolves.toBe(false);
+    // Now the first send of id-1 is acknowledged at last.
+    settle[0].resolve();
+    await flush();
+    const again = mountOn(row, send, ids).responder.press("t");
+    settle[3].resolve();
+    await again;
+    expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-1", "id-2", "id-2"]);
+  });
+
+  it("a late acknowledgment during a retry of the same id keeps the retry followed, then drops the attempt", async () => {
+    const row = freshRow();
+    const ids = { n: 0 };
+    const { send, calls, settle } = manualSend();
+    await expect(
+      createResponder({ send, row, onState: () => {}, onError: () => {}, newId: () => `id-${++ids.n}`, giveUpMs: 1 }).press("t"),
+    ).resolves.toBe(false);
+    const retrying = mountOn(row, send, ids);
+    const retry = retrying.responder.press("t");
+    settle[0].resolve();
+    await flush();
+    // The retry still runs: a remount follows it and cannot send beside it.
+    const watcher = mountOn(row, send, ids);
+    expect(watcher.responder.state()).toBe("sending");
+    settle[1].reject(new Error("socket closed"));
+    await retry;
+    // id-1 did reach the host, so the next press is a new response.
+    const fresh = mountOn(row, send, ids).responder.press("t");
+    settle[2].resolve();
+    await fresh;
+    expect(calls.map((c) => c.options.messageId)).toEqual(["id-1", "id-1", "id-2"]);
+  });
+
+  // Review round 2, finding 3: abandoned failed attempts do not pile up for the client session
+  it("keeps at most MAX_UNRESOLVED failed rows, dropping the oldest, and keeps a recent row's id across a remount", async () => {
+    const { send, calls, settle } = manualSend();
+    const ids = { n: 0 };
+    const limit = 50;
+    const failed: string[] = [];
+    for (let i = 0; i <= limit; i++) {
+      const row = freshRow();
+      failed.push(row);
+      const pressed = mountOn(row, send, ids).responder.press("t");
+      settle[i].reject(new Error("offline"));
+      await pressed;
+    }
+    expect(calls).toHaveLength(limit + 1);
+    // The newest row, remounted, still retries with its id; the oldest was dropped and gets a new one.
+    const newest = mountOn(failed[limit], send, ids).responder.press("t");
+    settle[limit + 1].resolve();
+    await newest;
+    const oldest = mountOn(failed[0], send, ids).responder.press("t");
+    settle[limit + 2].resolve();
+    await oldest;
+    const sent = calls.map((c) => c.options.messageId);
+    expect(sent[limit + 1]).toBe(`id-${limit + 1}`);
+    expect(sent[limit + 2]).toBe(`id-${limit + 2}`);
+    expect(MAX_UNRESOLVED).toBe(limit);
+  });
+
+  it("never drops a row whose send is still running", async () => {
+    const { send, calls, settle } = manualSend();
+    const ids = { n: 0 };
+    const running = freshRow();
+    const pressed = mountOn(running, send, ids).responder.press("t");
+    for (let i = 1; i <= 60; i++) {
+      const p = mountOn(freshRow(), send, ids).responder.press("t");
+      settle[i].reject(new Error("offline"));
+      await p;
+    }
+    const watcher = mountOn(running, send, ids);
+    expect(watcher.responder.state()).toBe("sending");
+    await expect(watcher.responder.press("t")).resolves.toBe(false);
+    expect(calls).toHaveLength(61);
+    settle[0].resolve();
+    await expect(pressed).resolves.toBe(true);
   });
 });

@@ -30,7 +30,7 @@ export function ReviewCard({
   const look = useMemo(() => lookOf(theme), [theme]);
   const toast = useToast();
   const paseo = usePaseo();
-  // Keyed by this card's row, not by share link: two cards for one review keep their own state, and an
+  // Keyed by this card's row id, not by share link: two cards for one review keep their own state, and an
   // unacknowledged send outlives a remount, so a retry reuses its message id. The responder holds the
   // button's state (a remount may find a send still running); each change re-renders the card.
   const [, setChanges] = useState(0);
@@ -39,7 +39,7 @@ export function ReviewCard({
       send: (text, options) => paseo.agents.ref(agentId).send(text, options),
       onState: () => setChanges((n) => n + 1),
       onError: (message) => toast.error(message),
-      row: respondRow(host?.id ?? "", agentId, timestamp, item.data.shareUrl),
+      row: respondRow(host?.id ?? "", agentId, timestamp, item.data.shareUrl, item.data.rowId),
     }),
   );
   const respond = respondButton(responder.state());

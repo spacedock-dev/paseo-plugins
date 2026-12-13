@@ -1,7 +1,7 @@
 // spacedock_review_read: what an agent reads after the person presses I've responded. A scripted fetch
 // plays the Review service; every link, name and credential here is demo data.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PUBLISHER_INCOMPLETE, READ_FAILURES } from "../server/card-tool";
+import { PUBLISHER_INCOMPLETE, READ_FAILURES, readReviewTool } from "../server/card-tool";
 import { enterAnswer, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
 
 let state: Awaited<ReturnType<typeof tempState>>;
@@ -136,6 +136,15 @@ describe("spacedock_review_read: the comments", () => {
     ]);
     expect(Object.keys(out).sort()).toEqual(
       ["binding", "commentSource", "comments", "decision", "documentName", "publishedAt", "question", "readWarning", "shareUrl", "version"],
+    );
+  });
+});
+
+// Review round 2, finding 4: the publisher listing carries no marker, so its false is not "current"
+describe("spacedock_review_read: what earlierVersion false means", () => {
+  it("says the publisher listing has no marker available", () => {
+    expect(readReviewTool.description).toMatch(
+      /earlierVersion: true marks one written on an earlier version; the publisher listing has no marker available, so false there does not mean current/,
     );
   });
 });

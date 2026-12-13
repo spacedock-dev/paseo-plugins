@@ -45,20 +45,49 @@ function newMessageId(): string {
 interface Attempt {
   messageId: string;
   inFlight: Promise<boolean> | null;
+  /** The host acknowledged a send of this id, perhaps after the press gave up on it. */
+  acked: boolean;
 }
+
+/** How many card rows keep an unacknowledged attempt; past it the longest-untouched idle ones are dropped. */
+export const MAX_UNRESOLVED = 50;
 
 /**
  * Unacknowledged attempts by timeline row, outside any one mounted card: the chat list unmounts rows
  * scrolled away, and a remounted card must still retry with the same id and not send beside a running send.
- * An entry is dropped once the host acknowledges its send.
+ * An entry is dropped once the host acknowledges its send, even late, or when it is among the oldest idle
+ * entries past MAX_UNRESOLVED.
  */
 const unresolved = new Map<string, Attempt>();
 
+/** Keeps `attempt` as the row's newest entry, then drops the oldest idle entries past the bound. */
+function keep(attempts: Map<string, Attempt>, key: string, attempt: Attempt): void {
+  attempts.delete(key);
+  attempts.set(key, attempt);
+  for (const [k, a] of attempts) {
+    if (attempts.size <= MAX_UNRESOLVED) break;
+    if (k !== key && a.inFlight === null) attempts.delete(k);
+  }
+}
+
+/** Drops the row's entry only while it is still `attempt`, never a newer one. */
+function drop(attempts: Map<string, Attempt>, key: string, attempt: Attempt): void {
+  if (attempts.get(key) === attempt) attempts.delete(key);
+}
+
 /**
- * The stable identity of one card row: its host, its agent, its time and its link. Two cards for the
- * same review are two rows; one card remounted is the same row.
+ * The stable identity of one card row: its host, its agent and the row id the card carries. Two cards are
+ * two rows, even for the same review at the same moment; one card remounted is the same row. A card shown
+ * before cards carried a row id falls back to its time and link, the most this plugin has for it.
  */
-export function respondRow(hostId: string, agentId: string, timestamp: Date | string | number, shareUrl: string): string {
+export function respondRow(
+  hostId: string,
+  agentId: string,
+  timestamp: Date | string | number,
+  shareUrl: string,
+  rowId?: string,
+): string {
+  if (rowId) return JSON.stringify([hostId, agentId, rowId]);
   return JSON.stringify([hostId, agentId, new Date(timestamp).getTime(), shareUrl]);
 }
 
@@ -67,8 +96,8 @@ export function respondRow(hostId: string, agentId: string, timestamp: Date | st
  * keep their own state. A press while that row is sending does nothing. The send waits in the agent's
  * queue, so a running turn and a pending permission prompt are left alone. Until the host acknowledges a
  * send, a retry reuses its message id, even from a remounted card, so a send that did reach the host is
- * not delivered twice; an acknowledged send drops it, so a later press is a new response. The sent mark is
- * the mounted card's own and resets when it remounts.
+ * not delivered twice; an acknowledged send drops it, even one acknowledged after the press gave up, so a
+ * later press is a new response. The sent mark is the mounted card's own and resets when it remounts.
  */
 export function createResponder(deps: {
   send: SendToAgent;
@@ -100,14 +129,22 @@ export function createResponder(deps: {
     async press(text: string): Promise<boolean> {
       const earlier = attempts.get(key);
       if (state === "sending" || earlier?.inFlight) return false;
-      const attempt: Attempt = earlier ?? { messageId: (deps.newId ?? newMessageId)(), inFlight: null };
-      attempts.set(key, attempt);
+      const attempt: Attempt = earlier ?? { messageId: (deps.newId ?? newMessageId)(), inFlight: null, acked: false };
+      keep(attempts, key, attempt);
       set("sending");
       let timer: ReturnType<typeof setTimeout> | undefined;
       const giveUp = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("timed out")), deps.giveUpMs ?? SEND_GIVE_UP_MS);
       });
       const sent = (async () => deps.send(text, { activeTurnBehavior: "queue", messageId: attempt.messageId }))();
+      // An acknowledgment after the give-up still delivered this id: drop the attempt once no send of it runs.
+      void sent.then(
+        () => {
+          attempt.acked = true;
+          if (attempt.inFlight === null) drop(attempts, key, attempt);
+        },
+        () => {},
+      );
       const outcome = Promise.race([sent, giveUp]).then(
         () => ({ ok: true as const }),
         (error: unknown) => ({ ok: false as const, error }),
@@ -116,12 +153,12 @@ export function createResponder(deps: {
       const result = await outcome;
       clearTimeout(timer);
       attempt.inFlight = null;
+      if (result.ok || attempt.acked) drop(attempts, key, attempt);
       if (!result.ok) {
         set("idle");
         deps.onError(respondFailedMessage(result.error));
         return false;
       }
-      if (attempts.get(key) === attempt) attempts.delete(key);
       set("sent");
       return true;
     },

@@ -358,6 +358,29 @@ describe("I've responded on the chat card", () => {
     expect(respondedOf(second.tree)).toMatchObject({ label: "Sent to agent", disabled: false });
   });
 
+  // Review round 2, finding 1: two cards for one review at the same moment are two rows, told apart by row id
+  it("two cards with the same time and link but their own row ids each send, and each retry keeps its own id", async () => {
+    const pending = deferSends();
+    const at = ++rowTime;
+    const one = mount(propsOf({ rowId: `card-demo-${at}-1` } as never, "a1", false, at));
+    const two = mount(propsOf({ rowId: `card-demo-${at}-2` } as never, "a1", false, at));
+    respondedOf(one.tree).press();
+    respondedOf(two.tree).press();
+    expect(calls.sent).toHaveLength(2);
+    expect(respondedOf(two.tree)).toMatchObject({ label: "Sending…", disabled: true });
+    pending[0].reject(new Error("socket closed"));
+    pending[1].reject(new Error("socket closed"));
+    await flush();
+    respondedOf(two.tree).press();
+    respondedOf(one.tree).press();
+    pending[2].resolve();
+    pending[3].resolve();
+    await flush();
+    const ids = idsSent();
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids.slice(2)).toEqual([ids[1], ids[0]]);
+  });
+
   // B4: a failed send shows a toast
   it("a failed send shows an error toast", async () => {
     spies.send = () => Promise.reject(new Error("Agent not found: a1"));

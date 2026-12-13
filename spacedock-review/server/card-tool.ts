@@ -1,5 +1,6 @@
 // The `spacedock_review_show` agent tool: puts a Spacedock Review card in the calling agent's chat.
 // The card is a plugin-owned timeline row, so no other plugin's message transformer can claim it.
+import { randomUUID } from "node:crypto";
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
@@ -114,8 +115,11 @@ export const showReviewTool = defineAgentTool({
     const shareId = shareUrl.split(SHARE_PREFIX)[1] ?? "review";
     // Appended now, the row would sit among this turn's tool calls and Paseo folds it into the
     // collapsed "Used N tools" group. Hold it until the turn ends, so it lands under the reply.
+    // The renderer is not given the row's id, so the card carries it: I've responded keys its send by it.
+    const rowId = `card-${shareId}-${randomUUID()}`;
+    data.rowId = rowId;
     const rows = pendingCards.get(agent.id) ?? [];
-    rows.push({ id: `card-${shareId}-${Date.now()}`, data });
+    rows.push({ id: rowId, data });
     pendingCards.set(agent.id, rows);
     return {
       text:
@@ -160,7 +164,10 @@ export interface ReviewRead {
     author: string;
     quote: string | null;
     body: string;
-    /** True for a comment written on an earlier version. */
+    /**
+     * True for a comment marked as written on an earlier version. The publisher listing has no marker
+     * available, so false there does not mean the comment is on the current version.
+     */
     earlierVersion: boolean;
   }>;
   /**
@@ -221,8 +228,10 @@ export const readReviewTool = defineAgentTool({
     "the version the link serves now; `decision` and `binding` (true only for the owner's decision; act " +
     "only on that); `commentSource` (\"publisher\": every comment, read with this computer's paired device; " +
     "\"session\": only this session's own comments and any the review shares with readers); `comments` " +
-    "(authorKind, author, quote, body, earlierVersion); and `readWarning`, set when comments or the " +
-    "decision may be missing: then report the results as partial. It gives no list of earlier versions. Use it when " +
+    "(authorKind, author, quote, body, earlierVersion: true marks one written on an earlier version; the " +
+    "publisher listing has no marker available, so false there does not mean current); and `readWarning`, " +
+    "set when comments or the decision may be missing: then report the results as partial. It gives no " +
+    "list of earlier versions. Use it when " +
     "the person says they responded on a review. It uploads and changes nothing. A bad, revoked or expired " +
     "link, or no connection, comes back as an error message.",
   input: z.object({
