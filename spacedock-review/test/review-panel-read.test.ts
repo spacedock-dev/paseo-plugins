@@ -13,7 +13,14 @@ vi.mock("react", async (importOriginal) => ({
   useState: <T>(initial: T) => [initial, () => {}],
   useSyncExternalStore: <T>(_subscribe: unknown, getSnapshot: () => T) => getSnapshot(),
 }));
-vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({
+  Dimensions: { get: () => ({ width: 390, height: 800 }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), isVisible: () => false, metrics: () => undefined },
+  Platform: { OS: "web" },
+  Pressable: "Pressable",
+  Text: "Text",
+  View: "View",
+}));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   copyText: vi.fn(),
   Icon: "Icon",

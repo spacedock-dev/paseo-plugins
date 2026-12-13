@@ -174,6 +174,11 @@ export const reviewSnapshot = z.object({
    */
   publisherReadError: z.string().nullable(),
   /**
+   * True when the publisher listed responses and some could not be read (an error status or a body of
+   * another shape), so its comments and decision may be missing a part. Absent or false otherwise.
+   */
+  publisherIncomplete: z.boolean().optional(),
+  /**
    * The owner's decision link, `<shareUrl>#decide`, which opens Review Web's Finish step. Set only when this
    * computer's rr device published the review and the share link's origin is the session's origin; null for a
    * reader. The plugin never decides: the owner does, signed in, on that page.
@@ -230,6 +235,8 @@ export const reviewCardSchema = z.object({
   version: z.number().nullable(),
   commentCount: z.number().nullable(),
   decision: z.string().nullable(),
+  /** The timeline row's own id, unique per card; absent on cards shown before it was added. */
+  rowId: z.string().optional(),
 });
 export type ReviewCardData = z.output<typeof reviewCardSchema>;
 

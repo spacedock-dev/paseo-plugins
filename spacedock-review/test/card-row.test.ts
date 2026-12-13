@@ -1,0 +1,43 @@
+// The card's timeline row: each spacedock_review_show call appends a row with its own id, and the card's
+// data carries that id, because the renderer is not given it. Demo data only; no network.
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../server/relay", async (original) => ({
+  ...(await original<typeof import("../server/relay")>()),
+  countsNow: async () => true,
+  openReview: async () => {
+    throw new Error("offline");
+  },
+}));
+
+const { flushCards, showReviewTool } = await import("../server/card-tool");
+const { REVIEW_CARD_KIND, reviewCardSchema } = await import("../shared/review");
+
+const SHARE = "https://review.spacedock.md/r/demo_row";
+
+afterEach(() => void vi.restoreAllMocks());
+
+describe("the card row", () => {
+  // Review round 2, finding 1: two cards for one link in the same millisecond are still two rows
+  it("gives two cards for one link at the same moment their own row ids, carried in their data", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    for (let i = 0; i < 2; i++) {
+      const result = await showReviewTool.execute({ url: SHARE }, { agent: { id: "a-row" } } as never);
+      expect(result).not.toHaveProperty("isError");
+    }
+    const rows: { id: string; kind: string; data: { rowId?: string; shareUrl: string } }[] = [];
+    await flushCards("a-row", async (row) => void rows.push(row));
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.kind)).toEqual([REVIEW_CARD_KIND, REVIEW_CARD_KIND]);
+    expect(rows[0].id).not.toBe(rows[1].id);
+    for (const row of rows) {
+      expect(row.data.rowId).toBe(row.id);
+      expect(reviewCardSchema.parse(row.data).rowId).toBe(row.id);
+    }
+  });
+
+  it("still reads a card shown before cards carried a row id", () => {
+    const old = { shareUrl: SHARE, title: null, question: null, documentName: null, version: null, commentCount: null, decision: null };
+    expect(reviewCardSchema.parse(old)).toEqual(old);
+  });
+});
