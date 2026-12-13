@@ -146,6 +146,40 @@ it("The reader follows focus immediately, keeps the agent over a file and stops 
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("The reader sees the board's duration and file count without line totals", () => {
+  render();
+  emit();
+  expect(text()).toContain("At a glance Running for 59 min Files changed 0 Show technical details");
+  focus = "b";
+  render(true);
+  emit(sample(2));
+  expect(text()).toContain("Running for Unavailable Files changed Unavailable");
+  emit(sample(11));
+  expect(text()).toContain("Running for Unavailable Files changed 1 Show technical details");
+});
+
+it("The reader sees Unavailable for each field omitted by an older board", () => {
+  render();
+  const panel = ready();
+  delete panel.files_changed;
+  emit(panel);
+  expect(text()).toContain("Running for 59 min Files changed Unavailable");
+  delete panel.running_for_seconds;
+  emit(panel);
+  expect(text()).toContain("Running for Unavailable Files changed Unavailable");
+  emit({ ...panel, files_changed: 4 });
+  expect(text()).toContain("Running for Unavailable Files changed 4");
+});
+
+it.each([
+  [0, "under 1 min"], [59, "under 1 min"], [60, "1 min"], [779, "12 min"],
+  [3599, "59 min"], [3600, "1 h"], [3659, "1 h"], [3900, "1 h 5 min"],
+])("The reader sees %i seconds as %s when the file count is withheld", (seconds, duration) => {
+  render();
+  emit({ ...ready(), running_for_seconds: seconds, files_changed: null });
+  expect(text()).toContain(`Running for ${duration} Files changed Unavailable`);
+});
+
 it("The reader gets a delayed passive read after a turn and a fresh watch after disconnect", () => {
   render();
   emit(ready());

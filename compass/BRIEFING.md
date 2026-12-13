@@ -37,6 +37,11 @@ their goal while they read the conversation in Paseo.
 
 ## 2. What works today
 
+At a glance shows how long the session has run and how many distinct
+workspace files its tools reported writing. The panel shows “Unavailable”
+for either value the board omits or withholds. A count of zero means
+the board found no writes.
+
 Check progress uses AI. Open What is sent to read the selected route's
 disclosure. The first check also shows it while the job runs. Only a press
 starts a check. Cancel names that job. Closing Explorer leaves it running.
@@ -182,8 +187,7 @@ are disabled. Paseo handles closing Explorer on phones.
 For each action the daemon requests reuse with `X-Compass-Client: paseo`
 and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
-daemon refuses the write. The panel awaits board data for the activity
-tiles.
+daemon refuses the write.
 
 The last release before the board routes was 3.7.1. The server requires
 a newer stable release with the version 1 replies. Pin the minimum when
@@ -202,6 +206,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Connected Running for and Files changed to the board's session data.
 - Added Copy and Put in composer for Steer back in Claude Code and Codex.
 - Added setup help and kept the saved check visible when Compass declines a new one.
 - Added the workspace row badge for the worst stored check across a workspace's sessions.
