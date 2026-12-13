@@ -1,30 +1,43 @@
 import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
 import { cancelRpc, pressRpc, saveRpc, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { Panel } from "./Panel";
-import { jobNotice, problem, project, running, type Snapshot, type Target } from "./project";
-import type { Check, Reading } from "./types";
+import { eligibilityStep, policyProblem, problem } from "./problems";
+import { jobNotice, project, running, type Snapshot, type Target } from "./project";
+import type { Check, Problem, Reading } from "./types";
 
 type Props = Pick<PluginWorkspacePanelProps, "theme" | "layout">;
 const remembered = z.object({ workspaceId: z.string(), agentId: z.string() });
-const refusals = new Map([
-  ["settling", "Wait for the session to settle before checking again."],
-  ["stop-settling", "Wait for the session to finish recording the turn."],
-  ["turn-stop", "Wait for the agent to finish a turn."],
-  ["idle-unknown", "Compass can't tell whether the agent has finished."],
-  ["unobservable", "Compass can't observe the end of this turn."],
-  ["revision-after-end", "The goal changed after the session ended."],
-]);
 type Job = NonNullable<BoardPanel["reading_job"]> & { already?: boolean };
-type ActionMessage = Extract<Check, { kind: "stopped" }> | { kind: "refused" };
+type ActionMessage = { attempt: Attempt } & (
+  | Extract<Check, { kind: "stopped" }>
+  | { kind: "refused" }
+  | { kind: "policy"; problem: Problem; rechecked?: boolean }
+);
 type Edit = {
   text: string; revision: number; scope: string; conflict?: boolean; error?: string;
   reloading?: boolean; compare?: boolean;
 };
 
-type Identity = { scope: string; revision: number; jobId?: string };
+type Identity = { scope: string; revision: number; jobId?: string; policy?: Problem };
+type Attempt = Identity & {
+  checkedAt: number | null;
+  failure?: string;
+  press?: boolean;
+};
+
+// A watch repeats the last withheld reading even if a later press was
+// refused before a job could start. Compare with what that press saw.
+function failureKey({ panel: { session }, stopped }: Snapshot) {
+  return stopped && JSON.stringify([stopped, session.annotation_reading_withheld_at,
+    session.annotation_reading_withheld_reason, session.annotation_reading_withheld]);
+}
+
+function newerCheck({ panel }: Snapshot, attempt: Attempt) {
+  return panel.checked_at != null && (attempt.checkedAt == null || panel.checked_at > attempt.checkedAt);
+}
 
 function identity({ panel, port, binding }: Snapshot): Identity {
   const { harness, sid, resume_id, annotation_revision } = panel.session;
@@ -32,6 +45,7 @@ function identity({ panel, port, binding }: Snapshot): Identity {
     scope: JSON.stringify([port, binding, harness, sid, resume_id]),
     revision: annotation_revision ?? 0,
     jobId: panel.reading_job?.id,
+    policy: policyProblem(panel.reading_reason),
   };
 }
 
@@ -81,7 +95,9 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const [notice, setNotice] = useState<Extract<Check, { kind: "job" }>["notice"]>();
   const [job, setJob] = useState<Job>();
   const [pending, setPending] = useState(false);
-  const busy = useRef<Identity | undefined>(undefined);
+  const busy = useRef<Attempt | undefined>(undefined);
+  const livePress = useRef<(() => void) | undefined>(undefined);
+  const [priorFailure, setPriorFailure] = useState<Attempt["failure"]>();
   const previous = useRef(status);
   useEffect(() => {
     const ended = previous.current === "running" && status === "idle";
@@ -92,24 +108,45 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   }, [status, refresh]);
 
   function receive(next: PanelEvent) {
-    if (generation !== stream.current) return;
+    if (generation === stream.current) applyEvent(next);
+  }
+
+  function applyEvent(next: PanelEvent) {
     const previous = current.current;
     const incoming = next.state === "panel" ? identity(next) : undefined;
     const same = incoming && previous && incoming.scope === previous.scope;
     if (same && incoming.revision < previous.revision) return;
+    // Invalidate retained callbacks before React commits this watch update.
+    livePress.current = undefined;
     const revised = !same || previous.revision !== incoming.revision;
     const newJob = incoming?.jobId !== previous?.jobId;
-    if (revised || newJob) {
+    const pendingPress = busy.current;
+    const completed = pendingPress?.press && next.state === "panel" && (newerCheck(next, pendingPress) ||
+      (next.stopped && failureKey(next) !== pendingPress.failure));
+    if (revised || newJob || completed) {
       busy.current = undefined;
       setPending(false);
     }
+    if (revised || newJob) setPriorFailure(undefined);
     current.current = incoming;
     setEvent(next);
-    setJob(undefined);
+    const watched = next.state === "panel" && next.panel.reading_job;
+    setJob(old => !revised && !newJob && old?.already && watched ? { ...watched, already: true } : undefined);
     if (revised || (newJob && incoming?.jobId)) setOverride(undefined);
+    else if (next.state === "panel") setOverride(old => {
+      if (old && newerCheck(next, old.attempt)) return undefined;
+      if (old?.kind === "policy") {
+        // One read may already have been in flight when the press was refused.
+        if (old.rechecked || policyProblem(next.panel.reading_reason)) return undefined;
+        return { ...old, rechecked: true };
+      }
+      if (old?.kind === "stopped" && incoming?.policy) return undefined;
+      if (old?.attempt.failure === failureKey(next)) return old;
+      if (next.stopped && old?.kind === "stopped" && old.action === "retry") return undefined;
+      return old;
+    });
     // A poll may change the phase or the next route, not the disclosure of
     // the check already in progress.
-    const watched = next.state === "panel" && next.panel.reading_job;
     const published = watched ? jobNotice(watched, next.panel.reading_route) : undefined;
     setNotice(old => revised || newJob ? published : old ?? published);
     if (incoming) setEdit(old => {
@@ -124,18 +161,23 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
 
   // Each reply owns a single request slot. Replacing the session, revision or
   // job releases it so even a late rejection cannot clear a newer request.
-  async function once<T>(issued: Identity, run: () => Promise<T>, apply: (answer: T) => void) {
+  async function once<T>(issued: Attempt, run: () => Promise<T>, apply: (answer: T, attempt: Attempt) => void) {
     if (busy.current || !matches(issued)) return;
+    if (issued.press) {
+      if (livePress.current !== actions?.check || !livePress.current) return;
+      livePress.current = undefined;
+      setPriorFailure(issued.failure);
+    }
     const token = { ...issued };
     busy.current = token;
     setPending(true);
     try {
       const answer = await run();
-      if (busy.current === token) apply(answer);
+      if (busy.current === token) apply(answer, token);
     } catch {
       if (busy.current !== token) return;
       if (edit) setEdit({ ...edit, error: "Compass couldn't confirm the save." });
-      else setOverride({ kind: "stopped", reason: "Compass couldn't confirm the action.", action: "Refresh" });
+      else if (!current.current?.policy) setOverride({ attempt: token, kind: "stopped", reason: "Compass couldn't confirm the action.", action: "Refresh" });
     } finally {
       if (busy.current === token) {
         busy.current = undefined;
@@ -147,11 +189,18 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   function reading(data: Reading, snapshot: Snapshot): Reading {
     const { panel, binding } = snapshot;
     const { session } = data;
+    const blocked = override?.kind === "policy" ? override.problem : session.blocked;
     const bound = { ...target, binding };
     const { scope, revision } = identity(snapshot);
     const active = job ?? panel.reading_job;
-    const issued = { scope, revision, jobId: active?.id };
-    const check = job ? running(job, job.already) : session.check;
+    const issued = { scope, revision, jobId: active?.id, checkedAt: panel.checked_at, failure: failureKey(snapshot) };
+    let check = job ? running(job, job.already) : session.check;
+    // A policy can arrive by RPC or by watch. Keep saved results and any
+    // newly recorded failure, but don't attribute the last attempt to it.
+    if (blocked && priorFailure && priorFailure === issued.failure) {
+      if (check.kind === "stopped") check = { kind: "unchecked" };
+      if (check.kind === "stale") check = { ...check, reason: undefined };
+    }
     const changed = edit && edit.scope !== scope;
     const conflict = edit && (edit.conflict || edit.revision !== revision);
     const reload = () => {
@@ -160,12 +209,13 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       setEvent(undefined);
       refresh();
     };
-    function stopped(reason: string, action: "Refresh" | "Reload goal" | "retry" = "Refresh") {
-      setOverride({ kind: "stopped", reason, action });
+    function stopped(attempt: Attempt, reason: string, action: "Refresh" | "Reload goal" | "retry" = "Refresh") {
+      if (attempt.press && current.current?.policy) return;
+      setOverride({ attempt, kind: "stopped", reason, action });
     }
-    function follow(answer: PressResult) {
+    function follow(answer: PressResult, attempt: Attempt) {
       if (answer.state === "running" || answer.state === "in-flight") {
-        if (!answer.job) return stopped("Compass is busy with another check.");
+        if (!answer.job) return stopped(attempt, "Compass is busy with another check.");
         const next = { ...answer.job, notice: answer.state === "running" ? answer.notice ?? answer.job.notice : answer.job.notice };
         current.current = { scope, revision, jobId: next.id };
         setJob({ ...next, already: answer.state === "in-flight" });
@@ -173,20 +223,24 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         setOverride(undefined);
         refresh();
       } else if (answer.state === "adoption-refused") {
-        setOverride({ kind: "refused" });
+        setOverride({ attempt, kind: "refused" });
       } else if (answer.state === "revision-changed") {
-        stopped("The goal changed before the check started.", "Reload goal");
+        stopped(attempt, "The goal changed before the check started.", "Reload goal");
       } else if (answer.state === "failed" || answer.state === "cancelled") {
-        stopped(answer.state === "cancelled" ? "Check cancelled." :
-          refusals.get(answer.reason ?? "") ?? "Compass couldn't start the check.", "retry");
+        stopped(attempt, answer.state === "cancelled" ? "Check cancelled." :
+          eligibilityStep(answer.reason) ?? "Compass couldn't start the check.", "retry");
       } else {
-        stopped(problem(answer.state).reason);
+        const policy = policyProblem(answer.state);
+        if (policy) setOverride({ attempt, kind: "policy", problem: policy });
+        else applyEvent(answer);
       }
     }
 
     return {
       ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused" } } :
-        { ...session, check: override ?? (check.kind === "job" ? { ...check, notice } : check) },
+        override?.kind === "stopped" ? { ...session, check: override, step: undefined, lines: undefined } :
+        { ...session, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
+          check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
       actions: {
         edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
@@ -206,15 +260,15 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
               refresh();
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
-        check: pending || active || session.blocked ? undefined : () => once(issued,
+        check: pending || active || blocked ? undefined : () => once({ ...issued, press: true },
           () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
         cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
-          () => cancel({ ...bound, job: active.id }), result => {
+          () => cancel({ ...bound, job: active.id }), (result, attempt) => {
             if (result.state === "cancelling") {
               setJob({ ...active, cancelling: true });
               refresh();
-            } else if (result.state === "not-running") stopped("The check already stopped.");
-            else stopped("Compass couldn't cancel the check.");
+            } else if (result.state === "not-running") stopped(attempt, "The check already stopped.");
+            else stopped(attempt, "Compass couldn't cancel the check.");
           }),
       },
     };
@@ -222,10 +276,16 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
 
   const data = event?.state === "panel" ? project(event, target, title) :
     event && { title, provider, problem: problem(event.state) };
+  const displayed = data && "session" in data && event?.state === "panel" ? reading(data, event) : data;
+  const actions = displayed && "session" in displayed ? displayed.actions : undefined;
+  useLayoutEffect(() => {
+    livePress.current = actions?.check;
+    return () => { livePress.current = undefined; };
+  }, [actions]);
   return <>
     <Watch key={generation} target={target} receive={receive} retry={refresh} />
-    {data ? <Panel theme={theme} compact={layout.compact}
-      data={"session" in data && event?.state === "panel" ? reading(data, event) : data} /> :
+    {displayed ? <Panel key={event?.state === "panel" ? identity(event).scope : undefined}
+      theme={theme} compact={layout.compact} data={displayed} /> :
       <Message theme={theme} layout={layout}>Reading Compass…</Message>}
   </>;
 }

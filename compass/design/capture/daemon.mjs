@@ -28,7 +28,7 @@ export function stagePlugin(work) {
     if (lstatSync(path).isSymbolicLink()) throw new Error(`Refusing linked plugin path: ${path}`);
   }
   mkdirSync(copy);
-  for (const path of ["paseo-plugin.json", "package.json", "assets", "index.client.tsx", "index.server.ts", "client", "server"]) {
+  for (const path of ["paseo-plugin.json", "package.json", "assets", "index.client.tsx", "index.server.ts", "client", "server", "shared"]) {
     cpSync(join(plugin, path), join(copy, path), {
       recursive: true,
       filter(source) {

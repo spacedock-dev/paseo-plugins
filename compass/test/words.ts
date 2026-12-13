@@ -38,11 +38,12 @@ const history = "Goal Edit goal Goal history · 2 Rebuild the checkout address f
 const edit = "Goal Cancel Save goal";
 const composer = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 In the composer below. Edit it if you like, then send. Nothing is sent until you do. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const sent = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Sent. Give the agent a turn, then check progress again. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
-const homeMissing = "Paseo can't find Compass home. Next step Set Compass home in the plugin settings to the Compass folder on the computer running Paseo's daemon.";
+const homeMissing = "Paseo can't find Compass home. Next step Set PASEO_COMPASS_HOME to the Compass folder on the computer running Paseo's daemon. Compass home defaults to COMPASS_HOME or ~/.compass on the daemon machine.";
 const noBoard = "No Compass board answered. Next step Start Compass on the computer running Paseo's daemon.";
+const setup = "Compass checks your agent's work against your goal. Compass and your sessions must be on the computer running Paseo's daemon. Which setup applies? Compass isn't installed Paseo runs in Docker Compass runs elsewhere";
 const docker = "The Compass plugin can't reach the board from Docker. Next step Run Paseo's daemon outside Docker on the computer running Compass.";
 const secondHost = "Paseo and Compass are on different computers. Next step Run Compass on the computer running Paseo's daemon.";
-const boards = "Show technical details Board Port 8742 · newest of two boards that answered Check model claude-sonnet-5-5 Entries read #1, #4, #12, #22, #41, #43 Prompt size 38 KB of 512 KB Agent claude · a1-7f3c2e Workspace storefront/checkout-redesign Daily checks 94 of 100 left";
+const boards = "Show technical details Board Port 8742 · newest healthy board Check model claude-sonnet-5-5 Entries read #1, #4, #12, #22, #41, #43 Prompt size 38 KB of 512 KB Agent claude · a1-7f3c2e Workspace storefront/checkout-redesign Daily checks 94 of 100 left";
 const boardOld = "This version of Compass is too old for the plugin. Next step Update Compass on the computer running Paseo.";
 const pluginOld = "This board needs a newer plugin. Next step Update the Compass plugin in Paseo.";
 const starting = "The agent is starting. Next step Compass will look for the session when the agent is ready.";
@@ -92,10 +93,11 @@ export const words = {
   "edit": [follow, edit],
   "composer": [follow, goal, composer, glance, tiles, happened, events, technical, privacy],
   "sent": [follow, goal, sent, glance, tiles, happened, events, technical, privacy],
-  "home-missing": [follow, homeMissing],
-  "no-board": [follow, noBoard],
-  "docker": [follow, docker],
-  "second-host": [follow, secondHost],
+  "home-missing": [follow, homeMissing, setup],
+  "no-board": [follow, noBoard, 'With the Compass skill installed, ask your agent to "open Compass".', setup],
+  "not-installed": [follow, "Compass isn't installed. Next step Follow the setup guide at github.com/spacedock-dev/compass to start the board.", setup],
+  "docker": [follow, docker, setup],
+  "second-host": [follow, secondHost, setup],
   "multiple-boards": [follow, goal, ontrack, glance, tiles, happened, earlyEvents, boards, privacy],
   "board-old": [follow, boardOld],
   "plugin-old": [follow, pluginOld],

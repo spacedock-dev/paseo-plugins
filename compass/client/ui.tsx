@@ -35,12 +35,13 @@ type StyleFactory = typeof styles;
 export const Appearance = createContext<ReturnType<StyleFactory> | null>(null);
 export const useStyles = () => useContext(Appearance)!;
 
-export function Button({ label, icon, kind = "secondary", onPress, expanded }: {
+export function Button({ label, icon, kind = "secondary", onPress, expanded, selected }: {
   label: string;
   icon?: string;
   kind?: "primary" | "secondary" | "ghost" | "link" | "disclosure" | "privacy";
   onPress?: () => void;
   expanded?: boolean;
+  selected?: boolean;
 }) {
   const s = useStyles();
   const { c } = s;
@@ -49,7 +50,7 @@ export function Button({ label, icon, kind = "secondary", onPress, expanded }: {
     kind === "secondary" || kind === "privacy" ? c.foreground : c.foregroundMuted;
   return (
     <Pressable accessibilityLabel={label} accessibilityRole="button" disabled={!onPress}
-      accessibilityState={{ disabled: !onPress, expanded }} onPress={onPress}
+      accessibilityState={{ disabled: !onPress, expanded, selected }} onPress={onPress}
       style={[s.row, link ? { gap: 6 } : { minHeight: 32, paddingHorizontal: 14, borderRadius: 8 },
         kind === "primary" && { backgroundColor: c.foreground },
         kind === "secondary" && { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.border }]}>

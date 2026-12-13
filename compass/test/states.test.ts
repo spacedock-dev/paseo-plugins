@@ -68,7 +68,8 @@ for (const state of Object.keys(words) as (keyof typeof words)[]) {
       const { accessibilityLabel: label, accessibilityRole, accessibilityState, disabled, onPress } = control.props;
       expect(label.trim()).toBeTruthy();
       if (String(control.type) === "TextInput") continue;
-      const enabled = label === "Edit goal" || /^Goal history · \d+$/.test(label) ||
+      const enabled = ["Compass isn't installed", "Paseo runs in Docker", "Compass runs elsewhere"].includes(label) ||
+        label === "Edit goal" || /^Goal history · \d+$/.test(label) ||
         label === "Show technical details" || label === "What is sent" || (state === "edit" && label === "Cancel");
       expect(accessibilityRole).toBe("button");
       expect(disabled).toBe(!enabled);
