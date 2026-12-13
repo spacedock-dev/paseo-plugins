@@ -471,6 +471,37 @@ describe("postComment", () => {
     expect(enters).toBe(1);
   });
 
+  it("re-enters for a refused CSRF token whose error is written in Unicode escapes", async () => {
+    const { postComment } = await load();
+    let posts = 0;
+    const escaped = JSON.stringify({ error: "invalid CSRF token" }).replace(
+      /[A-Za-z ]/g,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+    expect(escaped).not.toMatch(/csrf/i);
+    const calls = mockFetch((call) => {
+      if ((call.body as { action?: string }).action === "enter") return entered();
+      posts += 1;
+      return posts === 1
+        ? new Response(escaped, { status: 403, headers: { "content-type": "application/json" } })
+        : json({ resultId: "result:2" });
+    });
+    expect(await postComment(input)).toEqual({ resultId: "result:2", as: "Quiet Otter" });
+    expect(calls).toHaveLength(4);
+  });
+
+  it("does not re-enter when CSRF appears only beside the error", async () => {
+    const { postComment } = await load();
+    const calls = mockFetch((call) =>
+      (call.body as { action?: string }).action === "enter"
+        ? entered()
+        : json({ error: "session revoked", detail: "CSRF" }, { status: 401 }),
+    );
+    await expect(postComment(input)).rejects.toThrow(/^Review refused \(401\)\.$/);
+    expect(calls).toHaveLength(2);
+    expect(calls.filter((c) => (c.body as { action?: string }).action === "enter")).toHaveLength(1);
+  });
+
   it("fails when the session has no name", async () => {
     const { postComment } = await load();
     mockFetch(() => entered({ anonymousAlias: undefined }, { anonymousAlias: undefined }));

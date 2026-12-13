@@ -291,6 +291,16 @@ function refusalKind(refusal: LinkRefusal): ReviewErrorKind {
   return "revoked-or-expired";
 }
 
+/** A JSON body's top-level `error` when it is a string, decoded; otherwise empty. Used only to tell a refusal apart. */
+function topLevelError(raw: string): string {
+  try {
+    const body = JSON.parse(raw) as { error?: unknown } | null;
+    return body !== null && typeof body === "object" && typeof body.error === "string" ? body.error : "";
+  } catch {
+    return "";
+  }
+}
+
 async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
   const link = await checkedLink(shareUrl);
   const store = await loadSessions();
@@ -317,8 +327,8 @@ async function roomAction(shareUrl: string, body: unknown): Promise<RoomReply> {
     // The body is read only to tell a refused CSRF token; none of it goes into the error.
     const text = await response.text().catch(() => "");
     // Re-enter only for a refused CSRF token, as the Room page does; a revoked session is not
-    // silently replaced.
-    if (attempt === 0 && /csrf/i.test(text)) {
+    // silently replaced. Only the decoded top-level `error` string is read for it.
+    if (attempt === 0 && /csrf/i.test(topLevelError(text))) {
       await enter(link);
       continue;
     }
