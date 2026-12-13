@@ -985,8 +985,12 @@ it("The reader only sees route words that match the running job's provider and d
   p.reading_route!.destination = "other provider";
   emit(p);
   expect(text()).not.toContain("To: Anthropic");
-  p.reading_job!.id = "last";
+  p.reading_job!.id = "words";
   p.reading_route!.destination = "Anthropic";
+  p.reading_route!.words_destination = "other provider";
+  emit(p);
+  expect(text()).not.toContain("To: Anthropic");
+  p.reading_job!.id = "last";
   p.reading_route!.words_destination = "api.anthropic.com";
   emit(p);
   expect(text()).toContain("To: Anthropic");
