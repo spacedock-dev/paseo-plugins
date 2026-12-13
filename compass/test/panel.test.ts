@@ -1018,3 +1018,237 @@ it("The reader waits for the revision reported by the save conflict before compa
   expect(text()).toMatch(/Current goal.*Third goal.*Your edit/);
   expect(input().value).toBe("My goal");
 });
+
+const guidance = [
+  ["home-missing", "Paseo can't find Compass home.", "Set PASEO_COMPASS_HOME"],
+  ["no-board", "No Compass board answered.", "Start Compass on the computer running Paseo's daemon."],
+  ["update-compass", "too old for the plugin.", "Update Compass on the computer running Paseo."],
+  ["update-plugin", "needs a newer plugin.", "Update the Compass plugin in Paseo."],
+  ["starting", "The agent is starting.", "Compass will look for the session when the agent is ready."],
+  ["unsupported-provider", "can't check this kind of session yet.", "Open a Claude Code or Codex session."],
+  ["not-found", "has not found this session.", "Check that this session appears on the Compass board."],
+  ["ambiguous", "more than one possible session.", "Check the session on the Compass board."],
+  ["forbidden", "The board refused access.", "Check access on the Compass board."],
+  ["changed", "The session or board changed.", "Compass will read the session again shortly."],
+  ["unavailable", "Compass is unavailable.", "Compass will read the session again shortly."],
+  ["invalid-request", "Compass couldn't identify this session.", "Check the session on the Compass board."],
+  ["retry", "changed while Compass was reading it.", "Compass will read the session again shortly."],
+];
+it.each(guidance)("The reader gets the same single next step on a read or press reporting %s", async (state, why, next) => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state });
+  await press("Check progress again");
+  for (const source of ["press", "watch"]) {
+    if (source === "watch") act(() => push({ state }));
+    expect(text()).toContain(why + " Next step " + next);
+    expect(text().match(/Next step/g)).toHaveLength(1);
+    expect(text()).not.toMatch(/Refresh|Uses AI|On track|Edit goal/);
+  }
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it.each(["home-missing", "no-board"])("The reader can identify their setup after %s without starting anything", async state => {
+  render(true);
+  act(() => push({ state }));
+  expect(text()).toContain("Compass checks your agent's work against your goal.");
+  expect(text()).toContain("Compass and your sessions must be on the computer running Paseo's daemon.");
+  if (state === "home-missing") expect(text()).toContain("COMPASS_HOME or ~/.compass");
+  else expect(text()).toContain("open Compass");
+  for (const [label, reason, next] of [
+    ["Compass isn't installed", "Compass isn't installed.", "Follow the setup guide at github.com/spacedock-dev/compass to start the board."],
+    ["Paseo runs in Docker", "can't reach the board from Docker.", "Run Paseo's daemon outside Docker on the computer running Compass."],
+    ["Compass runs elsewhere", "on different computers.", "Run Compass on the computer running Paseo's daemon."],
+  ]) {
+    await press(label);
+    act(() => push({ state }));
+    expect(text()).toContain(reason + " Next step " + next);
+    expect(text().match(/Next step/g)).toHaveLength(1);
+    expect(button(label).accessibilityState.expanded).toBe(true);
+    await press(label);
+    expect(text()).not.toContain(reason);
+  }
+  await press("Paseo runs in Docker");
+  act(() => push({ state: "update-plugin" }));
+  expect(text()).not.toMatch(/Docker|elsewhere|isn't installed/);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("The reader sees the newest healthy board's port only in technical details without an invented count", async () => {
+  render();
+  emit(ready());
+  expect(text()).not.toContain("8102");
+  await press("Show technical details");
+  expect(text()).toContain("Board Port 8102 · newest healthy board");
+  expect(text()).not.toContain("two boards");
+});
+
+it.each([
+  ["model-calls-paused", "AI use is paused.", "Resume AI use on the Compass board."],
+  ["daily-cap", "You reached the daily limit for checks.", "Wait until tomorrow for another check."],
+  ["run-disabled", "Checks are turned off for this run.", "Restart Compass with checks enabled."],
+  ["store-unavailable", "Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."],
+])("The reader keeps the last saved check and one instruction when a press hits %s", async (state, reason, step) => {
+  render();
+  const p = ready();
+  emit(p);
+  invoke.mockResolvedValueOnce({ state });
+  await press("Check progress again");
+  await press("Show technical details");
+  expect(text()).toContain(reason + " Next step " + step + " Last saved check On track");
+  expect(text()).not.toMatch(/Refresh|Uses AI|Edit goal|Daily checks/);
+  p.reading_reason = state;
+  emit(p);
+  expect(text()).toContain(reason + " Next step " + step + " Last saved check On track");
+  emit(ready());
+  expect(text()).toContain("Check progress again");
+  expect(text()).not.toContain(reason);
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it("The reader sees the published pause instruction and failure without unrelated advice", () => {
+  render();
+  const p = sample(14);
+  emit(p, "failed");
+  expect(text()).toContain(p.session.annotation_reading_withheld);
+  expect(text()).not.toMatch(/Last saved check|Uses AI/);
+  const q = sample(12);
+  q.reading_reason = "daily-cap";
+  q.next_step = p.next_step;
+  emit(q);
+  expect(text()).toContain("Wait until tomorrow for another check.");
+  expect(text()).not.toMatch(/Resume AI|Check progress again|Settle the direction/);
+});
+
+it.each([
+  ["failed", "couldn't start the check", "Check progress again"],
+  ["cancelled", "Check cancelled.", "Check progress again"],
+  ["in-flight", "busy with another check", "Refresh"],
+  ["revision-changed", "goal changed before the check", "Reload goal"],
+])("The reader sees only the current action after a draft press returns %s", async (state, reason, action) => {
+  render();
+  emit(sample(2));
+  invoke.mockResolvedValueOnce({ state });
+  await press("Check progress");
+  expect(text()).toContain(reason);
+  expect(text()).not.toMatch(/Next step|to read the record/);
+  expect(button(action).disabled).toBe(false);
+  expect(text().includes("Uses AI")).toBe(action === "Check progress again");
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it("The reader follows the same existing job through phase changes until a different job appears", async () => {
+  render();
+  emit(ready());
+  const p = sample();
+  invoke.mockResolvedValueOnce({ state: "in-flight", job: p.reading_job });
+  await press("Check progress again");
+  emit(p);
+  expect(text()).toContain("A check is already running. Preparing what is sent");
+  expect(button("Cancel").disabled).toBe(false);
+  p.reading_job = { ...p.reading_job!, id: "replacement" };
+  emit(p);
+  expect(text()).not.toContain("already running");
+});
+
+it.each(["failed", "cancelled"])("The reader sees the board's current advice once after a %s job", stopped => {
+  render();
+  const p = ready();
+  p.session.annotation_reading_withheld = "The check timed out.";
+  p.next_step = { sentence: "Lower the limit on the board.", control: "prompt-size" };
+  emit(p, stopped);
+  expect(text()).toContain(stopped === "failed" ? "The check timed out." : "Check cancelled.");
+  expect(text()).toContain("Next step Lower the limit on the board.");
+  expect(text()).not.toMatch(/Uses AI|On track|Edit goal/);
+  p.next_step = { sentence: "Wait a moment before trying again.", control: "check-progress" };
+  emit(p, stopped);
+  expect(text()).toMatch(/Wait a moment before trying again.*Check progress again Uses AI/);
+});
+
+it("The reader gets the board's failure reason when it arrives after a generic press failure", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "failed" });
+  await press("Check progress again");
+  const p = ready();
+  p.session.annotation_reading_withheld = "The check timed out.";
+  p.next_step = { sentence: "Wait briefly before retrying.", control: "check-progress" };
+  emit(p, "failed");
+  expect(text()).toContain("The check timed out. Next step Wait briefly before retrying.");
+  expect(text()).not.toContain("couldn't start");
+});
+
+it("The reader can check again when the pause ends before the next poll", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "model-calls-paused" });
+  await press("Check progress again");
+  emit(ready());
+  emit(ready());
+  expect(button("Check progress again").disabled).toBe(false);
+  expect(text()).not.toContain("paused");
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it("The reader sees the pause even without a goal and only the board's step for it", () => {
+  render();
+  const p = sample(14);
+  p.session.annotation_goal = null;
+  p.next_step = { sentence: "Resume on the board when ready.", control: "resume-ai" };
+  emit(p, "failed");
+  expect(text()).toContain("AI use is paused. Next step Resume on the board when ready.");
+  expect(text()).not.toMatch(/Edit goal|Uses AI/);
+});
+
+it("The reader still has an editor for a missing goal when the model is unavailable", () => {
+  render();
+  const p = ready();
+  p.session.annotation_goal = null;
+  p.reading_route = null;
+  emit(p);
+  expect(button("Edit goal").disabled).toBe(false);
+});
+
+it("The reader gets one action for an already running check even with no goal and AI paused", () => {
+  render();
+  const p = sample(14);
+  p.session.annotation_goal = null;
+  p.reading_job = sample().reading_job;
+  emit(p);
+  expect(button("Cancel").disabled).toBe(false);
+  expect(text()).not.toMatch(/AI use is paused|Next step|Edit goal/);
+});
+
+it("The reader sees the latest phase for an existing job and drops its label on a board change", async () => {
+  render();
+  emit(ready());
+  const p = sample();
+  invoke.mockResolvedValueOnce({ state: "in-flight", job: p.reading_job });
+  await press("Check progress again");
+  p.reading_job!.phase = "waiting";
+  emit(p);
+  expect(text()).toContain("already running. Waiting for Claude");
+  act(() => push({ state: "panel", port: 8102, binding: "b".repeat(64), panel: p }));
+  expect(text()).not.toContain("already running");
+});
+
+it("The reader sees a published sign-in step for a paused failure that needs attention on the board", () => {
+  render();
+  const p = sample(14);
+  p.next_step = { sentence: "Sign in to Claude Code on this machine, then check progress again.", control: null };
+  emit(p, "failed");
+  expect(text()).toContain("AI use is paused. Next step " + p.next_step.sentence);
+  expect(text()).not.toMatch(/Resume AI|Uses AI/);
+});
+
+it("The reader sees a new board policy immediately after a different press refusal", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "daily-cap" });
+  await press("Check progress again");
+  const p = sample(14);
+  p.next_step = { sentence: "Resume AI on the board when ready.", control: "resume-ai" };
+  emit(p, "failed");
+  expect(text()).toContain("AI use is paused. Next step Resume AI on the board when ready.");
+  expect(text()).not.toMatch(/daily limit|Uses AI/);
+});

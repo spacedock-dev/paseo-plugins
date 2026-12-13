@@ -14,9 +14,21 @@ doesn't yet offer a jump to an entry.
 A workspace row in the sidebar shows Off course, Out of date or On track
 for the worst stored check among its sessions.
 
-### Before the live panel
+### If Compass does not connect
 
-Open Compass in Explorer to see "Compass is not connected yet."
+Run Compass on the computer that runs Paseo's daemon and holds your
+sessions. With the Compass skill installed, ask your agent to "open
+Compass". The panel never installs or starts Compass.
+
+If the daemon cannot find Compass home or no board answers, choose the
+setup that applies to you. The panel has separate instructions for a
+missing installation, Docker and a board on another computer. These
+choices only change the help you see. The daemon cannot tell those
+setups apart from a missing folder or an unanswered request.
+
+Set `PASEO_COMPASS_HOME` in the daemon's environment to override its
+`COMPASS_HOME` or the default `~/.compass`. Open Show technical details
+to see the port of the newest healthy board.
 
 ## 1. What it is and for whom
 
@@ -53,10 +65,14 @@ Can't tell and Codex sessions add nothing. The badge never starts a check.
 While Compass cannot answer, every badge is hidden. Turn the badge off
 with Compass in the sidebar's Show menu.
 
-### Original placeholder
+### If a check cannot start
 
-The panel uses Paseo's theme. It shows the same message in every workspace.
-It does not read the conversation, check a goal or contact a service.
+When AI use is paused or you reach the daily limit, the panel labels
+the last saved check and shows one next step. A failed or cancelled
+check shows the board's advice when available. Only you can start
+another check. If a check is already running, you can follow it and
+press Cancel. If Compass is busy but gives no job to follow, Refresh
+reads the board again.
 
 ## 3. Architecture
 
@@ -68,18 +84,17 @@ after a disconnect and shortly after a running agent goes idle. The
 citations by fact ID. A later entry adds to the count. A changed goal or a
 stale or withdrawn check hides the level. Codex never shows a level.
 
-[`index.client.tsx`](index.client.tsx) registers the Explorer panel and the workspace row badge.
 The [workspace row badge](client/Badge.tsx) shares one read for every row
 on a host. The [badge order and shared read](client/badges.ts) start when
 the first row appears. They read again 30 seconds after the last read ends
 and stop when no row is shown. After plugin cleanup, a read that was already
 running changes no badge and schedules no further read.
 
-### Original view and bridge split before the live panel
+### Panel and bridge
 
-[`index.client.tsx`](index.client.tsx) registers the Explorer panel.
-The [client entry for panel data](client/data.tsx) returns the disconnected
-message until a session is available. [Session and badge types](client/types.ts)
+[`index.client.tsx`](index.client.tsx) registers the Explorer panel and the workspace row badge.
+The [setup card](client/Setup.tsx) uses the same [refusal messages](client/problems.ts)
+for reads and check requests. [Session and badge types](client/types.ts)
 describe what the views display.
 
 The [panel](client/Panel.tsx) shows which session it follows, setup problems
@@ -90,7 +105,7 @@ session facts, technical details and what a check sends. They share
 
 [`index.server.ts`](index.server.ts) registers the [shared calls](shared/compass.ts).
 Startup makes no connection. A paired Paseo app can ask the daemon to read
-a session or request an action. The shipped panel does neither yet.
+a session or request an action.
 
 ### Current board connection
 
@@ -166,6 +181,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Added setup help and kept the saved check visible when Compass declines a new one.
 - Added the workspace row badge for the worst stored check across a workspace's sessions.
 - Connected the Explorer panel to the focused agent, checks and goal edits.
 - Bound writes to the verified board connection and separated Cancel from transcript reads.

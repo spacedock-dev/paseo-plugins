@@ -4,8 +4,9 @@ import { z } from "zod";
 import { Text, View } from "react-native";
 import { cancelRpc, pressRpc, saveRpc, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { Panel } from "./Panel";
-import { jobNotice, problem, project, running, type Snapshot, type Target } from "./project";
-import type { Check, Reading } from "./types";
+import { policyProblem, problem } from "./problems";
+import { jobNotice, project, running, type Snapshot, type Target } from "./project";
+import type { Check, Problem, Reading } from "./types";
 
 type Props = Pick<PluginWorkspacePanelProps, "theme" | "layout">;
 const remembered = z.object({ workspaceId: z.string(), agentId: z.string() });
@@ -18,7 +19,7 @@ const refusals = new Map([
   ["revision-after-end", "The goal changed after the session ended."],
 ]);
 type Job = NonNullable<BoardPanel["reading_job"]> & { already?: boolean };
-type ActionMessage = Extract<Check, { kind: "stopped" }> | { kind: "refused" };
+type ActionMessage = Extract<Check, { kind: "stopped" }> | { kind: "refused" } | { kind: "policy"; problem: Problem; rechecked?: boolean };
 type Edit = {
   text: string; revision: number; scope: string; conflict?: boolean; error?: string;
   reloading?: boolean; compare?: boolean;
@@ -105,11 +106,20 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     }
     current.current = incoming;
     setEvent(next);
-    setJob(undefined);
+    const watched = next.state === "panel" && next.panel.reading_job;
+    setJob(old => !revised && !newJob && old?.already && watched ? { ...watched, already: true } : undefined);
     if (revised || (newJob && incoming?.jobId)) setOverride(undefined);
+    else if (next.state === "panel") setOverride(old => {
+      if (old?.kind === "policy") {
+        // One read may already have been in flight when the press was refused.
+        if (old.rechecked || policyProblem(next.panel.reading_reason)) return undefined;
+        return { ...old, rechecked: true };
+      }
+      if (next.stopped && old?.kind === "stopped" && old.action === "retry") return undefined;
+      return old;
+    });
     // A poll may change the phase or the next route, not the disclosure of
     // the check already in progress.
-    const watched = next.state === "panel" && next.panel.reading_job;
     const published = watched ? jobNotice(watched, next.panel.reading_route) : undefined;
     setNotice(old => revised || newJob ? published : old ?? published);
     if (incoming) setEdit(old => {
@@ -147,6 +157,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   function reading(data: Reading, snapshot: Snapshot): Reading {
     const { panel, binding } = snapshot;
     const { session } = data;
+    const blocked = override?.kind === "policy" ? override.problem : session.blocked;
     const bound = { ...target, binding };
     const { scope, revision } = identity(snapshot);
     const active = job ?? panel.reading_job;
@@ -180,13 +191,17 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         stopped(answer.state === "cancelled" ? "Check cancelled." :
           refusals.get(answer.reason ?? "") ?? "Compass couldn't start the check.", "retry");
       } else {
-        stopped(problem(answer.state).reason);
+        const policy = policyProblem(answer.state);
+        if (policy) setOverride({ kind: "policy", problem: policy });
+        else receive(answer);
       }
     }
 
     return {
       ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused" } } :
-        { ...session, check: override ?? (check.kind === "job" ? { ...check, notice } : check) },
+        override?.kind === "stopped" ? { ...session, check: override, step: undefined, lines: undefined } :
+        { ...session, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
+          check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
       actions: {
         edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
@@ -206,7 +221,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
               refresh();
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
-        check: pending || active || session.blocked ? undefined : () => once(issued,
+        check: pending || active || blocked ? undefined : () => once(issued,
           () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
         cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
           () => cancel({ ...bound, job: active.id }), result => {

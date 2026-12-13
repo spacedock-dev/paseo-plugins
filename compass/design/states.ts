@@ -64,8 +64,8 @@ const draft = {
 function session(check: Check, changes: Partial<Session> = {}): Reading {
   return { ...follow, session: { ...base, check, ...changes } };
 }
-function problem(reason: string, next: string) {
-  return { ...follow, problem: { reason, next } };
+function problem(reason: string, next: string, setup?: "home-missing" | "no-board") {
+  return { ...follow, problem: { reason, next, setup } };
 }
 function blocked(reason: string, next: string, reading?: Session["reading"]) {
   return session(off, { blocked: { reason, next }, reading });
@@ -118,8 +118,8 @@ export const states = {
   edit: { ...unchecked, edit: { text: goal.text } },
   composer: { ...session(off), correction: "composer" },
   sent: { ...session(off), correction: "sent" },
-  "home-missing": problem("Paseo can't find Compass home.", "Set Compass home in the plugin settings to the Compass folder on the computer running Paseo's daemon."),
-  "no-board": problem("No Compass board answered.", "Start Compass on the computer running Paseo's daemon."),
+  "home-missing": problem("Paseo can't find Compass home.", "Set PASEO_COMPASS_HOME to the Compass folder on the computer running Paseo's daemon.", "home-missing"),
+  "no-board": problem("No Compass board answered.", "Start Compass on the computer running Paseo's daemon.", "no-board"),
   docker: problem("The Compass plugin can't reach the board from Docker.", "Run Paseo's daemon outside Docker on the computer running Compass."),
   "second-host": problem("Paseo and Compass are on different computers.", "Run Compass on the computer running Paseo's daemon."),
   "multiple-boards": { ...session(on, { ...early, board: { port: 8742, newestOfTwo: true } }), technicalOpen: true },

@@ -1,5 +1,6 @@
 import type { PanelEvent, Panel } from "../shared/compass";
-import type { Check, Goal, Level, PanelData, Problem } from "./types";
+import { policyProblem, problem } from "./problems";
+import type { Check, Goal, Level, PanelData } from "./types";
 
 export type Snapshot = Extract<PanelEvent, { state: "panel" }>;
 export type Target = { workspaceId: string; agentId: string };
@@ -16,28 +17,6 @@ const reasons = new Map([
   ["pass-older-than-read", "The last pass is older than the work it would show."],
   ["outcome-not-reached", "The agent hasn't reached this part of the goal yet."],
 ]);
-const problems = new Map<string, [string, string]>([
-  ["home-missing", ["Paseo can't find Compass home.", "Set PASEO_COMPASS_HOME to the Compass folder on the computer running Paseo's daemon."]],
-  ["no-board", ["No Compass board answered.", "Start Compass on the computer running Paseo's daemon. Docker and boards on other computers aren't supported."]],
-  ["update-compass", ["This version of Compass is too old for the plugin.", "Update Compass on the computer running Paseo."]],
-  ["update-plugin", ["This board needs a newer plugin.", "Update the Compass plugin in Paseo."]],
-  ["starting", ["The agent is starting.", "Compass will look for the session when the agent is ready."]],
-  ["unsupported-provider", ["Compass can't check this kind of session yet.", "Open a Claude Code or Codex session."]],
-  ["not-found", ["Compass has not found this session.", "Check that this session appears on the Compass board."]],
-  ["ambiguous", ["Compass found more than one possible session.", "Check the session on the Compass board."]],
-  ["retry", ["The session changed while Compass was reading it.", "Compass will try again shortly."]],
-  ["goal", ["Saved goal unavailable", "Check that Compass can read its saved goals."]],
-  ["model-calls-paused", ["AI use is paused.", "Resume AI use on the Compass board."]],
-  ["daily-cap", ["You reached the daily limit for checks.", "Wait until tomorrow for another check."]],
-  ["store-unavailable", ["Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."]],
-  ["run-disabled", ["Checks are turned off for this run.", "Restart Compass with checks enabled."]],
-  ["route", ["No check model is available.", "Check the model and sign-in on the Compass board."]],
-]);
-
-export function problem(state: string): Problem {
-  const [reason, next] = problems.get(state) ?? ["Compass couldn't read this session.", "Check the Compass board. Paseo will try again shortly."];
-  return { reason, next };
-}
 
 function time(seconds?: number | null) {
   if (seconds == null) return;
@@ -164,13 +143,16 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     return { ...follow, problem: problem("goal") };
   }
   const check = answer(snapshot);
-  const blocked = policy && problems.has(policy) ? problem(policy) :
+  const blocked = policyProblem(policy) ?? (
+    !s.annotation_goal && !p.draft ? undefined :
     !route?.disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
-      next: "Wait for the agent to finish a turn." } : undefined;
+      next: "Wait for the agent to finish a turn." } : undefined);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
   const step = check.kind === "job" || superseded && !d.stale ? undefined : p.next_step ?? undefined;
-  if (blocked && step?.control === "resume-ai") blocked.next = step.sentence;
+  if (blocked && policy === "model-calls-paused" && step && (step.control === "resume-ai" || check.kind === "stopped")) {
+    blocked.next = step.sentence;
+  }
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,
     board: { port }, goal: goal(p), check, blocked, liveOn: d.live_on, step,

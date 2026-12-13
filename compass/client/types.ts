@@ -15,7 +15,7 @@ type Follow = {
   title: string;
   state?: "Working" | "Quiet" | "Waiting on you" | "Ended";
 };
-export type Problem = { reason: string; next: string };
+export type Problem = { reason: string; next: string; setup?: "home-missing" | "no-board" };
 type Revision = { text: string; source: string; time: string };
 export type Goal =
   | { kind: "none" | "refused"; bindingWhy?: string }
