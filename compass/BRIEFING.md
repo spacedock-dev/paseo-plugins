@@ -48,6 +48,8 @@ starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
 Reload goal keeps your words beside the newly saved goal for comparison.
+If a check starts while you edit, the panel keeps your draft and disables
+typing and Save goal until the check ends.
 While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
@@ -63,8 +65,10 @@ Paseo focuses the composer. On a phone, close Explorer to edit the draft.
 Only you can send it. “Sent” means the agent's next user message appeared
 in Paseo. Compass doesn't compare what you sent with the draft.
 
-The panel shows the board's next step. After “Can't tell” or “Too early
-to tell”, choose Edit goal on the goal card. If the next step already
+The panel shows the board's next step. If AI use is paused or you've
+reached the daily limit, follow that step even when a saved check says
+“Can't tell” or “Too early to tell”. When checks are available, you can
+choose Edit goal on the goal card after either result. If the next step
 offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
@@ -162,11 +166,12 @@ If the result is stale, the panel reads the board again. New entries alone
 leave the suggestion available. A second app can request a Codex preview
 while the first app uses its receipt for that check.
 
-Both providers must return HTTP 200 with `ok: true` and `registered: true`
-on the first press. Claude Code can answer `registered: false` for a
-repeat. The daemon accepts that answer only for the same binding, goal
-revision, check time and text. It keeps up to 100 confirmed hashes in
-memory. Codex must confirm the receipt on every press.
+Each press requires HTTP 200 with `ok: true` and `registered: true`.
+For Claude Code, Compass 3.8.2 and later can also confirm that the exact
+words are still pending with `registered: false` and `unchanged: true`.
+Older boards omit `unchanged`, so the daemon treats their
+`registered: false` as a refusal even after a successful Copy.
+Codex must confirm the receipt with `registered: true` on every press.
 
 You can copy the suggestion again or put it in the composer after copying.
 Copy stays available beside the draft note while the suggestion is open.

@@ -4,6 +4,8 @@ import { onTestFinished } from "vitest";
 
 export type Reply = { status: number; body: unknown; redirect?: string; close?: boolean; stall?: boolean; wait?: Promise<void> };
 
+export const unchangedCopy = { ok: true, registered: false, unchanged: true };
+
 export async function board() {
   const requests: { path: string; method: string; headers: string[]; raw: string; local?: string; socket?: number }[] = [];
   const server = createServer(async (request, response) => {

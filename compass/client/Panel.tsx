@@ -90,9 +90,11 @@ function SessionBody({ data }: { data: Reading }) {
           <Text style={[s.caption, { marginBottom: 12 }]}>Your edit is still here.</Text>
         </>}
         <Text style={[s.label, { marginBottom: 6 }]}>{label}</Text>
-        <TextInput accessibilityLabel={label} multiline value={draft} onChangeText={data.actions?.change ?? setDraft} editable={!data.actions || !!data.actions.save || conflict}
+        <TextInput accessibilityLabel={label} multiline value={draft} onChangeText={data.actions?.change ?? setDraft}
+          editable={check.kind !== "job" && (!data.actions || !!data.actions.save || !!conflict)}
           style={{ ...s.body, minHeight: 130, textAlignVertical: "top", backgroundColor: s.c.surface0,
             borderWidth: 1, borderColor: s.c.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10 }} />
+        {check.kind === "job" && <Text style={s.why}>A check is running. You can edit again when it finishes.</Text>}
         {data.edit?.error && <Text style={s.why}>{data.edit.error}</Text>}
         {conflict ? <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View> :
           <View style={[s.actions, { justifyContent: "flex-end", gap: 8 }]}>

@@ -3,7 +3,7 @@ import {
   cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
-import { digest, resolveCancel, type resolvePanel, type Context } from "./session";
+import { resolveCancel, type resolvePanel, type Context } from "./session";
 
 type Current = Awaited<ReturnType<typeof resolvePanel>>;
 type Input = RpcInput<typeof pressRpc>;
@@ -66,7 +66,8 @@ export async function cancel(input: RpcInput<typeof cancelRpc>, context: Context
   throw new Refusal(status === 403 ? "forbidden" : "failed");
 }
 
-export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Current): Promise<RpcOutput<typeof saveRpc>> {
+export async function save(input: RpcInput<typeof saveRpc>, { board, key, result }: Current): Promise<RpcOutput<typeof saveRpc>> {
+  if (result.panel.reading_job) throw new Refusal("save-refused");
   const { status, body } = await board.post("/api/annotate", {
     ...key, goal: input.goal, expected_revision: input.revision,
   });
@@ -86,7 +87,6 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Curr
 // It never crosses Paseo. Eviction or a reload requires composing again.
 export function corrections() {
   const receipts = new Map<string, string>();
-  const confirmed = new Set<string>();
   const checkKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
     JSON.stringify([binding, revision, checked_at]);
   async function compose(input: RpcInput<typeof correctionRpc>, { board, key }: Current): Promise<RpcOutput<typeof correctionRpc>> {
@@ -114,24 +114,16 @@ export function corrections() {
   }
   async function register(input: RpcInput<typeof registerRpc>, { board, key }: Current): Promise<RpcOutput<typeof registerRpc>> {
     const codex = key.harness === "codex";
-    const scope = checkKey(input);
-    const receipt = receipts.get(scope);
+    const receipt = codex ? receipts.get(checkKey(input)) : undefined;
     if (codex ? !receipt : !input.text?.trim()) throw new Refusal("registration-refused");
     const { status, body } = await board.post("/api/correction/copied", {
       ...key, ...(codex ? { receipt } : { text: input.text }),
     });
     const answer = object(body);
     if (status !== 200 || answer.ok !== true) throw new Refusal("registration-refused");
-    // Claude reports both unchanged and refused as registered: false. Only
-    // trust a repeat of the exact words already confirmed for this check.
-    const copy = !codex && digest([scope, input.text]);
-    const unchanged = answer.registered === false && copy && confirmed.has(copy);
+    // Before Compass 3.8.2 a pending Claude copy and a refusal looked identical.
+    const unchanged = key.harness === "claude" && answer.registered === false && answer.unchanged === true;
     if (answer.registered !== true && !unchanged) throw new Refusal("registration-refused");
-    if (copy) {
-      confirmed.delete(copy);
-      confirmed.add(copy);
-      if (confirmed.size > 100) confirmed.delete(confirmed.values().next().value!);
-    }
     return { state: "registered" };
   }
   return { compose, register };

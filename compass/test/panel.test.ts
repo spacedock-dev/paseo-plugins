@@ -778,7 +778,7 @@ it("The reader sees why a retry stopped and knows that checking again saves the 
 });
 
 it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
-  "The reader can edit the saved goal in one place after %s", async answer => {
+  "The reader can edit the saved goal in one place after %s and keeps the draft while a check runs", async answer => {
     render();
     const p = sample(answer === "Goal too vague to check" ? 13 : 12);
     if (answer === "Too early to tell") {
@@ -790,7 +790,21 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Edit goal" })).toHaveLength(1);
     if (answer !== "Goal too vague to check") expect(text()).toContain("Goal Edit goal");
     await press("Edit goal");
-    expect(view.root.findByProps({ multiline: true }).props.value).toBe(p.session.annotation_goal);
+    expect(input().value).toBe(p.session.annotation_goal);
+    typeGoal("Keep the payment API");
+    const save = button("Save goal");
+    const change = input().onChangeText;
+    expect(save.disabled).toBe(false);
+    emit({ ...p, reading_job: sample().reading_job });
+    expect(button("Save goal").disabled).toBe(true);
+    expect(input().editable).toBe(false);
+    expect(input().value).toBe("Keep the payment API");
+    expect(text()).toContain("A check is running");
+    await act(async () => { change("Late edit"); save.onPress(); });
+    expect(invoke).not.toHaveBeenCalled();
+    emit(p);
+    expect(input().value).toBe("Keep the payment API");
+    expect(input().editable).toBe(true);
     expect(button("Save goal").disabled).toBe(false);
   });
 

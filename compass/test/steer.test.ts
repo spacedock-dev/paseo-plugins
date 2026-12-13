@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CompassPanel } from "../client/data";
 import contribute from "../index.server";
 import type { Panel, PanelEvent } from "../shared/compass";
-import { board } from "./board";
+import { board, unchangedCopy } from "./board";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
 const target = { workspaceId: "demo", agentId: "offscreen" };
@@ -162,12 +162,26 @@ async function press(label: string) {
   await settle();
 }
 
+it.each([
+  { ok: true, registered: false }, { ...unchangedCopy, unchanged: false }, { ok: true }, { ok: true, unchanged: true },
+])("The reader sees Copy refused after an earlier success when Claude replies %j", async body => {
+  await open();
+  await press("Copy");
+  registered = body;
+  await press("Copy");
+  expect(posts()).toHaveLength(2);
+  expect(clipboard.mock.calls).toEqual([[starter]]);
+  expect(composer.insertText).not.toHaveBeenCalled();
+  expect(text()).toContain(refusal);
+});
+
 for (const provider of ["claude", "codex"]) {
+  const repeat = provider === "claude" ? unchangedCopy : { ok: true, registered: true };
   it.each([["Copy", "Copy"], ["Copy", "Put in composer"], ["Put in composer", "Copy"]])(
     `The reader can use %s then %s on the same ${provider} check`, async (first, second) => {
       await open(provider);
       await press(first);
-      if (provider === "claude") registered = { ok: true, registered: false };
+      registered = repeat;
       await press(second);
       const copiedTwice = first === second;
       expect(clipboard.mock.calls).toEqual(copiedTwice ? [[starter], [starter]] : [[starter]]);
@@ -183,7 +197,7 @@ for (const provider of ["claude", "codex"]) {
   it(`The reader can refresh after a refused ${provider} repeat without replaying it`, async () => {
     await open(provider);
     await press("Copy");
-    registered = { ok: false, registered: false };
+    registered = provider === "claude" ? { ok: true, registered: false } : unchangedCopy;
     await press("Put in composer");
     expect(text()).toContain(composerRefusal);
     await press("Refresh");
@@ -193,8 +207,9 @@ for (const provider of ["claude", "codex"]) {
     expect(text()).toContain("Steer back");
     expect(button("Check progress again").disabled).toBe(false);
     expect(posts()).toHaveLength(2);
+    expect(clipboard.mock.calls).toEqual([[starter]]);
     expect(composer.insertText).not.toHaveBeenCalled();
-    registered = { ok: true, registered: provider === "codex" };
+    registered = repeat;
     await press("Put in composer");
     expect(composer.insertText.mock.calls).toEqual([[starter]]);
   });
@@ -202,7 +217,7 @@ for (const provider of ["claude", "codex"]) {
   it(`The reader can retry a refused Copy after inserting a ${provider} draft`, async () => {
     await open(provider);
     await press("Put in composer");
-    registered = provider === "codex" ? { ok: true, registered: false } : { ok: false };
+    registered = { ok: true, registered: false };
     await press("Copy");
     expect(text()).toContain(refusal);
     const newReceipt = "d".repeat(64);
@@ -212,11 +227,30 @@ for (const provider of ["claude", "codex"]) {
     await settle();
     expect(text()).toContain(note);
     expect(clipboard).not.toHaveBeenCalled();
-    registered = { ok: true, registered: provider === "codex" };
+    expect(posts()).toHaveLength(2);
+    expect(posts("/api/correction")).toHaveLength(2);
+    registered = repeat;
     await press("Copy");
+    expect(posts()).toHaveLength(3);
     expect(clipboard.mock.calls).toEqual([[starter]]);
     expect(composer.insertText.mock.calls).toEqual([[starter]]);
     if (provider === "codex") expect(posts().at(-1)).toEqual({ harness: provider, sid: panel.session.sid, receipt: newReceipt });
+  });
+
+  it(`The reader still sees Sent after refreshing a refused Copy of a ${provider} draft`, async () => {
+    await open(provider);
+    await press("Put in composer");
+    registered = { ok: false };
+    await press("Copy");
+    expect(text()).toContain(refusal);
+    refetch.mockResolvedValue({ ...tail(21), entries: [row("user_message", 21)] });
+    await press("Refresh");
+    act(() => push(snapshot));
+    await settle();
+    expect(text()).toContain(sent);
+    expect(posts()).toHaveLength(2);
+    expect(composer.insertText).toHaveBeenCalledOnce();
+    expect(clipboard).not.toHaveBeenCalled();
   });
 
   for (const label of ["Put in composer", "Copy"]) {
@@ -292,6 +326,44 @@ for (const provider of ["claude", "codex"]) {
   }
 }
 
+it.each(["empty", "late"])("The reader can retry Copy when the preview is %s and reopen without another preview", async how => {
+  await open();
+  await press("Put in composer");
+  registered = { ok: false };
+  await press("Copy");
+  expect(text()).toContain(refusal);
+  const preview = vi.fn(rpc.get("correction")!);
+  rpc.set("correction", preview);
+  let finish!: (answer: object) => void;
+  if (how === "late") preview.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  else correction = { ok: true, parts: ["   "] };
+  await press("Refresh");
+  act(() => push(snapshot));
+  await settle();
+  expect(preview).toHaveBeenCalledOnce();
+  const copies = () => view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Copy" });
+  expect(copies()).toHaveLength(0);
+  visible = false;
+  await display();
+  if (how === "late") {
+    finish({ state: "correction", parts: [starter] });
+    await settle();
+  }
+  correction = { ok: true, parts: [starter] };
+  visible = true;
+  await display();
+  expect(preview).toHaveBeenCalledTimes(2);
+  expect(button("Copy").disabled).toBe(false);
+  visible = false;
+  await display();
+  visible = true;
+  await display();
+  expect(text()).toContain(note);
+  expect(copies()).toHaveLength(0);
+  expect(preview).toHaveBeenCalledTimes(2);
+  expect(posts()).toHaveLength(2);
+});
+
 it("The reader gets only the board's text when there is no starter or composer", async () => {
   composers.mockReturnValue([]);
   correction = { ok: true, parts: ["Keep", { entry: "private" }, " the API."] };
@@ -364,6 +436,8 @@ it("The reader sees Sent only for this agent's next user message, even after clo
   refetch.mockResolvedValueOnce({ ...tail(21), entries: [row("user_message", 20), row("assistant_message", 21)] });
   await display(true);
   expect(text()).toContain(note);
+  expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Copy" })).toHaveLength(0);
+  expect(posts("/api/correction")).toHaveLength(1);
   expect(refetch).toHaveBeenLastCalledWith(expect.objectContaining({ direction: "after", cursor: { epoch: "a", seq: 20 } }));
   for (const change of [{ agentId: "other" }, { epoch: "replacement" }, { reset: true }, { error: "offline" }]) {
     refetch.mockResolvedValueOnce({ ...tail(22), entries: [row("user_message", 22)], ...change });
@@ -587,6 +661,12 @@ it("The reader can copy the valid parts when the starter exceeds the limit", asy
   expect(text()).toContain("Fallback board suggestion.");
   await press("Copy");
   expect(clipboard.mock.calls).toEqual([["Fallback board suggestion."]]);
+});
+
+it("The reader cannot copy oversized parts when the starter is missing", async () => {
+  correction = { ok: true, parts: ["x".repeat(9701)] };
+  await open();
+  expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Copy" })).toHaveLength(0);
 });
 
 it.each(["ok", "registered"])("The reader cannot copy when %s is a string", async field => {
