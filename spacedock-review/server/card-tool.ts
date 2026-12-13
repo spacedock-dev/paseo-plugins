@@ -279,27 +279,44 @@ function linkKey(url: string): string {
   return parsed.origin + parsed.pathname;
 }
 
-/** Text with fenced and inline code replaced by blanks, so an example link there is left literal. */
+/** What opens a Markdown container line: quote marks and list markers before its content. */
+const CONTAINER_PREFIX = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)*[ \t]*/;
+
+/**
+ * Text with fenced and inline code replaced by blanks, so an example link there is left literal. Fences are
+ * read inside quotes and list items too. Where a line may or may not be code, it is taken as code.
+ */
 function withoutCode(text: string): string {
   const kept: string[] = [];
-  let fence: { char: string; size: number } | null = null;
-  for (const line of text.split("\n")) {
+  let fence: { char: string; size: number; quoted: boolean } | null = null;
+  for (const line of text.split(/\r\n?|\n/)) {
+    const body = line.slice(CONTAINER_PREFIX.exec(line)?.[0].length ?? 0);
     if (fence) {
-      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-      if (close && close[1][0] === fence.char && close[1].length >= fence.size) fence = null;
-      kept.push("");
-      continue;
+      // A fence opened in a quote ends where the quote does.
+      if (fence.quoted && !/^[ \t]*>/.test(line)) fence = null;
+      else {
+        const close = /^(`{3,}|~{3,})[ \t]*$/.exec(body);
+        if (close && close[1][0] === fence.char && close[1].length >= fence.size) fence = null;
+        kept.push("");
+        continue;
+      }
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    // A backtick fence's info string has no backtick: "```x```" is an inline span.
+    const open = /^(`{3,})[^`]*$/.exec(body) ?? /^(~{3,})/.exec(body);
     if (open) {
-      fence = { char: open[1][0], size: open[1].length };
+      fence = { char: open[1][0], size: open[1].length, quoted: /^[ \t]*>/.test(line) };
       kept.push("");
       continue;
     }
     kept.push(line);
   }
-  // A code span runs between backtick runs of the same length and does not cross a blank line.
-  return kept.join("\n").replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g, " ");
+  // An escaped backtick is a literal one. A code span runs between backtick runs of the same length and does
+  // not cross a blank line.
+  return kept
+    .join("\n")
+    .replace(/(?<!\\)((?:\\\\)*)\\`/g, "$1\uE000")
+    .replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g, " ")
+    .replace(/\uE000/g, " ");
 }
 
 /**
@@ -334,57 +351,73 @@ export function takeCards(agentId: string): QueuedCard[] {
 /**
  * Appends `queued` (the cards the agent asked for during the turn that just ended), then one card for each
  * share link its replies (`replies`, one string per assistant message) name that has no card yet in this
- * agent's chat. A link counts as shown only once its card was appended.
+ * agent's chat. A link is held from the moment its details are asked for and counts as shown only once its
+ * card was appended. `isCurrent` says whether no newer turn has started: automatic cards land under the
+ * newest reply, so an older turn adds none and its links stay eligible.
  */
 export async function flushCards(
   agentId: string,
   append: (row: CardRow) => Promise<unknown>,
   replies: readonly string[] = [],
   queued: readonly QueuedCard[] = takeCards(agentId),
+  isCurrent: () => boolean = () => true,
 ): Promise<void> {
   const shown = shownLinks.get(agentId) ?? new Set<string>();
   shownLinks.set(agentId, shown);
   let failure: unknown = null;
+  const refused = new Set<string>();
   for (const row of queued) {
     try {
       await append({ type: "plugin", id: row.id, kind: REVIEW_CARD_KIND, version: 1, data: row.data });
       shown.add(linkKey(row.data.shareUrl));
     } catch (error) {
       failure ??= error;
+      refused.add(linkKey(row.data.shareUrl));
     }
   }
-  if (replies.length > 0) {
+  if (replies.length > 0 && isCurrent()) {
     const paired = await pairedOrigins().catch(() => []);
     const fresh: string[] = [];
     for (const reply of replies) {
       for (const shareUrl of replyShareLinks(reply, paired)) {
         const key = linkKey(shareUrl);
-        if (shown.has(key) || fresh.some((url) => linkKey(url) === key)) continue;
+        if (shown.has(key) || refused.has(key)) continue;
+        shown.add(key);
         fresh.push(shareUrl);
       }
     }
-    // The same details the tool's cards carry, fetched together and for a bounded time.
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(resolve, DETAILS_WAIT_MS, null);
-    });
-    const details = await Promise.all(
-      fresh.map((shareUrl) =>
-        Promise.race([cardData(shareUrl, { title: null, question: null }), timeout]).then(
-          (data) => data ?? cardData0(shareUrl),
+    try {
+      // The same details the tool's cards carry, fetched together and for a bounded time.
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(resolve, DETAILS_WAIT_MS, null);
+      });
+      const details = await Promise.all(
+        fresh.map((shareUrl) =>
+          Promise.race([cardData(shareUrl, { title: null, question: null }), timeout]).then(
+            (data) => data ?? cardData0(shareUrl),
+          ),
         ),
-      ),
-    ).finally(() => clearTimeout(timer));
-    for (const data of details) {
-      const shareId = data.shareUrl.split(SHARE_PREFIX)[1] ?? "review";
-      const id = `card-${shareId}-auto-${randomUUID()}`;
-      data.rowId = id;
-      try {
-        await append({ type: "plugin", id, kind: REVIEW_CARD_KIND, version: 1, data });
-        shown.add(linkKey(data.shareUrl));
-      } catch {
-        // The host refused the row; the link stays unshown so a later reply may card it.
+      ).finally(() => clearTimeout(timer));
+      for (const data of details) {
+        const key = linkKey(data.shareUrl);
+        if (!isCurrent()) {
+          shown.delete(key);
+          continue;
+        }
+        const shareId = data.shareUrl.split(SHARE_PREFIX)[1] ?? "review";
+        const id = `card-${shareId}-auto-${randomUUID()}`;
+        data.rowId = id;
+        try {
+          await append({ type: "plugin", id, kind: REVIEW_CARD_KIND, version: 1, data });
+        } catch {
+          // The host refused the row; the link stays unshown so a later reply may card it.
+          shown.delete(key);
+        }
       }
+    } catch (error) {
+      for (const url of fresh) shown.delete(linkKey(url));
+      throw error;
     }
   }
   if (failure) throw failure;

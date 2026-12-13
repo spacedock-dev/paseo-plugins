@@ -26,6 +26,12 @@ async function flush(agent: string, replies: string[]): Promise<string[]> {
   return rows.map((r) => r.data.shareUrl);
 }
 
+async function flushWith(agent: string, replies: string[], isCurrent: () => boolean): Promise<string[]> {
+  const rows: Row[] = [];
+  await flushCards(agent, async (row) => void rows.push(row as Row), replies, undefined, isCurrent);
+  return rows.map((r) => r.data.shareUrl);
+}
+
 let n = 0;
 let agent = "";
 beforeEach(() => {
@@ -189,6 +195,53 @@ describe("automatic cards for links in a reply", () => {
     expect(await flush(agent, [`again ${X}`])).toEqual([X]);
   });
 
+  it("reads code the way Markdown does: CRLF, quotes, list items, info strings and escaped backticks", async () => {
+    expect(await flush(agent, [`\`\`\`\r\n${X}\r\n\`\`\`\r\nReal ${Y}`])).toEqual([Y]);
+    expect(await flush("b" + agent, [`> \`\`\`\n> ${X}\n> \`\`\`\nReal ${Y}`])).toEqual([Y]);
+    expect(await flush("c" + agent, [`- item\n  \`\`\`\n  ${X}\n  \`\`\`\n- Real ${Y}`])).toEqual([Y]);
+    expect(await flush("d" + agent, [`> \`\`\`\n> ${X}\n\nReal ${Y}`])).toEqual([Y]);
+    // A backtick fence's info string has no backtick: this is an inline span, not a fence.
+    expect(await flush("e" + agent, [`\`\`\`x\`\`\` then ${X}`])).toEqual([X]);
+    // An escaped backtick opens no code span.
+    expect(await flush("f" + agent, [`a \\\`b ${X} c\\\` d`])).toEqual([X]);
+  });
+
+  it("holds a link while its details are fetched, so overlapping flushes card it once", async () => {
+    let release: (v: unknown) => void = () => {};
+    openReviewMock.mockReturnValue(new Promise((resolve) => void (release = resolve)));
+    const rows: Row[] = [];
+    const append = async (row: unknown) => void rows.push(row as Row);
+    const first = flushCards(agent, append, [X]);
+    await vi.waitFor(() => expect(openReviewMock).toHaveBeenCalledTimes(1));
+    const second = flushCards(agent, append, [X]);
+    release({ question: null, documentName: "d.md", version: 1, comments: [], decision: null });
+    await Promise.all([first, second]);
+    expect(rows.map((r) => r.data.shareUrl)).toEqual([X]);
+  });
+
+  it("adds no automatic card once a newer turn began, and leaves the link for a later turn", async () => {
+    let current = true;
+    expect(await flushWith(agent, [X], () => current)).toEqual([X]);
+    let release: (v: unknown) => void = () => {};
+    openReviewMock.mockReturnValue(new Promise((resolve) => void (release = resolve)));
+    const pending = flushWith("b" + agent, [Y], () => current);
+    await vi.waitFor(() => expect(openReviewMock).toHaveBeenCalledTimes(1));
+    current = false;
+    release({ question: null, documentName: "d.md", version: 1, comments: [], decision: null });
+    expect(await pending).toEqual([]);
+    expect(await flush("b" + agent, [Y])).toEqual([Y]);
+  });
+
+  it("does not card a link automatically in the turn its explicit card was refused, only in a later one", async () => {
+    await showReviewTool.execute({ url: X }, { agent: { id: agent } } as never);
+    const rows: Row[] = [];
+    await expect(
+      flushCards(agent, async (row) => (rows.push(row as Row), Promise.reject(new Error("refused"))), [`see ${X}`]),
+    ).rejects.toThrow("refused");
+    expect(rows).toHaveLength(1);
+    expect(await flush(agent, [`later ${X}`])).toEqual([X]);
+  });
+
   it("appends the tool's cards once even with no replies", async () => {
     await showReviewTool.execute({ url: X }, { agent: { id: agent } } as never);
     expect(await flush(agent, [])).toEqual([X]);
@@ -208,9 +261,10 @@ describe("the turn hook", () => {
     const appended: Array<{ data: { shareUrl: string } }> = [];
     const append = vi.fn(async (row: { data: { shareUrl: string } }) => void appended.push(row));
     const paseo = { agents: { ref: () => ({ timeline: { refetch, append } }) } };
+    const begin = (turnId: string) => hooks["agent.turn.before"]({ agent: { id: agent }, turnId }, { paseo });
     const run = (turnId: string | null, kind = "completed") =>
       hooks["agent.turn.after"]({ agent: { id: agent }, turnId, outcome: { kind } }, { paseo });
-    return { run, appended, append };
+    return { run, begin, appended, append };
   }
   const A = (turnId: string | undefined, text: string, type = "assistant_message") => ({
     turnId,
@@ -273,6 +327,18 @@ describe("the turn hook", () => {
     const second = setup(async () => ({ entries: [] }));
     await second.run("t2");
     expect(second.appended.map((r) => r.data.shareUrl)).toEqual([X]);
+  });
+
+  it("adds no automatic card for an older turn when a newer turn began during its read", async () => {
+    let release: (page: unknown) => void = () => {};
+    const slow = new Promise((resolve) => void (release = resolve));
+    const { run, begin, appended } = setup(() => slow as Promise<unknown>);
+    await begin("t1");
+    const older = run("t1");
+    await begin("t2");
+    release({ entries: [A("t1", X)] });
+    await older;
+    expect(appended).toEqual([]);
   });
 
   it("does not throw when the host rejects an append", async () => {

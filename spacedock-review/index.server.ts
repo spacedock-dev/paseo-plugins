@@ -71,6 +71,11 @@ export default function contribute(server: PluginServerContext) {
     appendSystemPrompt: [...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS],
     tools: [...request.tools, ...extraTools],
   }));
+  // The newest turn started for each agent: an older turn's hook adds no automatic card once a newer one began.
+  const latestTurn = new Map<string, string | null>();
+  server.addHook("agent.turn.before", async ({ agent, turnId }) => {
+    latestTurn.set(agent.id, turnId);
+  });
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
     const handle = paseo.agents.ref(agent.id);
     // Taken before anything is awaited: a newer turn may queue its own card while the read is out.
@@ -89,7 +94,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     try {
-      await flushCards(agent.id, (row) => handle.timeline.append(row), replies, queued);
+      await flushCards(agent.id, (row) => handle.timeline.append(row), replies, queued, () => !latestTurn.has(agent.id) || latestTurn.get(agent.id) === turnId);
     } catch {
       // A refused row must not stop the pairing cards below.
     }
