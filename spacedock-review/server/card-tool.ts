@@ -5,6 +5,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
   hasShareShape,
+  isShareUrl,
   notReviewOriginMessage,
   REVIEW_CARD_KIND,
   type ReviewCardData,
@@ -13,7 +14,14 @@ import {
 import { SHARE_PREFIX } from "../shared/review-paths";
 import { RESPONDED_PREFIX } from "../shared/responded";
 import { publishMarkdown } from "./publish";
-import { countsNow, FAILURE_REASONS, failureKind, type FailureKind, openReview } from "./relay";
+import {
+  countsNow,
+  FAILURE_REASONS,
+  failureKind,
+  type FailureKind,
+  openReview,
+  pairedOrigins,
+} from "./relay";
 
 /**
  * Appended to every agent's system prompt with the tool, so an agent knows when to call it even where
@@ -35,8 +43,9 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "it, and wait for the answer. Do not ask again for revisions of that document. Do not ask at all when " +
     "they asked for review: to review, approve (\"draft ... for me to approve\"), comment on, send or " +
     "share it; show the card at once. Nor for a share link (`url` uploads nothing).",
-  "Do not paste the link, give a bare file path, or render the document with File(), Snippet() or Draft() " +
-    "instead. After a successful call, reply briefly, naming the document by its title, " +
+  "Give any review.spacedock.md share link as a card: call `spacedock_review_show` with the link, and " +
+    "never paste it. Do not give a bare file path, or render the document with File(), Snippet() or " +
+    "Draft() instead. After a successful call, reply briefly, naming the document by its title, " +
     "without its path or link. If the call fails, say what failed; you may then give the local path. " +
     "`path` takes a Markdown file; a share link works for any review.",
   `When the person's message starts with "${RESPONDED_PREFIX}", they pressed I've responded on a card for ` +
@@ -249,15 +258,88 @@ export const readReviewTool = defineAgentTool({
 
 const pendingCards = new Map<string, Array<{ id: string; data: ReviewCardData }>>();
 
-/** Appends the cards an agent asked for during the turn that just ended. */
+/** Share links already carded in an agent's chat (by the tool or automatically), by canonical key. */
+const shownLinks = new Map<string, Set<string>>();
+
+/** Lower-case origin plus path: the same destination whatever its host case, default port or fragment. */
+function linkKey(url: string): string {
+  const parsed = new URL(url);
+  return parsed.origin + parsed.pathname;
+}
+
+/** Text with fenced and inline code removed, so an example link there is left literal. */
+function withoutCode(text: string): string {
+  return text.replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[`~]*[ \t]*(?=\n|$)|$)/g, "$1").replace(/`[^`\n]*`/g, " ");
+}
+
+/**
+ * The share links an agent's reply names, in order of first mention, on review.spacedock.md or a paired origin.
+ * A link ends at whitespace, a bracket or a quote; sentence punctuation after it is not part of it; a fragment is
+ * dropped. A candidate with a query or more path is not a share link.
+ */
+export function replyShareLinks(text: string, paired: readonly string[]): string[] {
+  const links: string[] = [];
+  for (const match of withoutCode(text).matchAll(/https:\/\/[^\s<>()[\]{}"'`]+/gi)) {
+    const candidate = match[0].replace(/#.*$/, "").replace(/[.,;:!?*_]+$/, "");
+    if (!hasShareShape(candidate) || !isShareUrl(candidate, paired)) continue;
+    links.push(new URL(candidate).origin + new URL(candidate).pathname);
+  }
+  return links;
+}
+
+type CardRow = { type: "plugin"; id: string; kind: string; version: number; data: ReviewCardData };
+
+/**
+ * Appends the cards an agent asked for during the turn that just ended, then one card for each share link
+ * its replies (`replies`, one string per assistant message) name that has no card yet in this agent's chat.
+ */
 export async function flushCards(
   agentId: string,
-  append: (row: { type: "plugin"; id: string; kind: string; version: number; data: ReviewCardData }) => Promise<unknown>,
+  append: (row: CardRow) => Promise<unknown>,
+  replies: readonly string[] = [],
 ): Promise<void> {
-  const rows = pendingCards.get(agentId);
-  if (!rows) return;
+  const rows = pendingCards.get(agentId) ?? [];
   pendingCards.delete(agentId);
+  const shown = shownLinks.get(agentId) ?? new Set<string>();
+  shownLinks.set(agentId, shown);
   for (const row of rows) {
-    await append({ type: "plugin", id: row.id, kind: REVIEW_CARD_KIND, version: 1, data: row.data });
+    shown.add(linkKey(row.data.shareUrl));
   }
+  let failure: unknown = null;
+  for (const row of rows) {
+    try {
+      await append({ type: "plugin", id: row.id, kind: REVIEW_CARD_KIND, version: 1, data: row.data });
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  if (replies.length > 0) {
+    const paired = await pairedOrigins().catch(() => []);
+    for (const reply of replies) {
+      for (const shareUrl of replyShareLinks(reply, paired)) {
+        const key = linkKey(shareUrl);
+        if (shown.has(key)) continue;
+        const shareId = shareUrl.split(SHARE_PREFIX)[1] ?? "review";
+        const id = `card-${shareId}-auto-${randomUUID()}`;
+        const data: ReviewCardData = {
+          shareUrl,
+          rowId: id,
+          title: null,
+          question: null,
+          documentName: null,
+          version: null,
+          commentCount: null,
+          decision: null,
+        };
+        shown.add(key);
+        try {
+          await append({ type: "plugin", id, kind: REVIEW_CARD_KIND, version: 1, data });
+        } catch {
+          // The host refused the row: forget the link so a later reply may card it.
+          shown.delete(key);
+        }
+      }
+    }
+  }
+  if (failure) throw failure;
 }

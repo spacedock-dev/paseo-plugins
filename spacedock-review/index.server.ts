@@ -71,10 +71,28 @@ export default function contribute(server: PluginServerContext) {
     appendSystemPrompt: [...(request.appendSystemPrompt ?? []), REVIEW_CARD_INSTRUCTIONS],
     tools: [...request.tools, ...extraTools],
   }));
-  server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
-    await flushCards(agent.id, (row) => paseo.agents.ref(agent.id).timeline.append(row));
+  server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
+    const handle = paseo.agents.ref(agent.id);
+    // The replies of this turn, for share links that no tool call carded. A failed or canceled turn, an
+    // unknown turn, a newer turn or a failed read gives none; the tool's own cards are flushed regardless.
+    let replies: string[] = [];
+    if (turnId !== null && outcome.kind === "completed") {
+      try {
+        const page = await handle.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+        replies = page.entries.flatMap((entry) =>
+          entry.turnId === turnId && entry.item.type === "assistant_message" ? [entry.item.text] : [],
+        );
+      } catch {
+        replies = [];
+      }
+    }
+    try {
+      await flushCards(agent.id, (row) => handle.timeline.append(row), replies);
+    } catch {
+      // A refused row must not stop the pairing cards below.
+    }
     if (PAIRING) {
-      await flushPairCards(agent.id, (row) => paseo.agents.ref(agent.id).timeline.append(row));
+      await flushPairCards(agent.id, (row) => handle.timeline.append(row));
     }
   });
   return () => pairSessions.dispose();
