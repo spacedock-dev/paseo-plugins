@@ -283,7 +283,8 @@ it("The reader sees published card and line steps without a board-only control o
   emit(sample(11));
   expect(text()).toMatch(/Out of date.*work has changed.*Check progress again for a reading.*Run a check that shows/);
   emit(sample(12));
-  expect(text()).toMatch(/Can't tell.*Settle the direction on the Compass board.*Check progress again\./);
+  expect(text()).toMatch(/Can't tell.*Next step You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
+  expect(text()).not.toContain("Settle the direction");
   expect(text()).not.toMatch(/uncited|later-direction/);
   expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(0);
   emit(sample(14));
@@ -804,7 +805,9 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     emit(p);
     expect(text()).toContain(answer);
     expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Edit goal" })).toHaveLength(1);
-    if (answer !== "Goal too vague to check") expect(text()).toContain("Goal Edit goal");
+    // A later message puts Edit goal on the next step; otherwise it sits beside the goal.
+    if (answer === "Can't tell") expect(text()).toMatch(/Next step You sent a later message.*Edit goal/);
+    if (answer === "Too early to tell") expect(text()).toContain("Goal Edit goal");
     await press("Edit goal");
     expect(input().value).toBe(p.session.annotation_goal);
     typeGoal("Keep the payment API");

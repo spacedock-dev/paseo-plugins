@@ -121,7 +121,7 @@ export function corrections() {
     });
     const answer = object(body);
     if (status !== 200 || answer.ok !== true) throw new Refusal("registration-refused");
-    // Before Compass 3.8.2 a pending Claude copy and a refusal looked identical.
+    // A refusal never carries unchanged; only a Claude copy still waiting does.
     const unchanged = key.harness === "claude" && answer.registered === false && answer.unchanged === true;
     if (answer.registered !== true && !unchanged) throw new Refusal("registration-refused");
     return { state: "registered" };

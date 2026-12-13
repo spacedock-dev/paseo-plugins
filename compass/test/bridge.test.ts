@@ -109,7 +109,7 @@ afterEach(async () => {
 });
 
 it("The reader gets the 15 pinned board answers, including the two forbidden query refusals", async () => {
-  expect(createHash("sha256").update(source).digest("hex")).toBe("d1ede9cb9995ad2ee6dc07840b1df90f98823923fd5141d70c638e75f2081930");
+  expect(createHash("sha256").update(source).digest("hex")).toBe("c95227d985af26b5b67d3f22067bb2f10de609937cdb894ff3f61105543b2fe5");
   expect(examples).toHaveLength(15);
   for (const example of examples) {
     read = example;
@@ -169,7 +169,7 @@ it("The reader follows the newest healthy board even when it needs an update", a
     newer.answer = () => ({ status: 200, body: { ...bad, version: "5.0.0" } });
     expect(await call()).toMatchObject({ port: fake.port });
   }
-  for (const version of ["3.8.0", "3.7.1", "3.6.999", "3.8.1-beta", "v3.8.1", undefined, "garbage"]) {
+  for (const version of ["3.8.1", "3.8.0", "3.7.1", "3.8.999", "3.9.0-beta", "v3.9.0", undefined, "garbage"]) {
     newer.answer = () => ({ status: 200, body: { ok: true, port: newer.port, version } });
     expect(await call()).toEqual({ state: "update-compass" });
   }
@@ -503,7 +503,7 @@ it("The reader gets deterministic discovery and skips malformed names", async ()
   expect((await call()).state).toBe("no-board");
 });
 it("The reader skips an unhealthy board and keeps the compatible newer patch", async () => {
-  health = { status: 503, body: { ok: true, port: fake.port, version: "3.8.2" } };
+  health = { status: 503, body: { ok: true, port: fake.port, version: "3.9.0" } };
   expect(await call()).toEqual({ state: "no-board" });
   health.status = 200;
   expect((await call()).state).toBe("panel");

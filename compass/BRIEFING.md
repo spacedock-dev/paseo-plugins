@@ -167,10 +167,9 @@ leave the suggestion available. A second app can request a Codex preview
 while the first app uses its receipt for that check.
 
 Each press requires HTTP 200 with `ok: true` and `registered: true`.
-For Claude Code, Compass 3.8.2 and later can also confirm that the exact
-words are still pending with `registered: false` and `unchanged: true`.
-Older boards omit `unchanged`, so the daemon treats their
-`registered: false` as a refusal even after a successful Copy.
+For Claude Code, Compass can also confirm that the exact words are still
+pending with `registered: false` and `unchanged: true`. A refusal never
+carries `unchanged`, so any other `registered: false` is a refusal.
 Codex must confirm the receipt with `registered: true` on every press.
 
 You can copy the suggestion again or put it in the composer after copying.
@@ -204,9 +203,10 @@ and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
 daemon refuses the write.
 
-The server requires Compass 3.8.1 or newer, with the version 1 replies.
+The server requires Compass 3.9.0 or newer, with the version 1 replies.
 3.8.0 was the first release with the board routes, but on a long Claude Code
-history it answered every new session as ambiguous; 3.8.1 fixed that.
+history it answered every new session as ambiguous; 3.8.1 fixed that. 3.9.0
+is the first that tells a repeated Copy apart from a refused one.
 
 Show What happened only if the board can supply the events without a model call.
 
