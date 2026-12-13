@@ -48,6 +48,8 @@ starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
 Reload goal keeps your words beside the newly saved goal for comparison.
+If a check starts while you edit, the panel keeps your draft and disables
+typing and Save goal until the check ends.
 While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
@@ -63,7 +65,11 @@ Paseo focuses the composer. On a phone, close Explorer to edit the draft.
 Only you can send it. “Sent” means the agent's next user message appeared
 in Paseo. Compass doesn't compare what you sent with the draft.
 
-The panel shows the board's next step. Edit goal opens the editor. Follow
+The panel shows the board's next step. If AI use is paused or you've
+reached the daily limit, follow that step even when a saved check says
+“Can't tell” or “Too early to tell”. When checks are available, you can
+choose Edit goal on the goal card after either result. If the next step
+offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
 and daily checks left when available. For Claude Code, this section also
@@ -160,9 +166,15 @@ If the result is stale, the panel reads the board again. New entries alone
 leave the suggestion available. A second app can request a Codex preview
 while the first app uses its receipt for that check.
 
-Both providers must return
-HTTP 200 with `ok: true` and `registered: true` before the app changes
-the clipboard or composer. Refresh after a refusal never repeats the press.
+Each press requires HTTP 200 with `ok: true` and `registered: true`.
+For Claude Code, Compass can also confirm that the exact words are still
+pending with `registered: false` and `unchanged: true`. A refusal never
+carries `unchanged`, so any other `registered: false` is a refusal.
+Codex must confirm the receipt with `registered: true` on every press.
+
+You can copy the suggestion again or put it in the composer after copying.
+Copy stays available beside the draft note while the suggestion is open.
+After a refusal, Refresh reads the board again without repeating the press.
 
 After insertion the panel looks for a later user message every two seconds
 while visible. It keeps timeline positions for up to 100 checks in memory
@@ -191,9 +203,10 @@ and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
 daemon refuses the write.
 
-The server requires Compass 3.8.1 or newer, with the version 1 replies.
+The server requires Compass 3.9.0 or newer, with the version 1 replies.
 3.8.0 was the first release with the board routes, but on a long Claude Code
-history it answered every new session as ambiguous; 3.8.1 fixed that.
+history it answered every new session as ambiguous; 3.8.1 fixed that. 3.9.0
+is the first that tells a repeated Copy apart from a refused one.
 
 Show What happened only if the board can supply the events without a model call.
 

@@ -36,7 +36,7 @@ const expanded = "A progress check sends your goal and session activity to Anthr
 const live = "Live monitor is on. Compass checks progress while you view this session.";
 const history = "Goal Edit goal Goal history · 2 Rebuild the checkout address form with the new country, region and postcode fields. Keep the payment API unchanged. Saved from your first message · 10:31 Add country and postcode fields to checkout. Edited by you · 10:28 Rebuild the address form. Saved from your first message · 10:24";
 const edit = "Goal Cancel Save goal";
-const composer = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 In the composer below. Edit it if you like, then send. Nothing is sent until you do. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
+const composer = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 In the composer below. Edit it if you like, then send. Nothing is sent until you do. Copy Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const sent = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Sent. Give the agent a turn, then check progress again. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const homeMissing = "Paseo can't find Compass home. Next step Set PASEO_COMPASS_HOME to the Compass folder on the computer running Paseo's daemon. Compass home defaults to COMPASS_HOME or ~/.compass on the daemon machine.";
 const noBoard = "No Compass board answered. Next step Start Compass on the computer running Paseo's daemon.";
@@ -77,7 +77,7 @@ export const words = {
   "ontrack": [follow, goal, ontrack, glance, tiles, happened, earlyEvents, technical, privacy],
   "unchecked": [follow, goal, unchecked, glance, tiles, happened, events, technical, privacy],
   "checking": [follow, locked, checking, glance, tiles, happened, events, technical, privacy],
-  "canttell": [follow, locked, canttell, glance, noFiles, happened, setupEvents, technical, privacy],
+  "canttell": [follow, goal, canttell, glance, noFiles, happened, setupEvents, technical, privacy],
   "vague": [quiet, smallGoal, vague, glance, shortTiles, happened, shortEvents, technical, privacy],
   "stale": [follow, newGoal, stale, glance, tiles, happened, events, technical, privacy],
   "work-stale": [follow, goal, workStale, glance, tiles, happened, events, technical, privacy],

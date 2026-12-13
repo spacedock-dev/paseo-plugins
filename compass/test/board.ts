@@ -4,6 +4,8 @@ import { onTestFinished } from "vitest";
 
 export type Reply = { status: number; body: unknown; redirect?: string; close?: boolean; stall?: boolean; wait?: Promise<void> };
 
+export const unchangedCopy = { ok: true, registered: false, unchanged: true };
+
 export async function board() {
   const requests: { path: string; method: string; headers: string[]; raw: string; local?: string; socket?: number }[] = [];
   const server = createServer(async (request, response) => {
@@ -41,7 +43,7 @@ export async function board() {
   const port = address.port;
   const fake = {
     port, requests, disconnect: () => server.closeAllConnections(), url: `http://127.0.0.1:${port}`,
-    answer: (_path: string): Reply => ({ status: 200, body: { ok: true, port, pid: 10, started: 123, version: "3.8.1" } }),
+    answer: (_path: string): Reply => ({ status: 200, body: { ok: true, port, pid: 10, started: 123, version: "3.9.0" } }),
   };
   return fake;
 }

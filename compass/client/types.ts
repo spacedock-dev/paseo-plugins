@@ -89,7 +89,8 @@ export type PanelData = Follow & (
       historyOpen?: boolean;
       technicalOpen?: boolean;
       privacyOpen?: boolean;
-      correction?: "composer" | "sent" | "refused";
+      correction?: "composer" | "sent";
+      steerRefusal?: "copy" | "composer";
     }
 );
 export type Reading = Extract<PanelData, { session: Session }>;

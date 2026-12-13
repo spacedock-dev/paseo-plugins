@@ -283,7 +283,8 @@ it("The reader sees published card and line steps without a board-only control o
   emit(sample(11));
   expect(text()).toMatch(/Out of date.*work has changed.*Check progress again for a reading.*Run a check that shows/);
   emit(sample(12));
-  expect(text()).toMatch(/Can't tell.*Settle the direction on the Compass board.*Check progress again\./);
+  expect(text()).toMatch(/Can't tell.*Next step You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
+  expect(text()).not.toContain("Settle the direction");
   expect(text()).not.toMatch(/uncited|later-direction/);
   expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(0);
   emit(sample(14));
@@ -468,6 +469,22 @@ it("The reader cannot inherit a late press or an editor from another focused age
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
+it("The reader sees which message a clipped draft came from", async () => {
+  render();
+  const p = sample(2);
+  for (const [name, words] of [
+    ["first-prompt", "Drafted from part of your first message"],
+    ["latest-prompt", "Drafted from part of your latest message"],
+    ["session-goal", "Drafted from part of the session goal"],
+    ["sent-prompt", "Drafted from part of the session"],
+  ] as const) {
+    p.draft = { ...sample(2).draft!, source: name, cut: true };
+    emit(p);
+    expect(text()).toContain(words);
+    expect(text()).not.toMatch(name === "session-goal" ? /part of your/ : /part of the session goal/);
+  }
+});
+
 it("The reader sees the board's step for an empty goal, a clipped draft and unavailable history", async () => {
   render();
   const p = sample(2);
@@ -535,7 +552,7 @@ it("The reader sees the published advice once, including a board-only step durin
     emit(q);
     expect(text()).toContain("Check this on the Compass board.");
     expect(view.root.findAllByProps({ accessibilityRole: "button" }).map(b => b.props.accessibilityLabel))
-      .toEqual(["Show technical details", "What is sent"]);
+      .toEqual(["Edit goal", "Show technical details", "What is sent"]);
   }
 });
 
@@ -776,6 +793,39 @@ it("The reader sees why a retry stopped and knows that checking again saves the 
   expect(invoke).toHaveBeenCalledTimes(3);
   expect(invoke.mock.calls.every(([, args]) => args.adopt)).toBe(true);
 });
+
+it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
+  "The reader can edit the saved goal in one place after %s and keeps the draft while a check runs", async answer => {
+    render();
+    const p = sample(answer === "Goal too vague to check" ? 13 : 12);
+    if (answer === "Too early to tell") {
+      p.drift_view.analysis!.reasons = ["outcome-not-reached"];
+      p.next_step = { control: "check-progress", sentence: "Check after another turn." };
+    }
+    emit(p);
+    expect(text()).toContain(answer);
+    expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Edit goal" })).toHaveLength(1);
+    // A later message puts Edit goal on the next step; otherwise it sits beside the goal.
+    if (answer === "Can't tell") expect(text()).toMatch(/Next step You sent a later message.*Edit goal/);
+    if (answer === "Too early to tell") expect(text()).toContain("Goal Edit goal");
+    await press("Edit goal");
+    expect(input().value).toBe(p.session.annotation_goal);
+    typeGoal("Keep the payment API");
+    const save = button("Save goal");
+    const change = input().onChangeText;
+    expect(save.disabled).toBe(false);
+    emit({ ...p, reading_job: sample().reading_job });
+    expect(button("Save goal").disabled).toBe(true);
+    expect(input().editable).toBe(false);
+    expect(input().value).toBe("Keep the payment API");
+    expect(text()).toContain("A check is running");
+    await act(async () => { change("Late edit"); save.onPress(); });
+    expect(invoke).not.toHaveBeenCalled();
+    emit(p);
+    expect(input().value).toBe("Keep the payment API");
+    expect(input().editable).toBe(true);
+    expect(button("Save goal").disabled).toBe(false);
+  });
 
 it("The reader sees uncertainty and the next step before the time for either harness", () => {
   render();

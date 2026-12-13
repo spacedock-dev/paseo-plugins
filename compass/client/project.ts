@@ -35,13 +35,14 @@ function duration(seconds?: number | null) {
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-function source(name?: string | null, draft = false) {
-  const verb = draft ? "Drafted" : "Saved";
+function source(name?: string | null, draft = false, part = false) {
+  const from = (draft ? "Drafted" : "Saved") + (part ? " from part of " : " from ");
   switch (name) {
     case "typed": return "Edited by you";
-    case "first-prompt": return verb + " from your first message";
-    case "latest-prompt": return verb + " from your latest message";
-    default: return verb + " from the session";
+    case "first-prompt": return from + "your first message";
+    case "latest-prompt": return from + "your latest message";
+    case "session-goal": return from + (part ? "the session goal" : "the session");
+    default: return from + "the session";
   }
 }
 
@@ -52,7 +53,7 @@ function goal({ session: s, draft, goal_history }: Panel): Goal {
     kind: suggested ? "draft" : "saved", revision: s.annotation_revision ?? 0,
     text: suggested ? suggested.text : s.annotation_goal!,
     time: time(suggested ? suggested.at : s.annotation_goal_saved_at ?? s.annotation_at) ?? "Time unavailable",
-    source: suggested ? (suggested.cut ? "Drafted from part of the session goal" : source(suggested.source, true)) :
+    source: suggested ? source(suggested.source, true, suggested.cut === true) :
       source(s.annotation_goal_source),
     historyUnavailable: goal_history === null,
     bindingWhy: s.annotation_binding_why || undefined,

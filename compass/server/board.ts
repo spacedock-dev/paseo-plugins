@@ -40,12 +40,12 @@ async function candidates(signal: AbortSignal) {
   return files.sort((a, b) => b.age - a.age || a.port - b.port);
 }
 
-// 3.8.0 had the routes, but on a long Claude Code history it answered every new
-// session as ambiguous. 3.8.1 is the first release a reader can rely on.
+// 3.9.0 is the first release that tells a repeated Copy apart from a refused one.
+// Before it, every repeat press read as a refusal.
 function compatible(version: unknown) {
   if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) return false;
-  const [major, minor, patch] = version.split(".").map(Number);
-  return major > 3 || (major === 3 && (minor > 8 || (minor === 8 && patch >= 1)));
+  const [major, minor] = version.split(".").map(Number);
+  return major > 3 || (major === 3 && minor >= 9);
 }
 
 export async function discover(signal: AbortSignal, peer?: Peer, pinnedPort?: number) {
