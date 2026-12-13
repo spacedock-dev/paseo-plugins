@@ -32,7 +32,7 @@ description of what a check sends and where.
 
 ## Setup
 
-- Compass 3.8.0 or newer, installed and running on the computer that runs the Paseo
+- Compass 3.8.1 or newer, installed and running on the computer that runs the Paseo
   daemon, with your sessions on that computer too. The plugin never installs or
   starts Compass. Compass publishes builds for macOS and Linux.
 - Paseo 0.20.2 or newer. Compass measured the panel with Paseo 0.20.2 and 0.21.1

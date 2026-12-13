@@ -191,9 +191,9 @@ and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
 daemon refuses the write.
 
-The last release before the board routes was 3.7.1. The server requires
-a newer stable release with the version 1 replies. Pin the minimum when
-Compass publishes its first release with these routes.
+The server requires Compass 3.8.1 or newer, with the version 1 replies.
+3.8.0 was the first release with the board routes, but on a long Claude Code
+history it answered every new session as ambiguous; 3.8.1 fixed that.
 
 Show What happened only if the board can supply the events without a model call.
 
