@@ -35,7 +35,7 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "it, and wait for the answer. Do not ask again for revisions of that document. Do not ask at all when " +
     "they asked for review: to review, approve (\"draft ... for me to approve\"), comment on, send or " +
     "share it; show the card at once. Nor for a share link (`url` uploads nothing).",
-  "Give any review.spacedock.md share link as a card: call `spacedock_review_show` with the link, and " +
+  "Give any Spacedock Review share link as a card: call `spacedock_review_show` with the link, and " +
     "never paste it. Do not give a bare file path, or render the document with File(), Snippet() or " +
     "Draft() instead. After a successful call, reply briefly, naming the document by its title, " +
     "without its path or link. If the call fails, say what failed; you may then give the local path. " +
