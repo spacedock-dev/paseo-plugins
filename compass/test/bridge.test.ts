@@ -304,6 +304,22 @@ it("The reader registers the actual Claude words for either copy or insertion", 
   expect(posts()).toEqual([["/api/correction", { harness: "claude", sid: "4a1c9e7d", ...clock }],
     ["/api/correction/copied", { harness: "claude", sid: "4a1c9e7d", text: "Fix this" }]]);
 });
+it("The reader can repeat only the Claude text confirmed for this check", async () => {
+  const input = { ...await bound(), ...claudeCheck, text: "Fix this" };
+  action = { status: 200, body: { ok: true, registered: true } };
+  expect(await call("register", input)).toEqual({ state: "registered" });
+  action = { status: 200, body: { ok: true, registered: false } };
+  expect(await call("register", input)).toEqual({ state: "registered" });
+  expect(await call("register", { ...input, text: "Other words" })).toEqual({ state: "registration-refused" });
+  const other = { ...target, agentId: "b" };
+  agents.push(agent("claude", claude.session.resume_id, other.agentId));
+  const { binding } = await call("panel", other);
+  expect(await call("register", { ...input, ...other, binding })).toEqual({ state: "registration-refused" });
+  read = { ...read, body: { ...claude, revision_read: 2, session: { ...claude.session, annotation_revision: 2 } } };
+  expect(await call("register", { ...input, revision: 2 })).toEqual({ state: "registration-refused" });
+  read = { ...read, body: { ...claude, checked_at: 9999 } };
+  expect(await call("register", { ...input, checked_at: 9999 })).toEqual({ state: "registration-refused" });
+});
 it("The reader needs both confirmations for Codex and never receives the board receipt", async () => {
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];

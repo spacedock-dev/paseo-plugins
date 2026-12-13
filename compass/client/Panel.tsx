@@ -44,7 +44,7 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
     );
   }
   const locked = blocked || data.session.step?.control === "goal-editor" || check.kind === "job" || check.kind === "stopped" ||
-    data.correction === "refused" || (check.kind === "result" && check.answer === "absence");
+    data.steerRefusal || (check.kind === "result" && check.answer === "absence" && typeof check.next === "object");
   return (
     <View style={s.card}>
       <View style={[s.row, { marginBottom: 6, gap: 12, flexWrap: "wrap" }]}>

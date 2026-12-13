@@ -64,7 +64,7 @@ async function lookup(who: Who, { paseo, signal }: Context) {
 type Pair = ReturnType<typeof identity>;
 type Board = Awaited<ReturnType<typeof discover>>;
 
-function digest(values: unknown[]) {
+export function digest(values: unknown[]) {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
 }
 

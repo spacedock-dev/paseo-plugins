@@ -3,7 +3,7 @@ import {
   cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
-import { resolveCancel, type resolvePanel, type Context } from "./session";
+import { digest, resolveCancel, type resolvePanel, type Context } from "./session";
 
 type Current = Awaited<ReturnType<typeof resolvePanel>>;
 type Input = RpcInput<typeof pressRpc>;
@@ -86,10 +86,11 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Curr
 // It never crosses Paseo. Eviction or a reload requires composing again.
 export function corrections() {
   const receipts = new Map<string, string>();
-  const receiptKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
+  const confirmed = new Set<string>();
+  const checkKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
     JSON.stringify([binding, revision, checked_at]);
   async function compose(input: RpcInput<typeof correctionRpc>, { board, key }: Current): Promise<RpcOutput<typeof correctionRpc>> {
-    const scope = receiptKey(input);
+    const scope = checkKey(input);
     const { status, body } = await board.post("/api/correction", {
       ...key, time_zone: input.time_zone, utc_offset_minutes: input.utc_offset_minutes,
     });
@@ -113,14 +114,23 @@ export function corrections() {
   }
   async function register(input: RpcInput<typeof registerRpc>, { board, key }: Current): Promise<RpcOutput<typeof registerRpc>> {
     const codex = key.harness === "codex";
-    const receipt = receipts.get(receiptKey(input));
+    const scope = checkKey(input);
+    const receipt = receipts.get(scope);
     if (codex ? !receipt : !input.text?.trim()) throw new Refusal("registration-refused");
     const { status, body } = await board.post("/api/correction/copied", {
       ...key, ...(codex ? { receipt } : { text: input.text }),
     });
     const answer = object(body);
-    if (status !== 200 || answer.ok !== true || answer.registered !== true) {
-      throw new Refusal("registration-refused");
+    if (status !== 200 || answer.ok !== true) throw new Refusal("registration-refused");
+    // Claude reports both unchanged and refused as registered: false. Only
+    // trust a repeat of the exact words already confirmed for this check.
+    const copy = !codex && digest([scope, input.text]);
+    const unchanged = answer.registered === false && copy && confirmed.has(copy);
+    if (answer.registered !== true && !unchanged) throw new Refusal("registration-refused");
+    if (copy) {
+      confirmed.delete(copy);
+      confirmed.add(copy);
+      if (confirmed.size > 100) confirmed.delete(confirmed.values().next().value!);
     }
     return { state: "registered" };
   }

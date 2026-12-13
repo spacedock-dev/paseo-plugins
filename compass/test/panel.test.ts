@@ -535,7 +535,7 @@ it("The reader sees the published advice once, including a board-only step durin
     emit(q);
     expect(text()).toContain("Check this on the Compass board.");
     expect(view.root.findAllByProps({ accessibilityRole: "button" }).map(b => b.props.accessibilityLabel))
-      .toEqual(["Show technical details", "What is sent"]);
+      .toEqual(["Edit goal", "Show technical details", "What is sent"]);
   }
 });
 
@@ -776,6 +776,23 @@ it("The reader sees why a retry stopped and knows that checking again saves the 
   expect(invoke).toHaveBeenCalledTimes(3);
   expect(invoke.mock.calls.every(([, args]) => args.adopt)).toBe(true);
 });
+
+it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
+  "The reader can edit the saved goal in one place after %s", async answer => {
+    render();
+    const p = sample(answer === "Goal too vague to check" ? 13 : 12);
+    if (answer === "Too early to tell") {
+      p.drift_view.analysis!.reasons = ["outcome-not-reached"];
+      p.next_step = { control: "check-progress", sentence: "Check after another turn." };
+    }
+    emit(p);
+    expect(text()).toContain(answer);
+    expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Edit goal" })).toHaveLength(1);
+    if (answer !== "Goal too vague to check") expect(text()).toContain("Goal Edit goal");
+    await press("Edit goal");
+    expect(view.root.findByProps({ multiline: true }).props.value).toBe(p.session.annotation_goal);
+    expect(button("Save goal").disabled).toBe(false);
+  });
 
 it("The reader sees uncertainty and the next step before the time for either harness", () => {
   render();

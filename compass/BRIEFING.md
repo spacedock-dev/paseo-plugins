@@ -63,7 +63,9 @@ Paseo focuses the composer. On a phone, close Explorer to edit the draft.
 Only you can send it. “Sent” means the agent's next user message appeared
 in Paseo. Compass doesn't compare what you sent with the draft.
 
-The panel shows the board's next step. Edit goal opens the editor. Follow
+The panel shows the board's next step. After “Can't tell” or “Too early
+to tell”, choose Edit goal on the goal card. If the next step already
+offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
 and daily checks left when available. For Claude Code, this section also
@@ -160,9 +162,15 @@ If the result is stale, the panel reads the board again. New entries alone
 leave the suggestion available. A second app can request a Codex preview
 while the first app uses its receipt for that check.
 
-Both providers must return
-HTTP 200 with `ok: true` and `registered: true` before the app changes
-the clipboard or composer. Refresh after a refusal never repeats the press.
+Both providers must return HTTP 200 with `ok: true` and `registered: true`
+on the first press. Claude Code can answer `registered: false` for a
+repeat. The daemon accepts that answer only for the same binding, goal
+revision, check time and text. It keeps up to 100 confirmed hashes in
+memory. Codex must confirm the receipt on every press.
+
+You can copy the suggestion again or put it in the composer after copying.
+Copy stays available beside the draft note while the suggestion is open.
+After a refusal, Refresh reads the board again without repeating the press.
 
 After insertion the panel looks for a later user message every two seconds
 while visible. It keeps timeline positions for up to 100 checks in memory

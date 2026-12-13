@@ -18,6 +18,7 @@ const target = { workspaceId: "demo", agentId: "offscreen" };
 const note = "In the composer below. Edit it if you like, then send. Nothing is sent until you do.";
 const sent = "Sent. Give the agent a turn, then check progress again.";
 const refusal = "Compass could not record the copy. Your clipboard and composer are unchanged.";
+const composerRefusal = "Compass could not put the message in the composer. Your clipboard and composer are unchanged.";
 const starter = "Please keep the payment API unchanged.";
 const receipt = "c".repeat(64);
 const clipboard = vi.fn();
@@ -162,6 +163,62 @@ async function press(label: string) {
 }
 
 for (const provider of ["claude", "codex"]) {
+  it.each([["Copy", "Copy"], ["Copy", "Put in composer"], ["Put in composer", "Copy"]])(
+    `The reader can use %s then %s on the same ${provider} check`, async (first, second) => {
+      await open(provider);
+      await press(first);
+      if (provider === "claude") registered = { ok: true, registered: false };
+      await press(second);
+      const copiedTwice = first === second;
+      expect(clipboard.mock.calls).toEqual(copiedTwice ? [[starter], [starter]] : [[starter]]);
+      expect(composer.insertText.mock.calls).toEqual(copiedTwice ? [] : [[starter]]);
+      if (!copiedTwice) expect(text()).toContain(note);
+      expect(button("Check progress again").disabled).toBe(false);
+      if (provider === "codex") {
+        const copy = { harness: provider, sid: panel.session.sid, receipt };
+        expect(posts()).toEqual([copy, copy]);
+      }
+    });
+
+  it(`The reader can refresh after a refused ${provider} repeat without replaying it`, async () => {
+    await open(provider);
+    await press("Copy");
+    registered = { ok: false, registered: false };
+    await press("Put in composer");
+    expect(text()).toContain(composerRefusal);
+    await press("Refresh");
+    act(() => push(snapshot));
+    await settle();
+    expect(text()).not.toContain(composerRefusal);
+    expect(text()).toContain("Steer back");
+    expect(button("Check progress again").disabled).toBe(false);
+    expect(posts()).toHaveLength(2);
+    expect(composer.insertText).not.toHaveBeenCalled();
+    registered = { ok: true, registered: provider === "codex" };
+    await press("Put in composer");
+    expect(composer.insertText.mock.calls).toEqual([[starter]]);
+  });
+
+  it(`The reader can retry a refused Copy after inserting a ${provider} draft`, async () => {
+    await open(provider);
+    await press("Put in composer");
+    registered = provider === "codex" ? { ok: true, registered: false } : { ok: false };
+    await press("Copy");
+    expect(text()).toContain(refusal);
+    const newReceipt = "d".repeat(64);
+    correction = { ...correction, copy_receipt: newReceipt };
+    await press("Refresh");
+    act(() => push(snapshot));
+    await settle();
+    expect(text()).toContain(note);
+    expect(clipboard).not.toHaveBeenCalled();
+    registered = { ok: true, registered: provider === "codex" };
+    await press("Copy");
+    expect(clipboard.mock.calls).toEqual([[starter]]);
+    expect(composer.insertText.mock.calls).toEqual([[starter]]);
+    if (provider === "codex") expect(posts().at(-1)).toEqual({ harness: provider, sid: panel.session.sid, receipt: newReceipt });
+  });
+
   for (const label of ["Put in composer", "Copy"]) {
     it(`The reader can use ${label} once per press for ${provider} over a file tab`, async () => {
       const compact = provider === "codex";
@@ -213,19 +270,24 @@ for (const provider of ["claude", "codex"]) {
         expect(text()).toContain("Out of date");
         expect(text()).not.toContain("Steer back");
       });
-    it.each([{ ok: true }, { ok: false, registered: true }])(
+    it.each([{ ok: true }, { ok: false, registered: true }, { ok: true, registered: false }])(
       `The reader keeps both destinations unchanged when ${provider} refuses ${label} (%j)`, async body => {
         registered = body;
         await open(provider);
         await press(label);
         expect(posts()).toHaveLength(1);
-        expect(text()).toContain(refusal);
+        const message = label === "Copy" ? refusal : composerRefusal;
+        expect(text()).toContain(message);
         expect(clipboard).not.toHaveBeenCalled();
         expect(composer.insertText).not.toHaveBeenCalled();
         expect(button("Refresh").disabled).toBe(false);
         await press("Refresh");
         expect(posts()).toHaveLength(1);
-        expect(text()).not.toContain(refusal);
+        act(() => push(snapshot));
+        await settle();
+        expect(text()).not.toContain(message);
+        expect(button(label).disabled).toBe(false);
+        expect(button("Check progress again").disabled).toBe(false);
       });
   }
 }
@@ -274,7 +336,7 @@ it("The reader knows insertion succeeded even if the host cannot focus the tab",
   await open();
   await press("Put in composer");
   expect(text()).toContain(note);
-  expect(text()).not.toContain(refusal);
+  expect(text()).not.toContain(composerRefusal);
   expect(toast.error).not.toHaveBeenCalled();
   expect(posts()).toHaveLength(1);
 });
@@ -325,7 +387,7 @@ it("The reader cannot register a superseded check even if the goal stays the sam
   await press("Put in composer");
   expect(posts()).toEqual([]);
   expect(composer.insertText).not.toHaveBeenCalled();
-  expect(text()).toContain(refusal);
+  expect(text()).toContain(composerRefusal);
 });
 
 it("The reader sees a host insertion error separately from a board refusal", async () => {
@@ -333,7 +395,7 @@ it("The reader sees a host insertion error separately from a board refusal", asy
   await open();
   await press("Put in composer");
   expect(toast.error).toHaveBeenCalledWith("Paseo couldn't put the message in the composer.");
-  expect(text()).not.toContain(refusal);
+  expect(text()).not.toContain(composerRefusal);
   expect(text()).not.toContain(note);
   expect(composer.focus).not.toHaveBeenCalled();
 });
