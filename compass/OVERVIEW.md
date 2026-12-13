@@ -3,7 +3,7 @@
 Compass shows whether a Claude Code or Codex session still matches your goal, in a
 panel in Paseo's Explorer. Read the session's goal, edit it and press Check progress
 to see where the agent departs from your goal, with quotes from the session. A badge
-on each workspace row in the sidebar shows the worst stored progress check among that
+on a workspace row in the sidebar shows the worst eligible stored check among that
 workspace's sessions.
 
 ## How it works
@@ -11,17 +11,21 @@ workspace's sessions.
 Compass is a separate dashboard that runs on your computer. It reads your agents'
 session files and keeps your goals and progress checks. This plugin connects Paseo
 to it. The panel follows the focused agent tab and keeps that agent while a file or
-terminal tab has focus. Each quote shows its entry number and time.
+terminal tab has focus. Quotes show the entry number and time when Compass has them.
 
 Check progress uses AI, and only your press starts a check. Cancel stops a running
 check. Closing the panel only stops watching it. Checking a draft goal saves it as
-your goal. Edit goal opens the goal editor. When a check finds a departure, Steer
-back offers a correction. Put in composer adds it to the agent's composer on your
-device, and Copy copies it. You edit and send it yourself. The plugin never sends a
-message to your agent.
+your goal. Edit goal opens the goal editor. When a stored check finds a departure,
+Steer back suggests a correction. Put in composer adds it to the agent's composer on
+your device, and Copy copies it. You edit and send it yourself. The plugin never
+sends a message to your agent.
 
-A badge reads Off course, Out of date or On track. A check is Out of date when the
-goal changed after it or Compass marks it stale. The badge never starts a check.
+A badge reads Off course, Out of date or On track, in that order of priority. Off
+course and On track come only from a stored Claude Code check with a level. A stored
+check is Out of date when the goal changed after it or Compass marks it stale.
+Codex, Can't tell and withheld checks add nothing unless they are out of date, and a
+row with nothing to show has no badge. The badge never starts a check.
+
 Show technical details shows the board's port, the check model and sign-in, and the
 daily checks left when Compass reports them. What is sent expands Compass's own
 description of what a check sends and where.
@@ -51,21 +55,33 @@ check and cancel requests, Steer back requests with your time zone and copy
 records. Its reads never ask Compass for model work.
 
 A Check progress press makes the board send your goal and recent session activity,
-including some tool output, to the model provider named under What is sent. That is
-Anthropic through your Claude Code CLI and its sign-in, or OpenAI through your Codex
-CLI and its sign-in. It spends your capacity and counts toward Compass's daily limit.
-Compass gives that model no tools through Claude Code and a read-only sandbox
-through Codex. When your goal or session names a pull request, the check may read its
-CI checks with your gh or glab login, sending GitHub or GitLab the repository and
-number or branch. Compass's settings can turn that off.
+including some tool output, to the model destination shown under What is sent. That
+activity is your messages, on Claude Code the agent's messages, and commands with
+their results, some output and the paths of files the agent wrote. By default the
+destination is Anthropic through your Claude Code CLI and its sign-in, or OpenAI
+through your Codex CLI and its sign-in. Your Claude Code settings can send it to
+Amazon Bedrock, Google Vertex AI or a host you configured instead. When Compass
+cannot name where your settings send it, What is sent says so, and a check still
+sends your goal and messages but no tool output, though on Claude Code the agent's
+messages may quote it. The Claude Code CLI also sends its working directory and
+device details and, under a Claude account sign-in, your email address and account
+ID. A check spends your capacity and counts toward Compass's daily limit. Compass
+gives that model no tools through Claude Code and a read-only sandbox through Codex.
+
+When your goal names a pull request or merge request by URL, or a Claude Code session
+records a pull request or a pushed branch, the check may read its CI checks with your
+gh or glab login. That sends GitHub or GitLab the repository and the number, or for
+GitHub the pushed branch. A GitLab merge request is read only when your goal names it
+by URL. The names and results of those checks go on to the model with the rest of the
+activity. Compass's settings can turn that off.
 
 ## What it reads and writes
 
 The daemon looks only at the names and ages of Compass's state files in Compass
 home. It never opens them. Through Compass it reads what Compass collects from your
-Claude Code sessions under `~/.claude/projects` and your Codex sessions under
-`~/.codex/sessions`. From Paseo it reads each agent's workspace, provider and
-session ID.
+Claude Code sessions, under `~/.claude/projects` by default, and your Codex sessions,
+under `~/.codex/sessions` by default. From Paseo it reads each agent's workspace,
+provider and session ID, and the focused agent's title and status.
 
 It writes only through Compass: goals you save, check and cancel requests, and a copy
 record each time you use Put in composer or Copy. Put in composer adds the correction
@@ -96,4 +112,4 @@ actions.
   refuses the request.
 - When AI use is paused or you reach the daily limit, the panel keeps the last saved
   check and shows one next step.
-- A quote shows its entry number and time. Paseo cannot jump to that entry yet.
+- Paseo cannot jump to a quoted entry yet.
