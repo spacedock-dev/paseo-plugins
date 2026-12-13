@@ -28,13 +28,11 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
   const s = useStyles();
   const [open, setOpen] = useState(data.historyOpen ?? false);
   const { goal, check, blocked } = data.session;
-  const warning = goal.bindingWhy && <Next heading={false}>Another session with the same short ID would share this goal. Check that the goal belongs to this session.</Next>;
   if (!("text" in goal)) {
     const empty = goal.kind === "none";
     return (
       <View style={s.card}>
         <Text style={s.body}>{empty ? "No goal yet" : "The draft changed. Compass didn't start a check."}</Text>
-        {warning}
         {!(empty && blocked) && <>
           {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
           <View style={s.actions}>
@@ -58,7 +56,6 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
       <Text style={s.font(s.base + 0.5, s.c.foreground, 1.5)}>{goal.text}</Text>
       <Text style={s.caption}>{goal.source} · {goal.time}</Text>
       {goal.historyUnavailable && <Text style={s.caption}>Goal history unavailable</Text>}
-      {warning}
       {open && goal.history.map((revision, index) => (
         <View key={index} style={s.rule}>
           <Text style={s.font(s.base - 1)}>{revision.text}</Text>

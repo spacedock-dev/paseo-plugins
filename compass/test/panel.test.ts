@@ -577,12 +577,22 @@ it("The reader keeps a refused edit and cannot save it to a replacement board", 
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
-it("The reader sees a binding warning with no goal and a cancelling job cannot be cancelled twice", async () => {
+it.each(["saved", "empty"])("The reader sees the Claude Code binding note only in technical details when the goal is %s", async kind => {
+  render();
+  const p = ready();
+  if (kind === "empty") p.session.annotation_goal = "";
+  const note = p.session.annotation_binding_why!;
+  emit(p);
+  expect(text()).not.toMatch(/same short ID|Check that the goal belongs to this session/);
+  expect(text()).not.toContain(note);
+  await press("Show technical details");
+  expect(text()).toContain(`Goal ${note}`);
+});
+
+it("The reader cannot cancel a cancelling job twice when there is no goal", () => {
   render();
   const p = ready();
   p.session.annotation_goal = "";
-  emit(p);
-  expect(text()).toContain("Another session with the same short ID");
   p.reading_job = { ...sample().reading_job!, cancelling: true };
   emit(p);
   expect(text()).toContain("Cancelling");
