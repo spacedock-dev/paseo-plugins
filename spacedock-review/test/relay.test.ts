@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reviewSnapshot } from "../shared/review";
-import { CHART, PHOTO, wireImage } from "./fixtures/panel-images";
+import { ANIMATED, CHART, PHOTO, wireImage } from "./fixtures/panel-images";
 import { enterAnswer, json, mockFetch, ORIGIN, roomCookie, SHARE, tempState, writeCredential } from "./helpers";
 
 // relay.ts caches Room sessions in module state, so each test loads a fresh copy.
@@ -42,6 +42,36 @@ describe("openReview (Room side)", () => {
     // Only the fields the panel draws from: no artifact id or revision.
     expect(snap.images).toEqual([CHART, PHOTO]);
     expect(reviewSnapshot.parse(snap).images).toEqual([CHART, PHOTO]);
+  });
+
+  it("passes a PNG, a JPEG and a GIF through in order, with the GIF's bytes unchanged", async () => {
+    const { openReview } = await load();
+    mockFetch(() => entered(undefined, { images: [wireImage(CHART, 1), wireImage(PHOTO, 2), wireImage(ANIMATED, 3)] }));
+    const snap = await openReview(SHARE);
+    expect(snap.images).toEqual([CHART, PHOTO, ANIMATED]);
+    expect(reviewSnapshot.parse(snap).images).toEqual([CHART, PHOTO, ANIMATED]);
+  });
+
+  it("still drops an unsupported media type quietly, keeping the others in order", async () => {
+    const { openReview } = await load();
+    mockFetch(() =>
+      entered(undefined, {
+        images: [
+          wireImage(CHART, 1),
+          { ...wireImage(CHART, 2), uri: "images/vector.svg", mediaType: "image/svg+xml" },
+          { ...wireImage(ANIMATED, 3), uri: "images/anim.webp", mediaType: "image/webp" },
+          wireImage(ANIMATED, 4),
+        ],
+      }),
+    );
+    const snap = await openReview(SHARE);
+    expect(snap.images).toEqual([CHART, ANIMATED]);
+  });
+
+  it("names no images when every entry is an unsupported type", async () => {
+    const { openReview } = await load();
+    mockFetch(() => entered(undefined, { images: [{ ...wireImage(CHART, 1), mediaType: "image/svg+xml" }] }));
+    expect("images" in (await openReview(SHARE))).toBe(false);
   });
 
   it("takes at most eight images, and names none when the read has none", async () => {

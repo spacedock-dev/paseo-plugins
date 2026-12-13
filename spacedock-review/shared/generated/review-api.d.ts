@@ -4,6 +4,86 @@
  */
 
 export interface paths {
+    "/_home/published": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in account's published or archived Rooms
+         * @description Same-origin browser requests only. The cookie must identify a signed-in account.
+         */
+        get: operations["listHomeBriefings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/_home/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a Room for up to seven days
+         * @description Same-origin browser requests only. The cookie must identify a signed-in account. The account must match the root publication's recorded publisher.
+         */
+        post: operations["archiveHomeBriefing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/_home/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore an archived Room before expiry
+         * @description Same-origin browser requests only. The cookie must identify a signed-in account. The account must match the root publication's recorded publisher.
+         */
+        post: operations["restoreHomeBriefing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/_home/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Permanently delete a live or archived Room
+         * @description Same-origin browser requests only. The cookie must identify a signed-in account. The account must match the root publication's recorded publisher.
+         */
+        post: operations["deleteHomeBriefing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -587,8 +667,8 @@ export interface paths {
         get: operations["openShare"];
         put?: never;
         /**
-         * Enter a Room, read it, or submit feedback or an owner's decision
-         * @description One path, thirteen operations. OpenAPI keys an operation by path and method, so the twelve POST actions and the submission cannot each be their own operation; the request body is a union discriminated by `action`, and a body with no `action` is a submission, either feedback or an owner's decision. `enter` needs no session — the Room URL is itself the capability — which is why the security requirement is optional rather than absent. The live action requires an admitted Room session, its CSRF header and the exact Origin.
+         * Enter a Room, read it, submit feedback or an owner's decision, or claim or unbind its device
+         * @description One path, fifteen operations. OpenAPI keys an operation by path and method, so the fourteen POST actions and the submission cannot each be their own operation; the request body is a union discriminated by `action`, and a body with no `action` is a submission, either feedback or an owner's decision. `enter` needs no session — the Room URL is itself the capability — which is why the security requirement is optional rather than absent. The live action requires an admitted Room session, its CSRF header and the exact Origin. `claim` and `unbind` need no Room session or CSRF token: they require the Room's exact Origin and a sign-in made of two cookies for the same account, the live sign-in session (HomeSession) and the name Relay signed for that account (HomeSignedName).
          */
         post: operations["actOnRoom"];
         delete?: never;
@@ -745,6 +825,17 @@ export interface components {
         };
         BriefingStatus: {
             revokedAt: string | null;
+            /**
+             * @description Present when Home has archived the Room.
+             * @constant
+             */
+            archived?: true;
+            /**
+             * @description Present when Home has permanently deleted the Room.
+             * @constant
+             */
+            deleted?: true;
+            /** @description For an archived Room, its effective archive deadline. For a deleted Room, the accepted deletion time. */
             expiresAt: string | null;
             /**
              * @description Effective lifetime. When indefinite, recorded expiry timestamps are not deadlines.
@@ -819,7 +910,27 @@ export interface components {
                 };
                 briefingId: string;
                 version?: number;
+                /** @description Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable. */
+                versions?: {
+                    version: number;
+                    /** @description When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds. */
+                    sentAt: string;
+                    /** @description This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable. */
+                    pinned?: {
+                        name: string;
+                        value: string;
+                    };
+                }[];
+                /** @description How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened. */
+                versionCount?: number;
+                /** @description When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses. */
                 publishedAt: string | null;
+                /** @description When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1. */
+                roomPublishedAt?: string | null;
+                /** @description The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow. */
+                publisher?: {
+                    displayName: string;
+                } | null;
                 linkExpiresAt?: string;
                 /**
                  * @description Room link lifetime. linkExpiresAt is present exactly when lifetime is dated.
@@ -827,6 +938,13 @@ export interface components {
                  */
                 lifetime: "dated" | "indefinite";
                 question: string | null;
+                /** @description The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed. */
+                fields: {
+                    name: string;
+                    value: string;
+                    /** @constant */
+                    pinned?: true;
+                }[];
                 artifacts: {
                     artifactId: string;
                     uri: string;
@@ -871,6 +989,26 @@ export interface components {
                             path: number[];
                         };
                         elementSourceLabel?: string;
+                        /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                        imageAnchor?: {
+                            /** @description The id of the Markdown artifact the image sits in. */
+                            source: string;
+                            /** @description The image's position among the document's images in reading order, counting from 1. */
+                            ordinal: number;
+                            /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                            alt: string;
+                            /** @description An uploaded image: its artifact's rev in `images[]`. */
+                            rev: string;
+                        } | {
+                            /** @description The id of the Markdown artifact the image sits in. */
+                            source: string;
+                            /** @description The image's position among the document's images in reading order, counting from 1. */
+                            ordinal: number;
+                            /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                            alt: string;
+                            /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                            url: string;
+                        };
                         body: string;
                     }[];
                 }[];
@@ -896,11 +1034,11 @@ export interface components {
                     artifactId: string;
                     uri: string;
                     /** @enum {string} */
-                    mediaType: "image/png" | "image/jpeg";
+                    mediaType: "image/png" | "image/jpeg" | "image/gif";
                     rev: string;
-                    /** @description Stored width in pixels before EXIF orientation is applied. */
+                    /** @description Stored width in pixels before EXIF orientation is applied; for a GIF, its logical screen width. */
                     width: number;
-                    /** @description Stored height in pixels before EXIF orientation is applied. */
+                    /** @description Stored height in pixels before EXIF orientation is applied; for a GIF, its logical screen height. */
                     height: number;
                     /** Format: base64 */
                     bytes: string;
@@ -917,7 +1055,27 @@ export interface components {
                 };
                 briefingId: string;
                 version?: number;
+                /** @description Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable. */
+                versions?: {
+                    version: number;
+                    /** @description When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds. */
+                    sentAt: string;
+                    /** @description This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable. */
+                    pinned?: {
+                        name: string;
+                        value: string;
+                    };
+                }[];
+                /** @description How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened. */
+                versionCount?: number;
+                /** @description When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses. */
                 publishedAt: string | null;
+                /** @description When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1. */
+                roomPublishedAt?: string | null;
+                /** @description The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow. */
+                publisher?: {
+                    displayName: string;
+                } | null;
                 linkExpiresAt?: string;
                 /**
                  * @description Room link lifetime. linkExpiresAt is present exactly when lifetime is dated.
@@ -925,6 +1083,13 @@ export interface components {
                  */
                 lifetime: "dated" | "indefinite";
                 question: string | null;
+                /** @description The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed. */
+                fields: {
+                    name: string;
+                    value: string;
+                    /** @constant */
+                    pinned?: true;
+                }[];
                 artifacts: {
                     artifactId: string;
                     uri: string;
@@ -969,6 +1134,26 @@ export interface components {
                             path: number[];
                         };
                         elementSourceLabel?: string;
+                        /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                        imageAnchor?: {
+                            /** @description The id of the Markdown artifact the image sits in. */
+                            source: string;
+                            /** @description The image's position among the document's images in reading order, counting from 1. */
+                            ordinal: number;
+                            /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                            alt: string;
+                            /** @description An uploaded image: its artifact's rev in `images[]`. */
+                            rev: string;
+                        } | {
+                            /** @description The id of the Markdown artifact the image sits in. */
+                            source: string;
+                            /** @description The image's position among the document's images in reading order, counting from 1. */
+                            ordinal: number;
+                            /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                            alt: string;
+                            /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                            url: string;
+                        };
                         body: string;
                     }[];
                 }[];
@@ -992,7 +1177,27 @@ export interface components {
             };
             briefingId: string;
             version?: number;
+            /** @description Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable. */
+            versions?: {
+                version: number;
+                /** @description When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds. */
+                sentAt: string;
+                /** @description This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable. */
+                pinned?: {
+                    name: string;
+                    value: string;
+                };
+            }[];
+            /** @description How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened. */
+            versionCount?: number;
+            /** @description When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses. */
             publishedAt: string | null;
+            /** @description When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1. */
+            roomPublishedAt?: string | null;
+            /** @description The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow. */
+            publisher?: {
+                displayName: string;
+            } | null;
             linkExpiresAt?: string;
             /**
              * @description Room link lifetime. linkExpiresAt is present exactly when lifetime is dated.
@@ -1000,6 +1205,13 @@ export interface components {
              */
             lifetime: "dated" | "indefinite";
             question: string | null;
+            /** @description The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed. */
+            fields: {
+                name: string;
+                value: string;
+                /** @constant */
+                pinned?: true;
+            }[];
             artifacts: {
                 artifactId: string;
                 uri: string;
@@ -1044,6 +1256,26 @@ export interface components {
                         path: number[];
                     };
                     elementSourceLabel?: string;
+                    /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                    imageAnchor?: {
+                        /** @description The id of the Markdown artifact the image sits in. */
+                        source: string;
+                        /** @description The image's position among the document's images in reading order, counting from 1. */
+                        ordinal: number;
+                        /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                        alt: string;
+                        /** @description An uploaded image: its artifact's rev in `images[]`. */
+                        rev: string;
+                    } | {
+                        /** @description The id of the Markdown artifact the image sits in. */
+                        source: string;
+                        /** @description The image's position among the document's images in reading order, counting from 1. */
+                        ordinal: number;
+                        /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                        alt: string;
+                        /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                        url: string;
+                    };
                     body: string;
                 }[];
             }[];
@@ -1069,16 +1301,90 @@ export interface components {
                 artifactId: string;
                 uri: string;
                 /** @enum {string} */
-                mediaType: "image/png" | "image/jpeg";
+                mediaType: "image/png" | "image/jpeg" | "image/gif";
                 rev: string;
-                /** @description Stored width in pixels before EXIF orientation is applied. */
+                /** @description Stored width in pixels before EXIF orientation is applied; for a GIF, its logical screen width. */
                 width: number;
-                /** @description Stored height in pixels before EXIF orientation is applied. */
+                /** @description Stored height in pixels before EXIF orientation is applied; for a GIF, its logical screen height. */
                 height: number;
                 /** Format: base64 */
                 bytes: string;
             }[];
             artifactBytesBase64: string;
+            /**
+             * @description Present only when opening a superseded Room version.
+             * @constant
+             */
+            readOnly?: true;
+            /** @description When this superseded version was accepted, in UTC. */
+            sentAt?: string;
+            /** @description One page of committed comments on this superseded version, anchored to its artifacts. The signed-in owner gets every reviewer's comments, with mine marking the owner's. Any other reader gets what they would see on the latest version: their own comments, marked mine, and other people's only while comment sharing shows them peers (feedbackSharing.peersAvailable). */
+            feedback?: {
+                /** @description The annotation id a Resolution's `includes` names; it addresses no stored object. */
+                id: string;
+                receivedAt: string;
+                earlierVersion?: number;
+                by: string;
+                /**
+                 * @description The owner sent it: the sending browser was signed in to the account that holds the device.
+                 * @constant
+                 */
+                mine?: true;
+                author: {
+                    /**
+                     * @description `unknown` for a Result a device sent, whose author Relay did not see.
+                     * @enum {string}
+                     */
+                    kind: "person" | "agent" | "unknown";
+                    name: string;
+                    /**
+                     * @description A person whose browser was signed in when it sent, so the name came from the account. Absent on comments sent before Relay recorded it.
+                     * @constant
+                     */
+                    verified?: true;
+                    avatarKey?: string;
+                    harness?: string;
+                    model?: string;
+                };
+                quote?: string;
+                /** @description Where the comment sits, as stored: the selected text and the text around it. Absent when the comment has no selection. */
+                anchor?: {
+                    /** @description The id of the artifact the comment was written on. */
+                    source: string;
+                    exact: string;
+                    prefix?: string;
+                    suffix?: string;
+                };
+                elementAnchor?: {
+                    source: string;
+                    rev: string;
+                    path: number[];
+                };
+                elementSourceLabel?: string;
+                /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                imageAnchor?: {
+                    /** @description The id of the Markdown artifact the image sits in. */
+                    source: string;
+                    /** @description The image's position among the document's images in reading order, counting from 1. */
+                    ordinal: number;
+                    /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                    alt: string;
+                    /** @description An uploaded image: its artifact's rev in `images[]`. */
+                    rev: string;
+                } | {
+                    /** @description The id of the Markdown artifact the image sits in. */
+                    source: string;
+                    /** @description The image's position among the document's images in reading order, counting from 1. */
+                    ordinal: number;
+                    /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                    alt: string;
+                    /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                    url: string;
+                };
+                body: string;
+            }[];
+            /** @description Historical reads only. An opaque cursor for the next page of this version's comments, or null on the last page. */
+            feedbackNext?: string | null;
         } | {
             /** @description Noncredential, Room-scoped retention discriminators. Never authorization; absent when signing is unavailable. Host-only: not shell identity fields. */
             draftScope?: {
@@ -1090,7 +1396,27 @@ export interface components {
             };
             briefingId: string;
             version?: number;
+            /** @description Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable. */
+            versions?: {
+                version: number;
+                /** @description When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds. */
+                sentAt: string;
+                /** @description This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable. */
+                pinned?: {
+                    name: string;
+                    value: string;
+                };
+            }[];
+            /** @description How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened. */
+            versionCount?: number;
+            /** @description When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses. */
             publishedAt: string | null;
+            /** @description When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1. */
+            roomPublishedAt?: string | null;
+            /** @description The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow. */
+            publisher?: {
+                displayName: string;
+            } | null;
             linkExpiresAt?: string;
             /**
              * @description Room link lifetime. linkExpiresAt is present exactly when lifetime is dated.
@@ -1098,6 +1424,13 @@ export interface components {
              */
             lifetime: "dated" | "indefinite";
             question: string | null;
+            /** @description The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed. */
+            fields: {
+                name: string;
+                value: string;
+                /** @constant */
+                pinned?: true;
+            }[];
             artifacts: {
                 artifactId: string;
                 uri: string;
@@ -1142,6 +1475,26 @@ export interface components {
                         path: number[];
                     };
                     elementSourceLabel?: string;
+                    /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                    imageAnchor?: {
+                        /** @description The id of the Markdown artifact the image sits in. */
+                        source: string;
+                        /** @description The image's position among the document's images in reading order, counting from 1. */
+                        ordinal: number;
+                        /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                        alt: string;
+                        /** @description An uploaded image: its artifact's rev in `images[]`. */
+                        rev: string;
+                    } | {
+                        /** @description The id of the Markdown artifact the image sits in. */
+                        source: string;
+                        /** @description The image's position among the document's images in reading order, counting from 1. */
+                        ordinal: number;
+                        /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                        alt: string;
+                        /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                        url: string;
+                    };
                     body: string;
                 }[];
             }[];
@@ -1152,6 +1505,80 @@ export interface components {
                 mayChange: boolean;
                 peersAvailable: boolean;
             };
+            /**
+             * @description Present only when opening a superseded Room version.
+             * @constant
+             */
+            readOnly?: true;
+            /** @description When this superseded version was accepted, in UTC. */
+            sentAt?: string;
+            /** @description One page of committed comments on this superseded version, anchored to its artifacts. The signed-in owner gets every reviewer's comments, with mine marking the owner's. Any other reader gets what they would see on the latest version: their own comments, marked mine, and other people's only while comment sharing shows them peers (feedbackSharing.peersAvailable). */
+            feedback?: {
+                /** @description The annotation id a Resolution's `includes` names; it addresses no stored object. */
+                id: string;
+                receivedAt: string;
+                earlierVersion?: number;
+                by: string;
+                /**
+                 * @description The owner sent it: the sending browser was signed in to the account that holds the device.
+                 * @constant
+                 */
+                mine?: true;
+                author: {
+                    /**
+                     * @description `unknown` for a Result a device sent, whose author Relay did not see.
+                     * @enum {string}
+                     */
+                    kind: "person" | "agent" | "unknown";
+                    name: string;
+                    /**
+                     * @description A person whose browser was signed in when it sent, so the name came from the account. Absent on comments sent before Relay recorded it.
+                     * @constant
+                     */
+                    verified?: true;
+                    avatarKey?: string;
+                    harness?: string;
+                    model?: string;
+                };
+                quote?: string;
+                /** @description Where the comment sits, as stored: the selected text and the text around it. Absent when the comment has no selection. */
+                anchor?: {
+                    /** @description The id of the artifact the comment was written on. */
+                    source: string;
+                    exact: string;
+                    prefix?: string;
+                    suffix?: string;
+                };
+                elementAnchor?: {
+                    source: string;
+                    rev: string;
+                    path: number[];
+                };
+                elementSourceLabel?: string;
+                /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                imageAnchor?: {
+                    /** @description The id of the Markdown artifact the image sits in. */
+                    source: string;
+                    /** @description The image's position among the document's images in reading order, counting from 1. */
+                    ordinal: number;
+                    /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                    alt: string;
+                    /** @description An uploaded image: its artifact's rev in `images[]`. */
+                    rev: string;
+                } | {
+                    /** @description The id of the Markdown artifact the image sits in. */
+                    source: string;
+                    /** @description The image's position among the document's images in reading order, counting from 1. */
+                    ordinal: number;
+                    /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                    alt: string;
+                    /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                    url: string;
+                };
+                body: string;
+            }[];
+            /** @description Historical reads only. An opaque cursor for the next page of this version's comments, or null on the last page. */
+            feedbackNext?: string | null;
         };
         RoomRedirect: {
             redirect: string;
@@ -1311,6 +1738,411 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listHomeBriefings: {
+        parameters: {
+            query?: {
+                /** @description Omit for published Rooms that are not archived. */
+                view?: "archived";
+                /** @description Include a per-Room actionToken for archive in the default view or restore in the archived view, and a deleteToken in either view. */
+                actions?: "1";
+                /** @description Opaque continuation from the same view. */
+                cursor?: string;
+                /** @description Refresh the Home session proof. Must be the only query parameter. */
+                status?: string;
+            };
+            header?: {
+                /** @description Optional proof that the signed-in session has not changed. */
+                "X-Relay-Home-Session"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Rooms, or the refreshed session proof. A page may contain fewer than ten rows and still have an earlier cursor. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        rows: {
+                            title: string;
+                            latestAt: string;
+                            labels: string[];
+                            path: string;
+                            pinned?: {
+                                name: string;
+                                value: string;
+                            };
+                            /** @description Present with actions=1. Valid for five minutes and bound to this Room, its observed control state, the signed-in session, and the action for this view. */
+                            actionToken?: string;
+                            /** @description Present with actions=1 in either view. Valid for five minutes and authorizes Delete now only, for this Room state and signed-in session. */
+                            deleteToken?: string;
+                        }[];
+                        earlier: string | null;
+                        proof: string;
+                    } | {
+                        rows: {
+                            title: string;
+                            latestAt: string;
+                            labels: string[];
+                            path: string;
+                            pinned?: {
+                                name: string;
+                                value: string;
+                            };
+                            /** @description Present with actions=1. Valid for five minutes and bound to this Room, its observed control state, the signed-in session, and the action for this view. */
+                            actionToken?: string;
+                            /** @description Present with actions=1 in either view. Valid for five minutes and authorizes Delete now only, for this Room state and signed-in session. */
+                            deleteToken?: string;
+                            /** Format: date-time */
+                            archivedAt: string;
+                            /** Format: date-time */
+                            deletesAt: string;
+                        }[];
+                        earlier: string | null;
+                        proof: string;
+                    } | {
+                        proof: string;
+                    };
+                };
+            };
+            /** @description Invalid view, cursor or query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in required or session changed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Same-origin request required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Try again shortly */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Published reviews unavailable; retry */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unhandled provider/platform failure; body is opaque. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    archiveHomeBriefing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The exact /r/{shareId} path from Home. */
+                    path: string;
+                    /** @description The actionToken (archive or restore) or deleteToken (delete) from this Room row with actions=1. */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The requested Room state is in effect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        archivedAt: string;
+                        /** Format: date-time */
+                        deletesAt: string;
+                    };
+                };
+            };
+            /** @description Invalid Home action body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Wrong origin, action token, or publisher account */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Malformed or unknown Room path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Room is closed, or its control log moved since Home listed it: a new version, a sent comment or decision, a session revoke, an archive or restore, or an expiry, disable or revoke makes the action token stale. Settings, labels and work reports do not. Refresh Home before trying again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Home action unavailable; retry */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unhandled provider/platform failure; body is opaque. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restoreHomeBriefing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The exact /r/{shareId} path from Home. */
+                    path: string;
+                    /** @description The actionToken (archive or restore) or deleteToken (delete) from this Room row with actions=1. */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The requested Room state is in effect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        restored: true;
+                    };
+                };
+            };
+            /** @description Invalid Home action body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Wrong origin, action token, or publisher account */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Malformed or unknown Room path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Room is closed, or its control log moved since Home listed it: a new version, a sent comment or decision, a session revoke, an archive or restore, or an expiry, disable or revoke makes the action token stale. Settings, labels and work reports do not. Refresh Home before trying again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Home action unavailable; retry */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unhandled provider/platform failure; body is opaque. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteHomeBriefing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The exact /r/{shareId} path from Home. */
+                    path: string;
+                    /** @description The actionToken (archive or restore) or deleteToken (delete) from this Room row with actions=1. */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The requested Room state is in effect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        deleted: true;
+                    };
+                };
+            };
+            /** @description Invalid Home action body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Wrong origin, action token, or publisher account */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Malformed or unknown Room path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Room is closed, or its control log moved since Home listed it: a new version, a sent comment or decision, a session revoke, an archive or restore, or an expiry, disable or revoke makes the action token stale. Settings, labels and work reports do not. Refresh Home before trying again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Home action unavailable; retry */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unhandled provider/platform failure; body is opaque. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     readHealth: {
         parameters: {
             query?: never;
@@ -2905,7 +3737,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A single-use link, valid for `expires_in` seconds (15 minutes, or less if the relay is configured for less), that lets a browser claim the Room: opening it makes the browser no more than a reviewer until it signs in to the account that holds the device, or, on a device no account holds yet, claims it. Unbinding the device ends every link issued before it. The wire is snake_case, unlike the rest of this plane. */
+            /** @description A single-use link, valid for `expires_in` seconds (24 hours, or less if the relay is configured for less), that lets a browser claim the Room: opening it makes the browser no more than a reviewer until it signs in to the account that holds the device, or, on a device no account holds yet, claims it. Unbinding the device ends every link issued before it. The wire is snake_case, unlike the rest of this plane. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3286,7 +4118,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Answers for a revoked or expired Briefing too, so a holder of a dead link learns why. `shareUrl` appears only for an authenticated owner: the address is itself the read capability, so disclosing it to a reviewer would hand them a durable one the owner never sent. A caller sending either credential header is held to it rather than served the anonymous shape. */
+            /** @description Answers for an archived, deleted, revoked or expired Briefing too, so a holder of a dead link learns why. `shareUrl` appears only for an authenticated owner: the address is itself the read capability, so disclosing it to a reviewer would hand them a durable one the owner never sent. A caller sending either credential header is held to it rather than served the anonymous shape. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4883,7 +5715,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description The share address format has been retired. */
+            /** @description The share address format has been retired or the Room is archived */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -4905,7 +5737,10 @@ export interface operations {
     actOnRoom: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional, on a feedback submission only: the `draftScope.principal` of the enter or read the submitted drafts were kept under. When present and Relay can derive draft scopes, Relay compares it with the principal of the browser's current sign-in, or of its Room alias when it is not signed in, and refuses a mismatch with 409 `ACCOUNT_CHANGED`, storing nothing. Absent, the submission is checked as before. */
+                "X-Relay-Expected-Principal"?: string;
+            };
             path: {
                 /** @description Share address, the read capability itself. The route spells this segment `:b`, which predates the share address becoming its own identifier. */
                 s: components["parameters"]["ShareId"];
@@ -4930,6 +5765,10 @@ export interface operations {
                     /** @constant */
                     action: "read";
                     artifactId?: string;
+                    /** @description An accepted Room version. Omit to open the latest. Every reader in a non-agent session can open an older version: any accepted version from 1 to `versionCount`, listed or not. A declared agent session can open only the latest. */
+                    version?: number;
+                    /** @description Historical reads only. Omit for the first page of comments. For the next page, send the same version and its previous feedbackNext cursor. */
+                    feedbackAfter?: string;
                 } | {
                     /** @constant */
                     action: "live";
@@ -4970,13 +5809,19 @@ export interface operations {
                     includeAnnotationIds?: boolean;
                     after: string | null;
                 } | {
+                    /** @constant */
+                    action: "claim";
+                } | {
+                    /** @constant */
+                    action: "unbind";
+                } | {
                     review: string;
                     result: string;
                 };
             };
         };
         responses: {
-            /** @description The answer for the action taken: a read, the current Briefing’s listener and work snapshot, the stored reviewer name, the declared agent identity, the stored theme, the stored font, a logout acknowledgement, every reviewer's comments for the holder, an accepted feedback submission, entering a Room this browser already holds a live session for (mints nothing, sets no cookie), or an `enter` from a mismatched origin redirected to the Room's stored one (also mints nothing). */
+            /** @description The answer for the action taken: a read, the current Briefing’s listener and work snapshot, the stored reviewer name, the declared agent identity, the stored theme, the stored font, a logout acknowledgement, every reviewer's comments for the holder, an accepted feedback submission, the browser's standing after a `claim`, `unbound: true` and the standing after an `unbind` (both sent with `Cache-Control: no-store`), entering a Room this browser already holds a live session for (mints nothing, sets no cookie), or an `enter` from a mismatched origin redirected to the Room's stored one (also mints nothing). */
             200: {
                 headers: {
                     /** @description Set to off only on successful enter and read responses when Relay has no usable handoff secret. Those responses omit draftScope. An absent header or any other value leaves retention configured and does not make a missing or invalid draftScope usable. */
@@ -5035,6 +5880,26 @@ export interface operations {
                                 path: number[];
                             };
                             elementSourceLabel?: string;
+                            /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                            imageAnchor?: {
+                                /** @description The id of the Markdown artifact the image sits in. */
+                                source: string;
+                                /** @description The image's position among the document's images in reading order, counting from 1. */
+                                ordinal: number;
+                                /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                                alt: string;
+                                /** @description An uploaded image: its artifact's rev in `images[]`. */
+                                rev: string;
+                            } | {
+                                /** @description The id of the Markdown artifact the image sits in. */
+                                source: string;
+                                /** @description The image's position among the document's images in reading order, counting from 1. */
+                                ordinal: number;
+                                /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                                alt: string;
+                                /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                                url: string;
+                            };
                             body: string;
                         }[];
                         next: string | null;
@@ -5059,6 +5924,19 @@ export interface operations {
                         } | null;
                         /** Format: date-time */
                         serverNow: string;
+                        /**
+                         * @description Affirms Room work display independently of the notification connection. Absence means disabled.
+                         * @constant
+                         */
+                        roomWorkEnabled?: true;
+                        /** @description Present when Room wake notifications are enabled. The grant permits subscription only. Reread this Room after subscribing and on each empty wake. */
+                        live?: {
+                            /** @constant */
+                            kind: "pocketbase";
+                            url: string;
+                            token: string;
+                            expiresAt: number;
+                        };
                         listenerSeenAt: string | null;
                         /** @description Listening is active only while serverNow is earlier than this timestamp. */
                         listenerUntil: string | null;
@@ -5133,6 +6011,26 @@ export interface operations {
                                 path: number[];
                             };
                             elementSourceLabel?: string;
+                            /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                            imageAnchor?: {
+                                /** @description The id of the Markdown artifact the image sits in. */
+                                source: string;
+                                /** @description The image's position among the document's images in reading order, counting from 1. */
+                                ordinal: number;
+                                /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                                alt: string;
+                                /** @description An uploaded image: its artifact's rev in `images[]`. */
+                                rev: string;
+                            } | {
+                                /** @description The id of the Markdown artifact the image sits in. */
+                                source: string;
+                                /** @description The image's position among the document's images in reading order, counting from 1. */
+                                ordinal: number;
+                                /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                                alt: string;
+                                /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                                url: string;
+                            };
                             body: string;
                         }[];
                         /** @description On the first page, or on the answer to a request with no `after`; absent from later pages. */
@@ -5178,11 +6076,91 @@ export interface operations {
                                     path: number[];
                                 };
                                 elementSourceLabel?: string;
+                                /** @description The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments. */
+                                imageAnchor?: {
+                                    /** @description The id of the Markdown artifact the image sits in. */
+                                    source: string;
+                                    /** @description The image's position among the document's images in reading order, counting from 1. */
+                                    ordinal: number;
+                                    /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                                    alt: string;
+                                    /** @description An uploaded image: its artifact's rev in `images[]`. */
+                                    rev: string;
+                                } | {
+                                    /** @description The id of the Markdown artifact the image sits in. */
+                                    source: string;
+                                    /** @description The image's position among the document's images in reading order, counting from 1. */
+                                    ordinal: number;
+                                    /** @description The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units. */
+                                    alt: string;
+                                    /** @description An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document. */
+                                    url: string;
+                                };
                                 body: string;
                             }[];
                         }[];
                         next: string | null;
-                    } | components["schemas"]["RoomFeedbackAccepted"] | components["schemas"]["RoomEntered"] | components["schemas"]["RoomRedirect"];
+                    } | components["schemas"]["RoomFeedbackAccepted"] | components["schemas"]["RoomEntered"] | components["schemas"]["RoomRedirect"] | {
+                        /** @constant */
+                        unbound: true;
+                        /** @description This browser is signed in to the account that holds the Briefing's publishing device. */
+                        owner: boolean;
+                        /** @description This browser carries a verified sign-in. */
+                        signedIn: boolean;
+                        /** @description The address shown for that sign-in, from the browser's display cookie. */
+                        email?: string;
+                        /** @description The signed-in account's name for display and for comments. */
+                        name?: string;
+                        /**
+                         * @description Eligibility, checked before capacity: this browser holds a live owner link and a sign-in, and no account holds the device. It does not count binding events: once the device has used 31 of its 32, a claim from this browser answers 429 with no Retry-After.
+                         * @constant
+                         */
+                        claimable?: true;
+                        /**
+                         * @description This browser holds a live owner link but is not the owner.
+                         * @constant
+                         */
+                        ownerLink?: true;
+                        /**
+                         * @description `held`: this sign-in's account holds the device. `other`: another account holds it, told only to a browser with a live owner link. `none` otherwise.
+                         * @enum {string}
+                         */
+                        binding: "held" | "other" | "none";
+                        /** @description The Briefing's recorded owner decision. */
+                        decided?: {
+                            /** @enum {string} */
+                            decision: "approve" | "revise" | "hold";
+                        };
+                    } | {
+                        /** @description This browser is signed in to the account that holds the Briefing's publishing device. */
+                        owner: boolean;
+                        /** @description This browser carries a verified sign-in. */
+                        signedIn: boolean;
+                        /** @description The address shown for that sign-in, from the browser's display cookie. */
+                        email?: string;
+                        /** @description The signed-in account's name for display and for comments. */
+                        name?: string;
+                        /**
+                         * @description Eligibility, checked before capacity: this browser holds a live owner link and a sign-in, and no account holds the device. It does not count binding events: once the device has used 31 of its 32, a claim from this browser answers 429 with no Retry-After.
+                         * @constant
+                         */
+                        claimable?: true;
+                        /**
+                         * @description This browser holds a live owner link but is not the owner.
+                         * @constant
+                         */
+                        ownerLink?: true;
+                        /**
+                         * @description `held`: this sign-in's account holds the device. `other`: another account holds it, told only to a browser with a live owner link. `none` otherwise.
+                         * @enum {string}
+                         */
+                        binding: "held" | "other" | "none";
+                        /** @description The Briefing's recorded owner decision. */
+                        decided?: {
+                            /** @enum {string} */
+                            decision: "approve" | "revise" | "hold";
+                        };
+                    };
                 };
             };
             /** @description Either a new session for this Room — cookie in Set-Cookie, CSRF token in the body — or a newly stored feedback submission. Entering with a live session for this Room already held answers 200, as does a retry that lands on an already-committed submission. */
@@ -5196,7 +6174,7 @@ export interface operations {
                     "application/json": components["schemas"]["RoomEntered"] | components["schemas"]["RoomFeedbackAccepted"];
                 };
             };
-            /** @description Invalid roomId, malformed JSON, an unrecognized artifactId, a reviewer action with no name, an agent declaration missing a name, harness or model or carrying one that is blank, over 200 characters or has a control character, a theme that is neither light nor dark, a font that is neither read nor mono, a decision whose `includes` names an id that is neither in its own submission nor carried by exactly one committed comment of the Briefing, or a feedback or decision document the validator refused */
+            /** @description Invalid roomId, malformed JSON, an invalid version selector or historical feedback cursor, an unrecognized artifactId, a reviewer action with no name, an agent declaration missing a name, harness or model or carrying one that is blank, over 200 characters or has a control character, a theme that is neither light nor dark, a font that is neither read nor mono, a decision whose `includes` names an id that is neither in its own submission nor carried by exactly one committed comment of the Briefing, or a feedback or decision document the validator refused */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5205,7 +6183,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Missing Origin, or missing or invalid session cookie, missing CSRF token, or a decision or an `all-feedback` read from a browser that is not signed in (an owner ticket alone is not a sign-in) */
+            /** @description For the actions that use Room admission: missing Origin, a missing or invalid session cookie, or a missing CSRF token. A decision, an `all-feedback` read, a `claim` or an `unbind` from a browser that is not signed in (a sign-in is both the HomeSession and HomeSignedName cookies, for the same account; an owner ticket alone is not a sign-in) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -5214,7 +6192,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Room disabled, wrong origin, invalid CSRF token, the Briefing is revoked, or a decision or an `all-feedback` read from a browser signed in to another account or to a device it has not claimed */
+            /** @description For the actions that use Room admission: Room disabled, wrong origin, invalid CSRF token, the Briefing is revoked, or a decision or an `all-feedback` read from a browser signed in to another account or to a device it has not claimed. A `claim` or `unbind` answers 403 only for a missing Origin or one that is not the Room's */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5223,7 +6201,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Room, Briefing or artifact not found */
+            /** @description Room, Briefing or artifact not found, or a version that does not exist or is not visible to this reader */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5232,7 +6210,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description An `all-feedback` read with no `after` when the answer is more than one page (a Room page that predates paging; reload it), a reviewer action from a signed-in browser (its name comes from its account) or from an agent session (its name is its declaration), an agent declaration from a browser that is signed in or holds a live owner link or from a session that declared different values, a feedback submission or an `all-feedback` read from an agent session that has since gained an owner link or a sign-in, a claim or unbind that does not apply (no live owner link, or the device is not on this account), or a submission to a Briefing that already has a decision: the first decision stands and nothing further is stored */
+            /** @description An `all-feedback` read with no `after` when the answer is more than one page (a Room page that predates paging; reload it), a reviewer action from a signed-in browser (its name comes from its account) or from an agent session (its name is its declaration), an agent declaration from a browser that is signed in or holds a live owner link or from a session that declared different values, a feedback submission or an `all-feedback` read from an agent session that has since gained an owner link or a sign-in, a `claim` from a browser with no live owner link for this Room's device while its account does not hold the device, or whose owner link an unbind ended while the claim was being written, an `unbind` from an account that does not hold the device (including a device no account holds), or a submission to a Briefing that already has a decision: the first decision stands and nothing further is stored, or new feedback or a decision naming a superseded Briefing, or a feedback submission whose X-Relay-Expected-Principal is not the browser's current principal (ACCOUNT_CHANGED; nothing is stored), or an older-version read whose reader, owner standing or comment sharing changed while it was read or since the page whose `feedbackNext` it sends */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5246,10 +6224,14 @@ export interface operations {
                             version: number;
                             shareUrl: string;
                         };
+                    } | {
+                        error: string;
+                        /** @constant */
+                        code: "ACCOUNT_CHANGED";
                     };
                 };
             };
-            /** @description Briefing or session has expired, or Room expiry confirmed during ordered admission */
+            /** @description For the actions that use Room admission: the Briefing or session has expired, or Room expiry confirmed during ordered admission. For every action, `claim` and `unbind` included: the Room was archived or deleted from Home, answered before the action runs */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -5279,7 +6261,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A new session refused because this network address has opened its hourly limit of new Room sessions (Retry-After in seconds to the end of the UTC hour), or a feedback submission refused because the session holds its 100 results or the Briefing holds its limit of feedback comments (no Retry-After: a full Briefing never reopens), or a claim refused because the device's binding history holds its 32 events (no Retry-After: it never reopens). A decision is never refused for the Briefing's comment count */
+            /** @description A new session refused because this network address has opened its hourly limit of new Room sessions (Retry-After in seconds to the end of the UTC hour), or a feedback submission refused because the session holds its 100 results or the Briefing holds its limit of feedback comments (no Retry-After: a full Briefing never reopens), or a `claim` that would bind refused because the device has used 31 of its 32 binding events, the last being kept for an unbind (no Retry-After: it never reopens). A decision is never refused for the Briefing's comment count. Separately, the route's Netlify rate limit (150 requests a minute, counted per address and domain) can answer 429 to any action, `claim` and `unbind` included, before Relay runs; that answer has the platform's body, not this one */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -5288,7 +6270,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Session, result or index contention, or a committed Result that cannot be read back; retry */
+            /** @description Session, result or index contention, a committed Result that cannot be read back, Room control unavailable (checked before any action runs, `claim` and `unbind` included), paused writes, any failure inside a `claim`'s binding attempt (its reread, its write, contention or paused writes), or a contended `unbind` write; retry. Other storage failures during `claim` (outside its binding attempt) or `unbind` are not translated and fall to the unhandled platform failure */
             503: {
                 headers: {
                     [name: string]: unknown;

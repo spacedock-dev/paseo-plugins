@@ -155,10 +155,10 @@ const decision = z.object({
 /** The most images one review carries, as the Review service limits them. */
 export const MAX_REVIEW_IMAGES = 8;
 
-/** A PNG or JPEG uploaded with the review; `uri` is the path the document writes it at. */
+/** A PNG, JPEG or GIF uploaded with the review; `uri` is the path the document writes it at. */
 const reviewImage = z.object({
   uri: z.string(),
-  mediaType: z.enum(["image/png", "image/jpeg"]),
+  mediaType: z.enum(["image/png", "image/jpeg", "image/gif"]),
   /** Stored size in pixels. */
   width: z.number(),
   height: z.number(),

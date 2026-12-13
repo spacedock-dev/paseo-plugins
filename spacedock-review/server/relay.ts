@@ -525,7 +525,7 @@ const DECIDE_FRAGMENT = "#decide";
 const isPixels = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
 /**
- * The images a read carries, as the panel draws them: only a PNG or JPEG with a path, a size and
+ * The images a read carries, as the panel draws them: only a PNG, JPEG or GIF with a path, a size and
  * base64 bytes, and at most MAX_REVIEW_IMAGES. Anything else in the list is left out.
  */
 export function imagesOf(list: unknown): ReviewImage[] {
@@ -535,7 +535,7 @@ export function imagesOf(list: unknown): ReviewImage[] {
     if (!entry || typeof entry !== "object") continue;
     const { uri, mediaType, width, height, bytes } = entry as Record<string, unknown>;
     if (typeof uri !== "string" || !uri) continue;
-    if (mediaType !== "image/png" && mediaType !== "image/jpeg") continue;
+    if (mediaType !== "image/png" && mediaType !== "image/jpeg" && mediaType !== "image/gif") continue;
     if (!isPixels(width) || !isPixels(height)) continue;
     if (typeof bytes !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(bytes)) continue;
     out.push({ uri, mediaType, width, height, bytes });

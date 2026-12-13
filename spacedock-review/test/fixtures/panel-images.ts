@@ -51,6 +51,16 @@ export const CHART: ReviewImage = {
   bytes: pngBase64(640, 320),
 };
 export const PHOTO: ReviewImage = { uri: "images/photo.jpg", mediaType: "image/jpeg", width: 1, height: 1, bytes: JPEG_1X1 };
+/** A GIF89a, 32 by 16: a red frame then a blue one, 400 ms each, looping forever. */
+export const GIF_TWO_FRAME =
+  "R0lGODlhIAAQAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAKAAAACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwAAAAAIAAQAAACFISPqcvtD6OctNqLs968+w+G4kgVACH5BAAoAAAAIf8LSW1hZ2VNYWdpY2sOZ2FtbWE9MC40NTQ1NDUALAAAAAAgABAAgAAA/wAAAAIUhI+py+0Po5y02ouz3rz7D4biSBUAOw==";
+export const ANIMATED: ReviewImage = {
+  uri: "images/two-frame.gif",
+  mediaType: "image/gif",
+  width: 32,
+  height: 16,
+  bytes: GIF_TWO_FRAME,
+};
 /** Taller than wide, and wider than the reading column. */
 export const TALL: ReviewImage = {
   uri: "images/tall.png",
@@ -86,6 +96,8 @@ export const FIXTURES = {
     "![Inline data](data:image/png;base64,AAAA) ![Ftp](ftp://files.example.test/a.png) ![](images/none.png)\n",
   /** C7: a paragraph of only images. */
   c7: "![Weekly chart](images/chart.png) ![Team photo](images/photo.jpg)\n![Missing](images/missing.png)\n",
+  /** C9: an uploaded GIF between the other formats. */
+  c9: "![Weekly chart](images/chart.png)\n\n![Team photo](images/photo.jpg)\n\n![Red and blue](images/two-frame.gif)\n",
   /** C8: a passage with text and an image, and one of only an image, beside plain passages. */
   c8: "Scope is fixed.\n\nSales rose in March ![Weekly chart](images/chart.png) and then held.\n\n![Weekly chart](images/chart.png)\n\nLaunch is Friday.\n",
 };
