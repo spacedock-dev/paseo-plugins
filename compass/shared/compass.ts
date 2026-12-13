@@ -1,4 +1,4 @@
-import { defineRpc, defineSubscription } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription, type RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const harness = z.enum(["claude", "codex"]);
@@ -49,6 +49,7 @@ const line = z.object({
   clause: text, detail: text, cites: strings, numbers: strings, unloaded: number, partial: flag,
 }).partial();
 const drift = z.object({
+  state: text,
   annotate: flag, reading: flag, malformed: text, unsettled: flag, unsettled_count: number,
   drafted: flag, limited: flag, entry_count: count, window_count: count, lines: z.array(line),
   departures: strings, cited: strings,
@@ -69,10 +70,13 @@ const monitor = z.object({
 }).partial();
 const citation = z.object({
   fact_id: text, type: text, summary: text, number: text.nullable(), at: time,
-  subject: text, result: text, entry_id: text, uuid: text, ordinal: revision,
+  subject: text, result: text, entry_id: text, uuid: text.nullable(), line: count, ordinal: revision,
 }).partial();
 
+const step = z.object({ sentence: text, control: text.nullable() });
 export const panel = z.object({
+  selection: z.object({ selected_entries: count }).nullish(),
+  next_step: step.nullable(), line_steps: z.record(text, step),
   contract_version: z.literal(1),
   session: z.object({
     state_detail: text.nullable(), ended_at: time, annotation_binding_why: text.nullable(),
@@ -119,6 +123,7 @@ const panelResult = z.union([failure, z.object({
   state: z.literal("panel"), panel, port: z.int().positive(), binding,
   stopped: z.enum(["failed", "cancelled"]).optional(),
 })]);
+export type PanelEvent = z.infer<typeof panelResult>;
 export const panelRpc = defineRpc({ name: "panel", input: who, output: panelResult });
 export const watch = defineSubscription({ name: "watch", input: who, event: panelResult });
 export const badgesRpc = defineRpc({
@@ -134,6 +139,7 @@ export const pressRpc = defineRpc({
     z.object({ state: z.literal("in-flight"), job: job.optional() }),
   ]),
 });
+export type PressResult = RpcOutput<typeof pressRpc>;
 export const cancelRpc = defineRpc({
   name: "cancel", input: bound.extend({ job: id }),
   output: z.union([failure, z.object({ state: z.literal("cancelling") }),

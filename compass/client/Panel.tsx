@@ -16,8 +16,8 @@ function Follow({ data }: { data: PanelData }) {
       <Text style={{ ...s.font(s.sm + 0.5, s.c.foregroundMuted), flex: 1 }}>
         This session · <Text style={{ color: s.c.foreground, fontWeight: "500" }}>{data.title}</Text>
       </Text>
-      <View style={{ width: 7, height: 7, borderRadius: 4,
-        backgroundColor: data.state === "Working" ? s.c.accent : s.c.foregroundMuted }} />
+      {data.state && <View style={{ width: 7, height: 7, borderRadius: 4,
+        backgroundColor: data.state === "Working" ? s.c.accent : s.c.foregroundMuted }} />}
       <Text style={s.font(s.sm + 0.5, s.c.foregroundMuted)}>{data.state}</Text>
     </View>
   );
@@ -27,18 +27,21 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
   const s = useStyles();
   const [open, setOpen] = useState(data.historyOpen ?? false);
   const { goal, check, blocked } = data.session;
+  const warning = goal.bindingWhy && <Next heading={false}>Another session with the same short ID would share this goal. Check that the goal belongs to this session.</Next>;
   if (!("text" in goal)) {
     const empty = goal.kind === "none";
     return (
       <View style={s.card}>
         <Text style={s.body}>{empty ? "No goal yet" : "The draft changed. Compass didn't start a check."}</Text>
+        {warning}
+        {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
         <View style={s.actions}>
-          {empty ? <Button label="Edit goal" onPress={edit} /> : <Button label="Reload goal" />}
+          {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> : <Button label="Reload goal" onPress={data.actions?.refresh} />}
         </View>
       </View>
     );
   }
-  const locked = blocked || check.kind === "job" || check.kind === "stopped" ||
+  const locked = blocked || data.session.step?.control === "goal-editor" || check.kind === "job" || check.kind === "stopped" ||
     data.correction === "refused" || (check.kind === "result" && check.answer === "absence");
   return (
     <View style={s.card}>
@@ -50,7 +53,8 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
       </View>
       <Text style={s.font(s.base + 0.5, s.c.foreground, 1.5)}>{goal.text}</Text>
       <Text style={s.caption}>{goal.source} · {goal.time}</Text>
-      {goal.bindingWhy && <Next heading={false}>Another session with the same short ID would share this goal. Check that the goal belongs to this session.</Next>}
+      {goal.historyUnavailable && <Text style={s.caption}>Goal history unavailable</Text>}
+      {warning}
       {open && goal.history.map((revision, index) => (
         <View key={index} style={s.rule}>
           <Text style={s.font(s.base - 1)}>{revision.text}</Text>
@@ -65,26 +69,34 @@ function SessionBody({ data }: { data: Reading }) {
   const s = useStyles();
   const { goal, liveOn } = data.session;
   const saved = "text" in goal ? goal.text : "";
-  const [draft, setDraft] = useState(data.edit?.text);
-  const edit = () => setDraft(saved);
+  const [local, setDraft] = useState(data.edit?.text);
+  const draft = data.actions ? data.edit?.text : local;
+  const edit = data.actions?.edit ?? (() => setDraft(saved));
   if (draft !== undefined) {
     const conflict = data.edit?.conflict;
-    const label = conflict ? "Your edit" : "Goal";
+    if (data.edit?.changed) return (
+      <View style={s.card}>
+        <Text style={s.question}>The session or board changed.</Text>
+        <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View>
+      </View>
+    );
+    const label = conflict || data.edit?.compare ? "Your edit" : "Goal";
     return (
       <View style={s.card}>
-        {conflict && <>
-          <Text style={s.question}>Someone saved a different goal.</Text>
-          <Text style={s.why}>{saved}</Text>
+        {(conflict || data.edit?.compare) && <>
+          <Text style={s.question}>{conflict ? "Someone saved a different goal." : "Current goal"}</Text>
+          {!data.edit?.awaiting && <Text style={s.why}>{saved}</Text>}
           <Text style={[s.caption, { marginBottom: 12 }]}>Your edit is still here.</Text>
         </>}
         <Text style={[s.label, { marginBottom: 6 }]}>{label}</Text>
-        <TextInput accessibilityLabel={label} multiline value={draft} onChangeText={setDraft}
+        <TextInput accessibilityLabel={label} multiline value={draft} onChangeText={data.actions?.change ?? setDraft} editable={!data.actions || !!data.actions.save || conflict}
           style={{ ...s.body, minHeight: 130, textAlignVertical: "top", backgroundColor: s.c.surface0,
             borderWidth: 1, borderColor: s.c.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10 }} />
-        {conflict ? <View style={s.actions}><Button label="Reload goal" /></View> :
+        {data.edit?.error && <Text style={s.why}>{data.edit.error}</Text>}
+        {conflict ? <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View> :
           <View style={[s.actions, { justifyContent: "flex-end", gap: 8 }]}>
-            <Button kind="ghost" label="Cancel" onPress={() => setDraft(undefined)} />
-            <Button kind="primary" label="Save goal" />
+            <Button kind="ghost" label="Cancel" onPress={data.edit?.pending ? undefined : data.actions?.discard ?? (() => setDraft(undefined))} />
+            <Button kind="primary" label="Save goal" onPress={data.actions?.save} />
           </View>}
       </View>
     );
@@ -92,7 +104,7 @@ function SessionBody({ data }: { data: Reading }) {
   return <>
     <GoalCard data={data} edit={edit} />
     {liveOn && <Text style={s.label}>Live monitor is on. Compass checks progress while you view this session.</Text>}
-    {"text" in goal && <CheckCard data={data} edit={edit} />}
+    {("text" in goal || data.session.check.kind === "job") && <CheckCard data={data} edit={edit} />}
     <Activity session={data.session} />
     <Details data={data} />
   </>;

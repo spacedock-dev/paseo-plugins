@@ -45,6 +45,7 @@ export async function request(url: string, json?: object, signal?: AbortSignal, 
       method: data ? "POST" : "GET",
       headers: {
         Host: `127.0.0.1:${port}`,
+        ...(peer && { "X-Compass-Client": "paseo", Connection: "keep-alive" }),
         ...(data && { "Content-Type": "application/json", "Content-Length": data.length }),
       },
     }, resolve);
