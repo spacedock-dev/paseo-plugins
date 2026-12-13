@@ -58,7 +58,8 @@ vi.mock("react", async (importOriginal) => ({
  */
 const device = vi.hoisted(() => ({
   os: "web",
-  statusBar: 0,
+  /** How much less than the panel's position from the root view's top Android's measureInWindow gives: the status bar while it shows. */
+  windowShift: 0,
   screen: { width: 390, height: 800 },
   listeners: new Map<string, Set<(event: unknown) => void>>(),
   removed: 0,
@@ -89,11 +90,6 @@ vi.mock("react-native", () => ({
     },
   },
   Pressable: "Pressable",
-  StatusBar: {
-    get currentHeight() {
-      return device.statusBar;
-    },
-  },
   Text: "Text",
   View: "View",
 }));
@@ -251,7 +247,7 @@ function attach(tree: El, rowAt: { y: number; height: number }, viewHeight = 400
 beforeEach(() => {
   slots = [];
   device.os = "web";
-  device.statusBar = 0;
+  device.windowShift = 0;
   device.listeners.clear();
   device.removed = 0;
   device.shown = null;
@@ -568,10 +564,16 @@ describe("on a phone the composer sits right above the keyboard", () => {
     for (const listener of device.listeners.get(name) ?? []) listener(event);
     if (frame) settle();
   };
-  /** The panel's frame as measureInWindow gives it: from `y`, `height` high. */
+  /**
+   * The panel at `frame`, from the root view's top (measure's pageY; on an edge-to-edge window, the
+   * screen's top); measureInWindow gives it `device.windowShift` higher.
+   */
   const placePanel = (tree: El, frame: { y: number; height: number }) => {
     (tree.props.ref as { current: unknown }).current = {
-      measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) => done(0, frame.y, 390, frame.height),
+      measure: (done: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void) =>
+        done(0, 0, 390, frame.height, 0, frame.y),
+      measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) =>
+        done(0, frame.y - device.windowShift, 390, frame.height),
     };
   };
   /** The panel's own layout event: the window resized, or the host moved it. */
@@ -586,9 +588,9 @@ describe("on a phone the composer sits right above the keyboard", () => {
   const styleOf = (el: El) => Object.assign({}, ...(el.props.style as object[]));
   const button = (tree: El, label: string) => all(tree).find((el) => named(el, "Button") && el.props.label === label)!;
   /** A fresh panel on `os` with the composer open on Beta; the panel at `frame`. */
-  function openOnBeta(os: "android" | "ios", frame: { y: number; height: number }, statusBar = 0) {
+  function openOnBeta(os: "android" | "ios", frame: { y: number; height: number }, windowShift = 0) {
     device.os = os;
-    device.statusBar = statusBar;
+    device.windowShift = windowShift;
     current = snapshotOf(document, []);
     rowOf(render(true), "Beta").tap();
     const tree = render(true);
@@ -597,7 +599,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
   }
   // Android edge to edge: a 24-high status bar, the panel from 56 to 800 on screen; measureInWindow
   // counts from below the status bar, so it gives 32 to 776. The keyboard covers 500 to 800.
-  const EDGE_PANEL = { y: 32, height: 744 };
+  const EDGE_PANEL = { y: 56, height: 744 };
   const ANDROID_KEYBOARD = { screenY: 500, height: 300 };
 
   describe("Android: opening the composer raises it above the keyboard", () => {
@@ -609,9 +611,38 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(composer(tree)!.props.autoFocus).toBe(true);
     });
 
+    it("edge to edge with the status bar hidden: measureInWindow counts from the screen's top, and the padding is still exactly the cover, no gap", () => {
+      // The phone check of 1e3bcc1: a hidden status bar leaves the visible frame at the screen's top,
+      // while StatusBar.currentHeight still reports the camera cutout; adding it left a band that high.
+      openOnBeta("android", EDGE_PANEL, 0);
+      fire("keyboardDidShow", ANDROID_KEYBOARD);
+      expect(inset(render(true))).toBe(300);
+    });
+
+    it.each([0, 24, 48])(
+      "measureInWindow %i higher than the panel's place on screen (the status bar it leaves out): the padding is the same exact cover",
+      (shift) => {
+        openOnBeta("android", EDGE_PANEL, shift);
+        fire("keyboardDidShow", ANDROID_KEYBOARD);
+        expect(inset(render(true))).toBe(300);
+      },
+    );
+
+    it("a window below the status bar (not edge to edge), resized for the keyboard: no padding", () => {
+      // The root view starts at 24 on screen; the resized panel runs from 56 to 500 on screen, so 32 to
+      // 476 from the root's top, and measureInWindow gives the same.
+      const tree = openOnBeta("android", { y: 32, height: 744 }, 0);
+      layoutPanel(tree);
+      fire("keyboardDidShow", ANDROID_KEYBOARD, false);
+      placePanel(tree, { y: 32, height: 444 });
+      layoutPanel(tree);
+      settle();
+      expect(inset(render(true))).toBe(0);
+    });
+
     it("the show event before the panel was ever measured: the padding comes with the panel's first layout", () => {
       device.os = "android";
-      device.statusBar = 24;
+      device.windowShift = 24;
       current = snapshotOf(document, []);
       rowOf(render(true), "Beta").tap();
       fire("keyboardDidShow", ANDROID_KEYBOARD);
@@ -625,7 +656,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
 
     it("a host bar under the panel: only the part of the panel the keyboard covers counts", () => {
       // The panel ends at 744 on screen, a 56-high host bar below it.
-      openOnBeta("android", { y: 32, height: 688 }, 24);
+      openOnBeta("android", { y: 56, height: 688 }, 24);
       fire("keyboardDidShow", ANDROID_KEYBOARD);
       expect(inset(render(true))).toBe(244);
     });
@@ -638,7 +669,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
       layoutPanel(tree);
       const resized = () => {
         // The window now ends at the keyboard's top: the panel runs from 56 to 500 on screen.
-        placePanel(tree, { y: 32, height: 444 });
+        placePanel(tree, { y: 56, height: 444 });
         layoutPanel(tree);
       };
       if (layoutFirst) resized();
@@ -663,7 +694,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
       expect(inset(render(true))).toBe(0);
       nextFrame();
       expect(inset(render(true))).toBe(0);
-      placePanel(tree, { y: 32, height: 444 });
+      placePanel(tree, { y: 56, height: 444 });
       layoutPanel(tree);
       expect(inset(render(true))).toBe(0);
       settle();
@@ -686,14 +717,14 @@ describe("on a phone the composer sits right above the keyboard", () => {
       layoutPanel(tree);
       fire("keyboardDidShow", ANDROID_KEYBOARD, false);
       // The pan lifts the whole window by the keyboard's height; no layout event comes with it.
-      placePanel(tree, { y: 32 - 300, height: 744 });
+      placePanel(tree, { y: 56 - 300, height: 744 });
       settle();
       expect(inset(render(true))).toBe(0);
     });
 
     it("a panel laid out with the keyboard already up (it never heard the show event) reads the keyboard React Native last announced", () => {
       device.os = "android";
-      device.statusBar = 24;
+      device.windowShift = 24;
       device.shown = { endCoordinates: { screenX: 0, width: 390, ...ANDROID_KEYBOARD } };
       current = snapshotOf(document, []);
       rowOf(render(true), "Beta").tap();
@@ -706,7 +737,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
 
     it("a keyboard raised while no composer is open moves nothing; a composer opened then rises at once", () => {
       device.os = "android";
-      device.statusBar = 24;
+      device.windowShift = 24;
       current = snapshotOf(document, []);
       let tree = render(true);
       placePanel(tree, EDGE_PANEL);
@@ -737,7 +768,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
 
     it("a table passage (row picker, a taller composer) rises the same", () => {
       device.os = "android";
-      device.statusBar = 24;
+      device.windowShift = 24;
       current = snapshotOf("| Region | Owner |\n| --- | --- |\n| West | Lin |\n", []);
       rowOf(render(true), "West").tap();
       const tree = render(true);
@@ -861,7 +892,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
 
     it("Back with a keyboard that was up before the composer opened: the padding drops at once", () => {
       device.os = "android";
-      device.statusBar = 24;
+      device.windowShift = 24;
       current = snapshotOf(document, []);
       let tree = render(true);
       placePanel(tree, EDGE_PANEL);
@@ -961,6 +992,19 @@ describe("on a phone the composer sits right above the keyboard", () => {
   });
 
   describe("iOS: the same, from the events iOS sends", () => {
+    it("measures the panel in its window, as before (iOS's window is the screen)", () => {
+      device.os = "ios";
+      current = snapshotOf(document, []);
+      rowOf(render(true), "Beta").tap();
+      const tree = render(true);
+      // Only measureInWindow: a call to measure would throw.
+      (tree.props.ref as { current: unknown }).current = {
+        measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) => done(0, 0, 390, 766),
+      };
+      fire("keyboardWillShow", { screenY: 466, height: 334 });
+      expect(inset(render(true))).toBe(300);
+    });
+
     it("listens to the will-show, frame-change and will-hide events, which come as the keyboard starts to move", () => {
       openOnBeta("ios", { y: 0, height: 800 });
       expect([...device.listeners.keys()].sort()).toEqual(["keyboardWillChangeFrame", "keyboardWillHide", "keyboardWillShow"]);

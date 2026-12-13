@@ -18,7 +18,6 @@ vi.mock("react-native", () => ({
   Keyboard: { addListener: () => ({ remove: () => {} }), isVisible: () => false, metrics: () => undefined },
   Platform: { OS: "web" },
   Pressable: "Pressable",
-  StatusBar: { currentHeight: 0 },
   Text: "Text",
   View: "View",
 }));

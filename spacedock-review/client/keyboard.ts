@@ -8,13 +8,24 @@
  * The cover is measured, not assumed: the panel's bottom on screen against the keyboard's top, with the
  * panel measured once the window has settled for the keyboard (on Android, the panel's next layout or a
  * short wait with none; on iOS, whose window never resizes, the next frame). When the window itself
- * shrinks for the keyboard (Android's resize mode), or is shifted up by it (pan mode), the panel measured
- * then already ends at the keyboard's top, so the cover is 0 and nothing is added twice. A measure from
- * before the window settled is never used with the keyboard's new top. On the web, the desktop app and wide windows included, nothing listens
- * and nothing changes.
+ * shrinks for the keyboard (Android's resize mode), the panel measured then already ends at the
+ * keyboard's top, so the cover is 0 and nothing is added twice. A measure from before the window settled
+ * is never used with the keyboard's new top. A window shifted up by the keyboard (pan mode) is not seen
+ * from here and would leave a gap. On the web, the desktop app and wide windows included, nothing
+ * listens and nothing changes.
+ *
+ * Where the panel is on screen: on iOS, measureInWindow (the window is the screen). On Android, the
+ * panel's position from the top of React Native's root view (measure's pageY), not measureInWindow:
+ * React Native's Android measureInWindow counts from the top of the window's visible frame, which is
+ * below the status bar while it shows and at the screen's top while it is hidden, and nothing in JS says
+ * which (StatusBar.currentHeight also counts a camera cutout, so it stays non-zero with the bar hidden).
+ * The root view of an edge-to-edge window, the only kind Android 15 and later give an app that targets
+ * them, starts at the screen's top, where the keyboard's screenY counts from. A window that is not edge
+ * to edge starts below the status bar; resized for the keyboard, its cover is 0 either way, but one that
+ * is not resized would come out short by the status bar.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Dimensions, Keyboard, type KeyboardEvent, Platform, StatusBar, type View } from "react-native";
+import { Dimensions, Keyboard, type KeyboardEvent, Platform, type View } from "react-native";
 
 /** The keyboard events that move its top edge, per platform; null where no soft keyboard is tracked. */
 export function keyboardEvents(os: string): { show: string[]; hide: string[] } | null {
@@ -38,23 +49,30 @@ export function keyboardTopOf(event: Pick<KeyboardEvent, "endCoordinates">, scre
 
 /**
  * How far the composer has to rise: the part of the panel the keyboard covers, while the composer is
- * open. `panelBottom` is the panel's bottom as measureInWindow gives it; `windowTop` is what that
- * measure leaves out above it compared with the keyboard's screen position (the status bar on Android,
- * 0 on iOS). Nothing is known, or the composer is closed: 0.
+ * open. `panelBottom` is the panel's bottom on screen, counted from where the keyboard's top is (see
+ * panelBottomOf). Nothing is known, or the composer is closed: 0.
  */
 export function composerInset({
   composing,
   keyboardTop,
   panelBottom,
-  windowTop,
 }: {
   composing: boolean;
   keyboardTop: number | null;
   panelBottom: number | null;
-  windowTop: number;
 }): number {
   if (!composing || keyboardTop === null || panelBottom === null) return 0;
-  return Math.max(0, Math.round(panelBottom + windowTop - keyboardTop));
+  return Math.max(0, Math.round(panelBottom - keyboardTop));
+}
+
+/**
+ * Measures the panel's bottom on screen, as the keyboard's screenY counts: on Android from the root
+ * view's top (measure's pageY; see the file comment for why not measureInWindow), elsewhere from the
+ * window's (measureInWindow).
+ */
+export function panelBottomOf(view: View, os: string, done: (bottom: number) => void) {
+  if (os === "android") view.measure((_x, _y, _width, height, _pageX, pageY) => done(pageY + height));
+  else view.measureInWindow((_x, y, _width, height) => done(y + height));
 }
 
 /**
@@ -101,7 +119,8 @@ export function useComposerInset(composing: boolean) {
 
   const measure = useCallback(() => {
     const under = live.current.settled ? live.current.top : undefined;
-    panelRef.current?.measureInWindow((_x, y, _width, height) => setPanel({ bottom: y + height, under }));
+    const view = panelRef.current;
+    if (view) panelBottomOf(view, Platform.OS, (bottom) => setPanel({ bottom, under }));
   }, []);
   const cancelSettle = useCallback(() => {
     settle.current?.cancel();
@@ -205,7 +224,6 @@ export function useComposerInset(composing: boolean) {
     };
   }, [moveTo, cancelLateHide, cancelOwedHide, cancelSettle]);
 
-  const windowTop = os === "android" ? (StatusBar.currentHeight ?? 0) : 0;
   const up = native && composing && keyboardTop !== null;
   // Until the panel is measured under the keyboard's current top, after the window settled for it, the
   // padding stays as it was: 0 when the keyboard has just come up, the old cover when its height changed.
@@ -213,7 +231,7 @@ export function useComposerInset(composing: boolean) {
   const inset = !up
     ? 0
     : fresh
-      ? composerInset({ composing, keyboardTop, panelBottom: panel.bottom, windowTop })
+      ? composerInset({ composing, keyboardTop, panelBottom: panel.bottom })
       : held.current;
   held.current = inset;
   return { native, up, inset, panelProps: native ? { ref: panelRef, onLayout } : {} };

@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({}));
-const { composerInset, keyboardEvents, keyboardTopOf } = await import("../client/keyboard");
+const { composerInset, keyboardEvents, keyboardTopOf, panelBottomOf } = await import("../client/keyboard");
 
 describe("keyboardEvents", () => {
   it("iOS follows the events sent as the keyboard starts to move; Android the ones sent once it settled", () => {
@@ -44,14 +44,14 @@ describe("keyboardTopOf", () => {
 });
 
 describe("composerInset", () => {
-  const open = { composing: true, keyboardTop: 500, panelBottom: 776, windowTop: 24 };
+  const open = { composing: true, keyboardTop: 500, panelBottom: 800 };
 
-  it("the part of the panel the keyboard covers, the status bar the measure leaves out counted back in", () => {
+  it("the part of the panel the keyboard covers, both on screen", () => {
     expect(composerInset(open)).toBe(300);
   });
 
   it("a window already resized to the keyboard's top: 0, nothing added twice", () => {
-    expect(composerInset({ ...open, panelBottom: 476 })).toBe(0);
+    expect(composerInset({ ...open, panelBottom: 500 })).toBe(0);
   });
 
   it("a panel ending above the keyboard (a tall host bar, or landscape quirks): never negative", () => {
@@ -65,6 +65,32 @@ describe("composerInset", () => {
   });
 
   it("fractional positions round to whole points", () => {
-    expect(composerInset({ composing: true, keyboardTop: 464.4, panelBottom: 766.2, windowTop: 0 })).toBe(302);
+    expect(composerInset({ composing: true, keyboardTop: 464.4, panelBottom: 766.2 })).toBe(302);
+  });
+});
+
+describe("panelBottomOf", () => {
+  // The panel from 56 to 800 on screen; measureInWindow gives it `shift` higher on Android (24 while the
+  // status bar shows, 0 while it is hidden) and as is on iOS.
+  const viewAt = (shift: number) =>
+    ({
+      measure: (done: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void) =>
+        done(0, 0, 390, 744, 0, 56),
+      measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) => done(0, 56 - shift, 390, 744),
+    }) as unknown as Parameters<typeof panelBottomOf>[0];
+  const bottom = (os: string, shift: number) => {
+    let got: number | null = null;
+    panelBottomOf(viewAt(shift), os, (value) => (got = value));
+    return got;
+  };
+
+  it("Android: from the root view's top, whatever measureInWindow leaves out above", () => {
+    expect(bottom("android", 24)).toBe(800);
+    expect(bottom("android", 0)).toBe(800);
+  });
+
+  it("iOS: from the window's top, as measureInWindow gives it", () => {
+    expect(bottom("ios", 0)).toBe(800);
+    expect(bottom("ios", 20)).toBe(780);
   });
 });
