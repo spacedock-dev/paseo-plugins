@@ -289,7 +289,7 @@ describe("a changed document fails the typecheck where the plugin uses what chan
         expect(found).toBeGreaterThan(0);
       },
       file: "server/relay.ts",
-      line: /sentAsTrue\(annotation\.earlierVersion\)/,
+      line: /isEarlierVersion\(annotation\.earlierVersion\)/,
     },
     {
       name: "a listed briefing's shareUrl is retyped",

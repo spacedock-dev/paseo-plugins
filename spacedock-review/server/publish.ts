@@ -10,10 +10,17 @@ import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { REVIEW_ORIGIN } from "../shared/review";
 import { CredentialError, credentialPath, type DeviceCredential, loadCredential } from "./credential";
 import { acquireLockWait, LockBusy, privateDir } from "./lock";
-import { redact, ReviewError, stateDir, stateHome } from "./relay";
+import { ReviewError, stateDir, stateHome } from "./relay";
 import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, isText, readBinding, type Refused, type Reply, type TakenBody } from "./review-api";
 import { isObject } from "./strict-json";
 import { names, PATHS, type ReplyBody, SHARE_PREFIX } from "../shared/review-paths";
+
+/** `text` with every credential in `secrets` replaced, for an upload refusal's reason. */
+function redact(text: string, secrets: ReadonlyArray<string | undefined>): string {
+  let out = text;
+  for (const secret of secrets) if (secret) out = out.split(secret).join("[redacted]");
+  return out;
+}
 
 /** The package limit: Briefing plus artifact bytes. */
 export const MAX_PACKAGE_BYTES = 1024 * 1024;

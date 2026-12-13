@@ -37,14 +37,14 @@ You read and comment as a guest reviewer. The plugin pairs this computer with yo
 
   ![Review, light, narrow](design/v0.2/review-light-narrow.png)
 
-- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified).
+- **Commenting.** Press the speech bubble beside a passage, adjust the quote, write and send. Comments go in as a guest reviewer under the name in "Comment as" (the Room's anonymous name until you change it; self-declared, not verified). On a phone the composer sits right above the keyboard while you type; with the keyboard up a long comment scrolls inside its field, and a composer taller than the room left scrolls as a whole, keeping the field you are typing in in view.
 
   ![Comment, light, narrow](design/v0.2/comment-light-narrow.png)
 
 - **Seeing comments.** Your own comments always. Every reviewer's comments and the owner's decision when this computer's device published the document.
 - **Pairing.** **Pair this computer** on Home, or an agent's `spacedock_review_pair` card, shows a comparison code and opens the pairing page in your browser; you press Pair there. The plugin uses `rr`'s credential file, or creates one in the same place by the service's rules, so `rr` and the plugin are one device.
 - **Publishing.** `/review <file.md>` or a card with a `path` publishes the file, only once this computer is paired, so it shows on your Home. The same file again is the next version of the same link; a revoked or expired link gets a new one; a newer version on the service stops the send, and nothing is overwritten.
-- **Agent card.** An agent calls `spacedock_review_show` with a share link or a Markdown path (published first). A Review card appears under the reply with **Open in panel**, **Open in browser** and **Copy link**.
+- **Agent card.** An agent calls `spacedock_review_show` with a share link or a Markdown path (published first). A Review card appears under the reply with **Open in panel**, **Open in browser**, **Copy link** and **I've responded**. **I've responded** sends the person's own message to the agent that showed the card, naming the review's title, the card's version and the link; it waits in the agent's queue, so a running turn is not cut, and the card instructions tell the agent to read that link first with the `spacedock_review_read` tool, report a newer version than the one named rather than act, act only on a binding decision, and say when the comments may be partial (they came from its own session, or some responses could not be read). Without the tool it reports what `subspace-relay-client feedback <link>` shows, which gives no version, so it acts on a binding decision only after the person confirms; without either, it asks the person to paste or summarize their decision. A failed send shows a toast (the host's own words when the host must be updated) and the button works again; a retry is not delivered twice, even after the card is scrolled away and back. The button keeps its width across its labels, so the row does not reflow. The sent mark is the card's own and resets when the card is drawn again.
 
   ![Card, light, narrow](design/v0.2/card-light-narrow.png)
   ![Card, light, wide](design/v0.2/card-light-wide.png)
@@ -135,3 +135,4 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **2026-12-09** Pairing in the plugin, over Spacedock Review's API, with no `rr pair`: Home's **Pair this computer** and the `spacedock_review_pair` card turn on; deciding stays off. Home counts a service as paired only when its binding says so.
 - **2026-12-09** No `rr` needed: the plugin publishes and revises Markdown files itself, over the API and only once this computer is paired. The same file again is the next version of its link; a revoked or expired link gets a new one. Home lists the plugin's own publishes.
 - **2026-12-11** Images in the Review tab: uploaded PNG and JPEG files are drawn and enlarge on a press, an https image from another site loads only when pressed, and any other image is a labelled box.
+- **2026-12-12** On a phone the comment composer rises above the keyboard instead of being covered by it; the desktop app and wide web are unchanged.

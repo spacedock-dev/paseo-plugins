@@ -12,7 +12,7 @@ import { CredentialError, loadCredential } from "./credential";
 import { readPublishRecords } from "./publish";
 import { isText, readBinding } from "./review-api";
 import { PATHS, type ReplyBody, replyJson, reviewUrl } from "../shared/review-paths";
-import { deviceCredential, errorText, pairedOrigins, request, rrCredentialDir, stateDir } from "./relay";
+import { deviceCredential, pairedOrigins, REDIRECT_REFUSED, request, rrCredentialDir, stateDir } from "./relay";
 
 const openedFile = () => join(stateDir(), "opened.json");
 const OPENED_LIMIT = 50;
@@ -131,6 +131,19 @@ interface DeviceBriefing {
 type BriefingsReply = NonNullable<ReplyBody<"GET", typeof PATHS.briefings, 200>>;
 type ListedBriefing = NonNullable<BriefingsReply["briefings"]>[number];
 
+/** A device listing failure whose text the plugin wrote itself, so Home may show it as it is. */
+class ListError extends Error {}
+
+/**
+ * Home's text for a failed device listing. Only texts the plugin wrote pass; any other failure, such as a
+ * malformed 200 body whose parse error quotes the body (which can echo the credential), is one fixed text.
+ */
+export function listErrorText(origin: string, error: unknown): string {
+  if (error instanceof ListError) return error.message;
+  if (error instanceof Error && error.message === REDIRECT_REFUSED) return REDIRECT_REFUSED;
+  return `Could not list the reviews on ${origin}.`;
+}
+
 async function deviceBriefings(origin: string, paired: readonly string[]): Promise<DeviceBriefing[] | null> {
   const credential = await deviceCredential(origin);
   if (!credential) return null;
@@ -146,7 +159,9 @@ async function deviceBriefings(origin: string, paired: readonly string[]): Promi
     signal: abort.signal,
   }).finally(() => clearTimeout(timer));
   if (!response.ok) {
-    throw new Error(`${origin} answered ${response.status}: ${await errorText(response, [credential.secret])}`);
+    // Only the status is told: the body can echo the device credential.
+    await response.body?.cancel().catch(() => undefined);
+    throw new ListError(`${origin} answered ${response.status}.`);
   }
   const body = await replyJson(response, "GET", PATHS.briefings);
   return (body.briefings ?? [])
@@ -194,7 +209,7 @@ export async function listHome(): Promise<HomeList> {
       try {
         for (const b of (await deviceBriefings(origin, known)) ?? []) listed.set(b.shareUrl, b);
       } catch (error) {
-        errors.push(error instanceof Error ? error.message : String(error));
+        errors.push(listErrorText(origin, error));
       }
     }),
   );

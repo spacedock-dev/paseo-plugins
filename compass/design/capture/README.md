@@ -1,0 +1,45 @@
+# Capture the Compass panel
+
+Use Node 24.2 or newer and npm. From the repository root, install the capture tools once.
+
+```sh
+npm install --prefix compass/design/capture --no-save --no-package-lock @getpaseo/cli@0.21.1 playwright@1.66.0
+compass/design/capture/node_modules/.bin/playwright install chromium
+```
+
+Capture one [example](../states.ts) by name, all 49 examples, or the
+disconnected message that an installed plugin shows.
+
+```sh
+node compass/design/capture/shots.mjs off
+node compass/design/capture/shots.mjs all
+node compass/design/capture/shots.mjs placeholder
+```
+
+Each state produces six PNGs in `compass/design/capture/shots/`. The names
+include the state, theme (dark or light) and size. The example images use the
+approved reference sizes. Desktop and narrow show a 392 or 320 px Explorer
+at 1654 px high. Phone shows the full overlay at 390 × 900. The placeholder
+keeps its 520 and 320 px widths at 950 px high and its 390 × 844 phone view.
+Git ignores the images. A failed capture leaves the previous set in place.
+
+For examples the harness copies the plugin into a temporary folder and
+replaces `client/data.tsx` there with the [example selector](../data.tsx)
+and its data. Each selection remounts the panel to clear local state.
+The placeholder uses the working tree directly.
+
+Each run installs the local plugin in a temporary Paseo home with plugins enabled
+and relay disabled. Paseo and a Node demo board listen on separate loopback ports.
+The harness creates an empty Field Notes project and a Demo workspace there.
+The daemon gets a temporary home directory and a Compass home with one empty
+discovery record. The board answers `GET /api/health`. Add future demo responses
+in [demo.mjs](demo.mjs). Neither panel makes board requests.
+
+Playwright opens the bundled Paseo app in a fresh Chromium context for each size and theme.
+Only the temporary daemon is reachable from the app. It cannot connect to
+localhost port 6767. No real `~/.paseo`, `~/.compass`, board, browser profile or
+session text is used. The harness stops both servers and removes the temporary
+homes when the run finishes.
+
+Run `node --test compass/design/capture/capture.test.mjs` to check the demo board,
+browser routing and filenames without starting Paseo.

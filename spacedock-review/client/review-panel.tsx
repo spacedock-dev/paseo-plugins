@@ -19,13 +19,14 @@ import {
   type ReviewComment,
   type ReviewSnapshot,
 } from "../shared/review";
-import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteIsWholeBlock, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
+import { commentsByBlock, defaultQuote, type DocBlock, plainText, quoteProblem, rowQuote, sentQuote, splitBlocks, tableRows } from "./blocks";
 import { copyShareLink } from "./copy-link";
 import { DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
 import { ImageBlock, ImageZoom, type ShownImage } from "./doc-image";
 import { hasImage } from "./images";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
+import { useComposerInset, useComposerScroll } from "./keyboard";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
@@ -170,7 +171,10 @@ function RowPicker({
   );
 }
 
-/** `hideQuote`: the quote is the whole passage drawn just above the card, so it is not repeated. */
+/**
+ * `hideQuote`: the card sits under its passage in the document view, which shows what it is about,
+ * so its quote is not printed there. The Comments tab, with no passage above, keeps every quote.
+ */
 function CommentCard({ look, comment, hideQuote = false }: { look: Look; comment: ReviewComment; hideQuote?: boolean }) {
   const c = look.theme.colors;
   const role =
@@ -359,6 +363,12 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // comments does not by itself schedule one. The selected row's own layout event (onLayout below) and
   // the ScrollView's also run a reveal.
   useEffect(() => reveal(), [reveal, focus?.key, focus?.composing, openCount]);
+  // On a phone the panel is padded above the keyboard while the composer is open. Opening or closing
+  // the keyboard changes the ScrollView's height, and its layout event reruns the reveal then, with
+  // the height the keyboard leaves (an effect here would still read the old one).
+  const keyboard = useComposerInset(Boolean(selected && focus?.composing));
+  // The composer's own ScrollView keeps the focused field in view as the keyboard shrinks it.
+  const fields = useComposerScroll(keyboard.native, Boolean(selected && focus?.composing));
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);
@@ -490,8 +500,23 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     setFocus(next);
   };
 
+  // On a phone the composer's fields always sit in a ScrollView, so the keyboard coming up changes no
+  // element above the focused field (that would remount it and drop the keyboard), and its buttons take a
+  // tap with the keyboard up. It scrolls the focused field into view (useComposerScroll).
+  const scrollOnPhone = (content: ReactNode) =>
+    keyboard.native ? (
+      <ScrollView {...fields.scrollProps} style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+        {content}
+      </ScrollView>
+    ) : (
+      content
+    );
+
   return (
-    <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+    <View
+      {...keyboard.panelProps}
+      style={{ flex: 1, backgroundColor: c.surface0, ...(keyboard.inset > 0 ? { paddingBottom: keyboard.inset } : {}) }}
+    >
       <Toolbar
         look={look}
         crumb="Reviews"
@@ -589,12 +614,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                       {on.length > 0 ? (
                         <View style={{ gap: SPACE.md, marginTop: SPACE.sm, marginBottom: SPACE.md }}>
                           {on.map((cm, i) => (
-                            <CommentCard
-                              key={cm.id ?? i}
-                              look={look}
-                              comment={cm}
-                              hideQuote={quoteIsWholeBlock(block, cm.quote)}
-                            />
+                            <CommentCard key={cm.id ?? i} look={look} comment={cm} hideQuote />
                           ))}
                         </View>
                       ) : null}
@@ -649,55 +669,74 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
             borderTopColor: c.border,
             backgroundColor: c.surface1,
             paddingVertical: SPACE.lg,
+            // With the keyboard up, a composer taller than the room above it shrinks to that room (the
+            // reading view above gives way first) and its fields scroll inside.
+            ...(keyboard.up ? { flexShrink: 1 } : {}),
           }}
         >
-          <View style={[column, { gap: SPACE.md }]}>
-            {selected.kind === "table" ? (
-              <RowPicker look={look} rows={tableRows(selected)} value={row} onChange={(i) => pickRow(selected, i)} />
-            ) : null}
-            <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
-            <TextInput
-              style={[inputStyle(look), { maxHeight: 160 }]}
-              value={quote}
-              onChangeText={setQuote}
-              multiline
-            />
-            {quoteTooLong ? (
-              <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{QUOTE_TOO_LONG}</Text>
-            ) : notPlaced ? (
-              <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
-            ) : null}
-            <TextInput
-              style={[inputStyle(look), { minHeight: 84 }]}
-              value={body}
-              onChangeText={setBody}
-              placeholder="Your comment"
-              placeholderTextColor={c.foregroundMuted}
-              multiline
-              autoFocus
-            />
-            {comment.isError ? (
-              <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{comment.error.message}</Text>
-            ) : null}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
-              <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>as</Text>
+          {scrollOnPhone(
+            <View style={[column, { gap: SPACE.md }]}>
+              {selected.kind === "table" ? (
+                <RowPicker
+                  look={look}
+                  rows={tableRows(selected)}
+                  value={row}
+                  onChange={(i) => pickRow(selected, i)}
+                />
+              ) : null}
+              <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
               <TextInput
-                style={[inputStyle(look), { flex: 1, minWidth: 100, paddingVertical: 7 }]}
-                value={name ?? snapshot.reviewerName}
-                onChangeText={setName}
-                accessibilityLabel="Comment as"
+                {...fields.focusProps("quote")}
+                {...fields.layoutProps("quote")}
+                style={[inputStyle(look), { maxHeight: 160 }]}
+                value={quote}
+                onChangeText={setQuote}
+                multiline
               />
-              <Button look={look} label="Cancel" onPress={() => setFocus(null)} />
-              <Button
-                look={look}
-                label={comment.isPending ? "Sending…" : "Send"}
-                icon="Send"
-                primary
-                disabled={comment.isPending || !body.trim() || isBlankQuote(sentQuote(selected, quote)) || quoteTooLong}
-                onPress={() => comment.mutate({ key: selected.key, quote: sentQuote(selected, quote) })}
+              {quoteTooLong ? (
+                <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{QUOTE_TOO_LONG}</Text>
+              ) : notPlaced ? (
+                <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
+              ) : null}
+              <TextInput
+                {...fields.focusProps("body")}
+                {...fields.layoutProps("body")}
+                // With a phone's keyboard up a long comment scrolls inside the field, so the composer keeps
+                // its place above the keyboard; without one (and on the web) the field grows as before.
+                style={[inputStyle(look), keyboard.up ? { minHeight: 84, maxHeight: 160 } : { minHeight: 84 }]}
+                value={body}
+                onChangeText={setBody}
+                placeholder="Your comment"
+                placeholderTextColor={c.foregroundMuted}
+                multiline
+                autoFocus
               />
+              {comment.isError ? (
+                <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{comment.error.message}</Text>
+              ) : null}
+              <View {...fields.layoutProps("as")} style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+                <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>as</Text>
+                <TextInput
+                  {...fields.focusProps("as")}
+                  style={[inputStyle(look), { flex: 1, minWidth: 100, paddingVertical: 7 }]}
+                  value={name ?? snapshot.reviewerName}
+                  onChangeText={setName}
+                  accessibilityLabel="Comment as"
+                />
+                <Button look={look} label="Cancel" onPress={() => setFocus(null)} />
+                <Button
+                  look={look}
+                  label={comment.isPending ? "Sending…" : "Send"}
+                  icon="Send"
+                  primary
+                  disabled={
+                    comment.isPending || !body.trim() || isBlankQuote(sentQuote(selected, quote)) || quoteTooLong
+                  }
+                  onPress={() => comment.mutate({ key: selected.key, quote: sentQuote(selected, quote) })}
+                />
+              </View>
             </View>
-          </View>
+          )}
         </View>
       ) : (
         <View

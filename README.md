@@ -5,6 +5,7 @@ Spacedock plugins for [Paseo](https://paseo.sh).
 | Plugin | Folder | What it does |
 | --- | --- | --- |
 | Spacedock Review | [`spacedock-review/`](spacedock-review/) | Read and comment on a Spacedock Review document in a Paseo side panel. Agents show a review card with the `spacedock_review_show` tool. |
+| Compass | [`compass/`](compass/) | Open the Compass panel in Explorer. It currently shows a disconnected message. |
 
 ## Install
 

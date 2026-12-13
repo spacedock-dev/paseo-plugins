@@ -4,3 +4,4 @@ node_modules/
 coverage/
 .runs/
 __pycache__/
+.claude/worktrees/
