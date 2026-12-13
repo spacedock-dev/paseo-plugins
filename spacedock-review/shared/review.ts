@@ -213,6 +213,17 @@ export const openReviewRpc = defineRpc({
   output: reviewSnapshot,
 });
 
+/**
+ * What the panel was last shown for a link, read from this computer's own store with no request to
+ * Review. `snapshot` is null when nothing usable is stored (never opened, another account, a corrupt or
+ * refused entry); `cached` is true exactly when a snapshot is returned, so the panel can tell it from a fresh read.
+ */
+export const cachedReviewRpc = defineRpc({
+  name: "review.cached",
+  input: z.object({ shareUrl: z.string() }),
+  output: z.object({ cached: z.boolean(), snapshot: reviewSnapshot.nullable() }),
+});
+
 /** The longest quote Review takes, in UTF-16 units as Review counts them. */
 export const MAX_QUOTE_LENGTH = 4000;
 /**

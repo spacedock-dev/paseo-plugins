@@ -6,7 +6,8 @@ import { pairSessions } from "./server/pair";
 import { flushPairCards, pairTool } from "./server/pair-tool";
 import { publishMarkdown } from "./server/publish";
 import { watchOrigins } from "./server/origins";
-import { COMMENT_LEAD, failureText, openReview, pairedOrigins, postComment } from "./server/relay";
+import { COMMENT_LEAD, countsNow, failureText, openReview, pairedOrigins, postComment, ReviewError } from "./server/relay";
+import { beginRead, clearSnapshot, readSnapshot, storeSnapshot } from "./server/snapshot-cache";
 import {
   pairAgainRpc,
   pairCancelRpc,
@@ -15,7 +16,7 @@ import {
   pairStartRpc,
   pairWatchSubscription,
 } from "./shared/pair";
-import { commentRpc, homeRpc, openReviewRpc, originsRpc, originsSubscription, publishRpc, REVIEW_ORIGIN } from "./shared/review";
+import { cachedReviewRpc, commentRpc, homeRpc, openReviewRpc, originsRpc, originsSubscription, publishRpc, REVIEW_ORIGIN } from "./shared/review";
 
 /**
  * `work`, or on failure an Error whose message is only failureText: the panel shows that message, so no
@@ -32,10 +33,27 @@ async function shown<T>(work: () => Promise<T>, lead: string): Promise<T> {
 export default function contribute(server: PluginServerContext) {
   server.handle(openReviewRpc, async ({ shareUrl }) => {
     // Opening fails with the same fixed texts spacedock_review_read gives.
-    const snapshot = await shown(() => openReview(shareUrl), READ_LEAD);
+    const began = beginRead();
+    const snapshot = await shown(
+      () =>
+        openReview(shareUrl).catch(async (error: unknown) => {
+          // A refusal that cannot pass (expired, withdrawn, closed, not found) ends the stored copy too.
+          if (error instanceof ReviewError && error.refusal?.stop) await clearSnapshot(shareUrl.trim().replace(/#.*$/, ""));
+          throw error;
+        }),
+      READ_LEAD,
+    );
+    await storeSnapshot(snapshot, began).catch(() => {});
     // Home lists reviews opened here; failing to remember one must not fail the open.
     await recordOpened(snapshot).catch(() => {});
     return snapshot;
+  });
+  // What the panel was last shown, with no request to Review; a miss for anything not usable by whoever holds
+  // the credentials now. The read tool never goes through here: it always reads fresh.
+  server.handle(cachedReviewRpc, async ({ shareUrl }) => {
+    const link = shareUrl.trim().replace(/#.*$/, "");
+    const snapshot = (await countsNow(link)) ? await readSnapshot(link).catch(() => null) : null;
+    return { cached: snapshot !== null, snapshot };
   });
   server.handle(homeRpc, () => listHome());
   server.handle(originsRpc, async () => ({ paired: await pairedOrigins() }));

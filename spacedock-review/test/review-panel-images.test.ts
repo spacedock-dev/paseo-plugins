@@ -29,7 +29,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: <T,>(_subscribe: unknown, getSnapshot: () => T) => getSnapshot(),
 }));
 const getSize = vi.fn<(uri: string, ok: (width: number, height: number) => void, fail: () => void) => void>();
-vi.mock("react-native", () => ({ Image: Object.assign(() => null, { getSize }), Platform: { OS: "web" }, Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) }, Image: Object.assign(() => null, { getSize }), Platform: { OS: "web" }, Pressable: "Pressable", Text: "Text", View: "View" }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   copyText: vi.fn(),
   Icon: "Icon",

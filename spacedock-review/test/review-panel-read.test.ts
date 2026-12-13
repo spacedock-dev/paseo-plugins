@@ -14,6 +14,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: <T>(_subscribe: unknown, getSnapshot: () => T) => getSnapshot(),
 }));
 vi.mock("react-native", () => ({
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
   Dimensions: { get: () => ({ width: 390, height: 800 }) },
   Keyboard: { addListener: () => ({ remove: () => {} }), isVisible: () => false, metrics: () => undefined },
   Platform: { OS: "web" },

@@ -71,6 +71,7 @@ const device = vi.hoisted(() => ({
   frames: [] as ((time: number) => void)[],
 }));
 vi.mock("react-native", () => ({
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
   Keyboard: {
     addListener: (name: string, listener: (event: unknown) => void) => {
       const named = device.listeners.get(name) ?? new Set();
@@ -138,6 +139,8 @@ const { MAX_QUOTE_LENGTH, QUOTE_TOO_LONG } = await import("../shared/review");
 
 const theme = { colors: new Proxy({}, { get: () => "#000000" }) };
 
+/** Each read has its own fetch time, as a real reload does. */
+let reads = 0;
 function snapshotOf(document: string, comments: Partial<ReviewComment>[]): ReviewSnapshot {
   return {
     shareUrl: SHARE_URL,
@@ -166,7 +169,7 @@ function snapshotOf(document: string, comments: Partial<ReviewComment>[]): Revie
       ...cm,
     })),
     decision: null,
-    fetchedAt: "2026-01-01T00:00:00Z",
+    fetchedAt: new Date(Date.UTC(2026, 0, 1) + (reads += 1) * 1000).toISOString(),
   };
 }
 
@@ -1349,5 +1352,35 @@ describe("the document view never prints a comment's quote; the Comments tab kee
       ["   "],
       [],
     ]);
+  });
+});
+
+describe("a new version while the panel is open", () => {
+  const notice = (tree: El) => all(tree).find((el) => named(el, "NoticeBar"));
+  const v2 = (document: string): ReviewSnapshot => ({ ...snapshotOf(document, []), version: 2, briefingId: "brf_demo_2" });
+
+  it("with nothing unsent it swaps in at once and says it updated", () => {
+    current = snapshotOf("Alpha is here.\n\nBeta is here.\n", []);
+    render();
+    current = v2("Alpha is here.\n\nBeta changed.\n");
+    const tree = render();
+    expect(rowOf(tree, "Beta changed.")).toBeDefined();
+    expect(notice(tree)?.props.text).toBe("Updated to v2");
+  });
+
+  it("with an unsent comment it keeps the version and the draft, and swaps in when pressed", () => {
+    current = snapshotOf("Alpha is here.\n\nBeta is here.\n", []);
+    rowOf(render(), "Beta").tap();
+    type(render(), "draft on beta");
+    current = v2("Alpha is here.\n\nBeta is here.\n\nGamma is new.\n");
+    const held = render();
+    expect(() => rowOf(held, "Gamma")).toThrow();
+    expect(composer(held)!.props.value).toBe("draft on beta");
+    expect(notice(held)?.props.text).toBe("v2 available");
+    (notice(held)!.props.onAction as () => void)();
+    const swapped = render();
+    expect(rowOf(swapped, "Gamma")).toBeDefined();
+    expect(composer(swapped)!.props.value).toBe("draft on beta");
+    expect(notice(swapped)).toBeUndefined();
   });
 });
