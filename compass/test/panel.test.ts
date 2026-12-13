@@ -468,6 +468,22 @@ it("The reader cannot inherit a late press or an editor from another focused age
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
+it("The reader sees which message a clipped draft came from", async () => {
+  render();
+  const p = sample(2);
+  for (const [name, words] of [
+    ["first-prompt", "Drafted from part of your first message"],
+    ["latest-prompt", "Drafted from part of your latest message"],
+    ["session-goal", "Drafted from part of the session goal"],
+    ["sent-prompt", "Drafted from part of the session"],
+  ] as const) {
+    p.draft = { ...sample(2).draft!, source: name, cut: true };
+    emit(p);
+    expect(text()).toContain(words);
+    expect(text()).not.toMatch(name === "session-goal" ? /part of your/ : /part of the session goal/);
+  }
+});
+
 it("The reader sees the board's step for an empty goal, a clipped draft and unavailable history", async () => {
   render();
   const p = sample(2);
