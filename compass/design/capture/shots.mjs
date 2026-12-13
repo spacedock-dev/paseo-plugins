@@ -1,4 +1,4 @@
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,7 @@ import { chromium } from "playwright";
 import { openApp, openPanel } from "./app.mjs";
 import { states } from "../states.ts";
 import { stagePlugin, withDaemon } from "./daemon.mjs";
+import { checkOutput, publish } from "./publish.mjs";
 
 const sizes = [
   { size: "desktop", width: 1500, height: 950 },
@@ -22,23 +23,6 @@ export function captures(state) {
     ...viewport, theme, state: id, file: `${id}-${theme}-${viewport.size}.png`,
     ...(id === "placeholder" ? {} : { height: viewport.size === "phone" ? 900 : 1654, desktopWidth: 392 }),
   }))));
-}
-
-function publish(shots, work, out) {
-  mkdirSync(out, { recursive: true });
-  if (!lstatSync(out).isDirectory()) throw new Error(`Unsafe output directory: ${out}`);
-  // Validate the entire set before replacing anything. Rename never follows a file link.
-  const stage = mkdtempSync(join(out, ".stage-"));
-  try {
-    for (const { file } of shots) {
-      const target = lstatSync(join(out, file), { throwIfNoEntry: false });
-      if (target && !target.isFile()) throw new Error(`Unsafe output file: ${file}`);
-      copyFileSync(join(work, file), join(stage, file));
-    }
-    for (const { file } of shots) renameSync(join(stage, file), join(out, file));
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
-  }
 }
 
 async function showExample(page, id) {
@@ -61,8 +45,10 @@ async function showExample(page, id) {
 
 async function main(state) {
   const shots = captures(state);
-  const work = mkdtempSync(join(tmpdir(), "compass-capture-"));
+  const files = shots.map(({ file }) => file);
   const out = fileURLToPath(new URL("./shots", import.meta.url));
+  checkOutput(out, files);
+  const work = mkdtempSync(join(tmpdir(), "compass-capture-"));
   const controller = new globalThis.AbortController();
   const { signal } = controller;
   const interrupt = () => controller.abort();
@@ -98,7 +84,7 @@ async function main(state) {
       }
     }, source);
     signal.throwIfAborted();
-    publish(shots, work, out);
+    publish(files, work, out);
     console.log("Saved", shots.length, "images in", out);
   } finally {
     process.off("SIGINT", interrupt);

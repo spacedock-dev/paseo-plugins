@@ -15,6 +15,11 @@ they can start or cancel a progress check, save a goal and register a Steer back
 correction for copying or insertion. A progress check can use your AI allowance.
 The server never sends a message to your agent.
 
+A badge on each workspace row in the sidebar shows the worst stored progress
+check among the workspace's sessions: Off course, Out of date or On track.
+The app reads stored checks every 30 seconds while a row is shown. The
+badge never starts a check.
+
 The server finds Compass by file names and ages in the daemon's Compass home.
 It never opens the state files. It contacts only 127.0.0.1. Run Compass on
 the same machine as the Paseo daemon.

@@ -22,6 +22,8 @@ approved reference sizes. Desktop and narrow show a 392 or 320 px Explorer
 at 1654 px high. Phone shows the full overlay at 390 × 900. The placeholder
 keeps its 520 and 320 px widths at 950 px high and its 390 × 844 phone view.
 Git ignores the images. A failed capture leaves the previous set in place.
+If the output folder is a link or a file, or an image name is taken by a link
+or folder, the command stops before it starts Paseo and writes nothing.
 
 For examples the harness copies the plugin into a temporary folder and
 replaces `client/data.tsx` there with the [example selector](../data.tsx)
@@ -43,3 +45,17 @@ homes when the run finishes.
 
 Run `node --test compass/design/capture/capture.test.mjs` to check the demo board,
 browser routing and filenames without starting Paseo.
+
+## Capture the workspace badge
+
+```sh
+node compass/design/capture/badge.mjs
+```
+
+This saves `badge-dark.png` and `badge-light.png` in the same folder, with the
+same checks and the same all-or-nothing replacement. The run
+creates four demo workspaces in the temporary Paseo home. Its capture copy
+replaces the client entry with one that gives the shipped badge demo answers
+in the shape of the pinned board answer. Expect Off course on
+checkout-redesign, On track on search-filters, Out of date on invoice-retries
+and no badge on docs-refresh or Demo. No agent or session starts.

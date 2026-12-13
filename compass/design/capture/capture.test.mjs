@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -114,15 +114,16 @@ function fixture(t, mode) {
   for (const dir of [out, tmp, join(modules, ".bin"), join(modules, "playwright")]) {
     mkdirSync(dir, { recursive: true });
   }
-  for (const folder of ["client", "server", "assets"]) mkdirSync(join(dir, folder));
+  for (const folder of ["client", "server", "shared", "assets", "test/fixtures"]) mkdirSync(join(dir, folder), { recursive: true });
   for (const file of ["index.client.tsx", "index.server.ts", "paseo-plugin.json", "package.json", "client/data.tsx"]) {
     writeFileSync(join(dir, file), file.endsWith(".json") ? "{}" : "original");
   }
   writeFileSync(join(dir, "design/states.ts"), "export const states = { checking: {} };");
   writeFileSync(join(dir, "design/data.tsx"), "selector");
+  writeFileSync(join(dir, "test/fixtures/paseo-session-v1.json"), JSON.stringify([{}, {}, {}, { body: { checks: [{ session: "s", sid: "x" }] } }]));
   copyFileSync(join(import.meta.dirname, "app.mjs"), join(root, "real-app.mjs"));
-  for (const name of ["daemon.mjs", "demo.mjs", "shots.mjs"]) {
-    copyFileSync(join(import.meta.dirname, name), join(root, name));
+  for (const name of readdirSync(import.meta.dirname)) {
+    if (name.endsWith(".mjs") && name !== "app.mjs" && !name.endsWith(".test.mjs")) copyFileSync(join(import.meta.dirname, name), join(root, name));
   }
   writeFileSync(join(modules, ".bin/paseo"), `#!/bin/sh
 echo "$*" >> "$0.log"
@@ -132,7 +133,7 @@ case "$*" in
   *) exit 9 ;;
 esac
 case "$*" in
-  "workspace create "*) if test "${mode}" = setup; then kill -INT "$PPID"; fi ;;
+  "workspace create "*) echo '{"workspaceId":"sample"}'; if test "${mode}" = setup; then kill -INT "$PPID"; fi ;;
   "daemon stop "*) if test "${mode}" = render; then exit 1; fi ;;
 esac
 `, { mode: 0o755 });
@@ -154,15 +155,19 @@ esac
     };
     export async function openApp() {
       let selected;
-      return {
+      const page = {
         getByTestId(id) {
           if (id === "example-picker") return { fill(value) { selected = value; }, blur() {} };
           if (id === "example-" + selected) return { waitFor() {} };
           throw Error("Unexpected selection " + id);
         },
+        // The badge capture's consent and row lookups.
+        getByRole: () => page, getByLabel: () => page, filter: () => page, first: () => page,
+        click() {}, waitFor() {}, waitForTimeout() {}, mouse: { move() {} },
         screenshot: ({ path, clip }) => writeFileSync(path, JSON.stringify({ selected, clip })),
         context: () => ({ close() {} }),
       };
+      return page;
     }
     export async function openPanel(page, shot) {
       if ("${mode}" === "render") throw Error("render failure");
@@ -170,10 +175,13 @@ esac
       return panelClip(shot, { desktop: shot.desktopWidth ?? 520, narrow: 320, phone: 390 }[shot.size]);
     }
   `);
-  const run = (id = "placeholder") => spawnSync(process.execPath, ["shots.mjs", id], {
+  const spawn = (...args) => spawnSync(process.execPath, args, {
     cwd: root, env: { PATH: process.env.PATH, TMPDIR: tmp }, encoding: "utf8", timeout: 2500,
   });
-  return { dir, root, out, tmp, run, log: () => readFileSync(join(modules, ".bin/paseo.log"), "utf8") };
+  const run = (id = "placeholder") => spawn("shots.mjs", id);
+  const runBadge = () => spawn("badge.mjs");
+  const log = join(modules, ".bin/paseo.log");
+  return { dir, root, out, tmp, run, runBadge, log: () => readFileSync(log, "utf8"), started: () => existsSync(log) };
 }
 
 for (const mode of ["setup", "browser", "render"]) {
@@ -195,27 +203,63 @@ for (const mode of ["setup", "browser", "render"]) {
   });
 }
 
-for (const mode of ["directory link", "file link", "blocked second file"]) {
-  test(`The reader keeps the previous set and outside files with a ${mode}`, (t) => {
-    const { root, out, run } = fixture(t, mode);
-    const outside = join(root, "outside");
-    mkdirSync(outside);
-    const first = "placeholder-dark-desktop.png";
-    const second = "placeholder-dark-narrow.png";
-    writeFileSync(join(outside, second), "original");
-    if (mode === "directory link") {
-      rmSync(out, { recursive: true });
-      symlinkSync(outside, out);
-    } else if (mode === "file link") {
-      symlinkSync(join(outside, second), join(out, second));
-    } else mkdirSync(join(out, second));
-    writeFileSync(join(out, first), "previous");
-    const result = run();
-    assert.match(result.stderr, /Unsafe output/);
-    assert.equal(readFileSync(join(out, first), "utf8"), "previous");
-    assert.equal(readFileSync(join(outside, second), "utf8"), "original");
-  });
+const commands = {
+  panel: { files: ["placeholder-dark-desktop.png", "placeholder-dark-narrow.png"], run: (f) => f.run() },
+  badge: { files: ["badge-dark.png", "badge-light.png"], run: (f) => f.runBadge() },
+};
+for (const [command, { files: [first, second], run }] of Object.entries(commands)) {
+  for (const mode of ["directory link", "file link", "blocked second file", "file in place of the folder"]) {
+    test(`The reader keeps the previous set and outside files when the ${command} capture meets a ${mode}`, (t) => {
+      const capture = fixture(t, mode);
+      const { root, out } = capture;
+      const outside = join(root, "outside");
+      mkdirSync(outside);
+      writeFileSync(join(outside, second), "original");
+      if (mode === "directory link") {
+        rmSync(out, { recursive: true });
+        symlinkSync(outside, out);
+      } else if (mode === "file link") {
+        symlinkSync(join(outside, second), join(out, second));
+      } else if (mode === "blocked second file") mkdirSync(join(out, second));
+      const previous = mode === "file in place of the folder" ? out : join(out, first);
+      if (previous === out) rmSync(out, { recursive: true });
+      writeFileSync(previous, "previous");
+      const before = readdirSync(outside);
+      const result = run(capture);
+      assert.match(result.stderr, /Unsafe output/);
+      assert.equal(result.status, 1);
+      assert.equal(readFileSync(previous, "utf8"), "previous");
+      assert.deepEqual(readdirSync(outside), before);
+      assert.equal(readFileSync(join(outside, second), "utf8"), "original");
+      // The refusal comes before the daemon starts, so nothing else is written either.
+      assert.equal(capture.started(), false);
+    });
+  }
 }
+
+test("The reader gets both badge images and no leftover staging folder", (t) => {
+  const capture = fixture(t, "badge");
+  writeFileSync(join(capture.out, "badge-dark.png"), "previous");
+  const result = capture.runBadge();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(capture.out), ["badge-dark.png", "badge-light.png"]);
+  for (const file of readdirSync(capture.out)) {
+    assert.deepEqual(JSON.parse(readFileSync(join(capture.out, file), "utf8")), { clip: { x: 0, y: 0, width: 320, height: 900 } });
+  }
+  assert.deepEqual(readdirSync(capture.tmp), []);
+});
+
+test("The reader keeps the previous badge images when the badge capture refuses a linked asset", (t) => {
+  const capture = fixture(t, "links");
+  symlinkSync(join(capture.dir, "package.json"), join(capture.dir, "assets/link"));
+  writeFileSync(join(capture.out, "badge-dark.png"), "previous");
+  const result = capture.runBadge();
+  assert.match(result.stderr, /Refusing linked plugin path/);
+  assert.equal(result.status, 1);
+  assert.equal(readFileSync(join(capture.out, "badge-dark.png"), "utf8"), "previous");
+  assert.equal(capture.started(), false);
+  assert.deepEqual(readdirSync(capture.tmp), []);
+});
 
 test("The reader's default daemon stays untouched even if the OS selects port 6767", (t) => {
   const { run, tmp } = fixture(t, "reserved");
@@ -242,9 +286,15 @@ test("The reader sees synthetic sessions only in the temporary plugin copy", asy
   t.after(() => rmSync(work, { recursive: true }));
   const copy = stagePlugin(work);
   assert.equal(copy, join(work, "compass"));
-  assert.match(readFileSync(join(copy, "client/data.tsx"), "utf8"), /states/);
+  const design = join(import.meta.dirname, "..");
+  const client = join(import.meta.dirname, "../../client");
+  assert.equal(readFileSync(join(copy, "client/data.tsx"), "utf8"), readFileSync(join(design, "data.tsx"), "utf8"));
   assert.match(readFileSync(join(copy, "client/states.ts"), "utf8"), /Build the address form/);
-  assert.match(readFileSync(join(import.meta.dirname, "../../client/data.tsx"), "utf8"), /Compass is not connected yet/);
+  // The real plugin keeps its live panel and never gains the synthetic sessions.
+  const live = readFileSync(join(client, "data.tsx"), "utf8");
+  assert.match(live, /useSubscription/);
+  assert.doesNotMatch(live, /from "\.\/states"|Build the address form/);
+  assert.equal(existsSync(join(client, "states.ts")), false);
 });
 
 test("The reader sees a 392 pixel Explorer for the approved desktop panel", async () => {

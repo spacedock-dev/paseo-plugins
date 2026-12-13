@@ -100,7 +100,9 @@ function ready() {
 it("The reader opens one themed Explorer panel and gets guidance before focusing an agent", () => {
   const remove = vi.fn();
   const addWorkspacePanel = vi.fn().mockReturnValue(remove);
-  const cleanup = contribute({ addWorkspacePanel } as unknown as PluginClientContext);
+  const removeBadge = vi.fn();
+  const addWorkspaceRowBadgeItem = vi.fn().mockReturnValue(removeBadge);
+  const cleanup = contribute({ addWorkspacePanel, addWorkspaceRowBadgeItem } as unknown as PluginClientContext);
   expect(addWorkspacePanel).toHaveBeenCalledOnce();
   expect(addWorkspacePanel.mock.calls[0][0]).toMatchObject({ title: "Compass", locations: ["explorer"], Component: CompassPanel });
   focus = "file";
@@ -108,7 +110,9 @@ it("The reader opens one themed Explorer panel and gets guidance before focusing
   expect(text()).toContain("Open an agent");
   expect(view.root.find(n => String(n.type) === "Text" && n.props.children === text()).props.style.color).toBe("ink");
   expect(subscriptions).not.toHaveBeenCalled();
-  expect(cleanup).toBe(remove);
+  cleanup();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(removeBadge).toHaveBeenCalledOnce();
 });
 
 it("The reader follows focus immediately, keeps the agent over a file and stops watching hidden tabs", () => {
