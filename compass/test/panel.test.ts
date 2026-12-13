@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import contribute from "../index.client";
 import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
-import type { Panel } from "../shared/compass";
+import { type Panel, panel as panelSchema } from "../shared/compass";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
 const sample = (index = 1): Panel => structuredClone(examples[index].body);
@@ -171,9 +171,22 @@ it("The reader sees Unavailable for each field omitted by an older board", () =>
   expect(text()).toContain("Running for Unavailable Files changed 4");
 });
 
+it("The reader sees Unavailable, not zero, when a decoded older board omits both fields", () => {
+  const older: Record<string, unknown> = { ...ready() };
+  delete older.running_for_seconds;
+  delete older.files_changed;
+  const decoded = panelSchema.parse(older);
+  expect(decoded.running_for_seconds).toBeUndefined();
+  expect(decoded.files_changed).toBeUndefined();
+  render();
+  emit(decoded);
+  expect(text()).toContain("Running for Unavailable Files changed Unavailable");
+});
+
 it.each([
   [0, "under 1 min"], [59, "under 1 min"], [60, "1 min"], [779, "12 min"],
   [3599, "59 min"], [3600, "1 h"], [3659, "1 h"], [3900, "1 h 5 min"],
+  [7199, "1 h 59 min"], [7501, "2 h 5 min"],
 ])("The reader sees %i seconds as %s when the file count is withheld", (seconds, duration) => {
   render();
   emit({ ...ready(), running_for_seconds: seconds, files_changed: null });
@@ -587,6 +600,19 @@ it.each(["saved", "empty"])("The reader sees the Claude Code binding note only i
   expect(text()).not.toContain(note);
   await press("Show technical details");
   expect(text()).toContain(`Goal ${note}`);
+});
+
+it("The reader sees a Claude Code draft's binding note only in technical details", async () => {
+  render();
+  const p = sample(2);
+  const note = sample().session.annotation_binding_why!;
+  p.session = { ...p.session, harness: "claude", sid: sample().session.sid, annotation_binding_why: note };
+  emit(p);
+  expect(text()).toContain("Checking saves this draft");
+  expect(text()).not.toMatch(/same short ID|Check that the goal belongs to this session/);
+  expect(text()).not.toContain(note);
+  await press("Show technical details");
+  expect(text()).toContain(note);
 });
 
 it("The reader cannot cancel a cancelling job twice when there is no goal", () => {
