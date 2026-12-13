@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { link, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -35,6 +35,8 @@ let snapshot: Extract<PanelEvent, { state: "panel" }>;
 let fake: Awaited<ReturnType<typeof board>>;
 let correction: object, registered: object;
 let visible: boolean;
+let focused: string | undefined;
+const watchStarted = vi.fn();
 const pending: Promise<unknown>[] = [];
 type Contract = { name: string; input: ZodType; output: ZodType };
 const rpc = new Map<string, (input: object) => Promise<unknown>>();
@@ -47,9 +49,10 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: "Icon", ProviderIcon: "ProviderIcon", copyText: (text: string) => clipboard(text), useToast: () => toast,
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
-  useWorkspaceLayout: () => ({ focused: undefined, visible }),
+  useWorkspaceLayout: () => ({ focused, visible }),
   useAgent: () => ({ title: "Demo", provider: panel.session.harness, status: "idle" }),
   useSubscription: (_contract: unknown, _input: object, receive: typeof push) => {
+    useEffect(() => { watchStarted(); }, []);
     push = receive;
     return { status: "live" };
   },
@@ -68,11 +71,14 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
   visible = true;
+  focused = undefined;
   clipboard.mockResolvedValue(undefined);
   composers.mockReturnValue([composer]);
   composer.focus.mockResolvedValue(undefined);
   refetch.mockResolvedValue(tail());
-  agentRef.mockReturnValue({ timeline: { refetch }, send });
+  agentRef.mockImplementation(id => ({
+    timeline: { refetch: id === target.agentId ? refetch : async () => ({ ...tail(), agentId: id }) }, send,
+  }));
   host = { agents: { ref: agentRef } };
   correction = { ok: true, starter, parts: ["Keep", { entry: "private" }, " the API."], copy_receipt: receipt };
   registered = { ok: true, registered: true };
@@ -126,9 +132,10 @@ async function display(compact = false) {
   if (visible) act(() => push(snapshot));
   await settle();
 }
-async function open(provider = "claude", compact = false, departure = true) {
+async function open(provider = "claude", compact = false, departure = true, undated = false) {
   panel = structuredClone(examples[provider === "claude" ? 1 : 11].body);
   panel.reading_job = null;
+  if (undated) panel.checked_at = null;
   panel.drift_view.stale = null;
   if (departure) {
     panel.drift_view.pill = { source: "analysis", level: "high", so_far: false };
@@ -158,6 +165,8 @@ for (const provider of ["claude", "codex"]) {
   for (const label of ["Put in composer", "Copy"]) {
     it(`The reader can use ${label} once per press for ${provider} over a file tab`, async () => {
       const compact = provider === "codex";
+      const register = vi.fn(rpc.get("register")!);
+      rpc.set("register", register);
       await open(provider, compact);
       act(() => push(snapshot));
       await settle();
@@ -174,7 +183,9 @@ for (const provider of ["claude", "codex"]) {
       expect(clipboard).not.toHaveBeenCalled();
       expect(composer.insertText).not.toHaveBeenCalled();
       await settle();
-      expect(posts()).toEqual([{ ...key, ...(compact ? { receipt } : { text: starter }) }]);
+      expect(register.mock.calls).toEqual([[{ ...target, binding: snapshot.binding, revision: 1,
+        checked_at: panel.checked_at, ...(provider === "claude" && { text: starter }) }]]);
+      expect(posts()).toEqual([{ ...key, ...(provider === "codex" ? { receipt } : { text: starter }) }]);
       if (label === "Copy") {
         expect(clipboard.mock.calls).toEqual([[starter]]);
         expect(toast.show).toHaveBeenCalledWith("Copied the suggested message");
@@ -189,6 +200,19 @@ for (const provider of ["claude", "codex"]) {
         expect(text()).toContain(note);
       }
     });
+    it.each(["work", "intent", "withdrawn", "revision_read"])(
+      `The reader cannot use ${label} for ${provider} after Compass marks the displayed check out of date (%s)`, async kind => {
+        await open(provider);
+        markStale(kind);
+        await press(label);
+        expect(posts()).toEqual([]);
+        expect(composer.insertText).not.toHaveBeenCalled();
+        expect(clipboard).not.toHaveBeenCalled();
+        expect(watchStarted).toHaveBeenCalledTimes(2);
+        act(() => push({ ...snapshot, panel }));
+        expect(text()).toContain("Out of date");
+        expect(text()).not.toContain("Steer back");
+      });
     it.each([{ ok: true }, { ok: false, registered: true }])(
       `The reader keeps both destinations unchanged when ${provider} refuses ${label} (%j)`, async body => {
         registered = body;
@@ -250,6 +274,8 @@ it("The reader knows insertion succeeded even if the host cannot focus the tab",
   await open();
   await press("Put in composer");
   expect(text()).toContain(note);
+  expect(text()).not.toContain(refusal);
+  expect(toast.error).not.toHaveBeenCalled();
   expect(posts()).toHaveLength(1);
 });
 it("The reader sees a clipboard failure without a false copy confirmation", async () => {
@@ -257,7 +283,7 @@ it("The reader sees a clipboard failure without a false copy confirmation", asyn
   await open();
   await press("Copy");
   expect(toast.show).not.toHaveBeenCalled();
-  expect(toast.error).toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith("Paseo couldn't copy the suggested message.");
   expect(posts()).toHaveLength(1);
 });
 it("The reader sees Sent only for this agent's next user message, even after closing the phone overlay", async () => {
@@ -265,7 +291,7 @@ it("The reader sees Sent only for this agent's next user message, even after clo
   vi.useFakeTimers();
   await press("Put in composer");
   expect(text()).toContain(note);
-  expect(agentRef).toHaveBeenCalledWith(target.agentId);
+  expect(agentRef.mock.calls).toEqual([[target.agentId], [target.agentId]]);
   expect(refetch).toHaveBeenCalledWith(expect.objectContaining({ direction: "tail", limit: 1 }));
   visible = false;
   await display(true);
@@ -423,4 +449,267 @@ it("The reader ignores a timeline reply that arrives after leaving the panel", a
   await display();
   expect(text()).toContain(note);
   expect(text()).not.toContain(sent);
+});
+
+function markStale(kind: string) {
+  if (kind === "revision_read") panel.revision_read = 0;
+  else panel.drift_view.stale = { kind, before: panel.checked_at };
+}
+
+it.each(["work", "intent", "withdrawn", "revision_read"])(
+  "The reader gets a fresh read instead of a stale preview (%s)", async kind => {
+    const preview = rpc.get("correction")!;
+    rpc.set("correction", input => {
+      markStale(kind);
+      return preview(input);
+    });
+    await open();
+    expect(posts("/api/correction")).toEqual([]);
+    expect(text()).not.toContain(starter);
+    expect(watchStarted).toHaveBeenCalledTimes(2);
+  });
+
+it("The reader can still copy after new entries alone", async () => {
+  await open();
+  panel.entries_since = 8;
+  await press("Copy");
+  expect(clipboard.mock.calls).toEqual([[starter]]);
+  expect(posts()).toHaveLength(1);
+});
+
+for (const name of ["correction", "register"]) {
+  it.each(["revision", "checked_at"])(`The reader cannot request ${name} without the displayed %s`, async missing => {
+    await open();
+    const input: Record<string, unknown> = { ...target, binding: snapshot.binding, revision: 1, checked_at: panel.checked_at,
+      ...(name === "register" ? { text: starter } : { time_zone: "UTC", utc_offset_minutes: 0 }) };
+    delete input[missing];
+    const requests = fake.requests.length;
+    await expect(async () => rpc.get(name)!(input)).rejects.toThrow();
+    expect(fake.requests).toHaveLength(requests);
+  });
+}
+
+it("The reader can copy while another client is waiting for its Codex preview", async () => {
+  await open("codex");
+  let release!: () => void;
+  const wait = new Promise<void>(done => { release = done; });
+  const answer = fake.answer;
+  fake.answer = path => path === "/api/correction" ? { ...answer(path), wait } : answer(path);
+  const other = rpc.get("correction")!({ ...target, binding: snapshot.binding, revision: 1,
+    checked_at: panel.checked_at, time_zone: "UTC", utc_offset_minutes: 0 });
+  pending.pop(); // Settle this second client's request separately.
+  try {
+    await vi.waitFor(() => expect(posts("/api/correction")).toHaveLength(2));
+    await press("Copy");
+    expect(posts()).toEqual([{ harness: "codex", sid: panel.session.sid, receipt }]);
+    expect(clipboard.mock.calls).toEqual([[starter]]);
+  } finally {
+    release();
+    await expect(other).resolves.toMatchObject({ state: "correction" });
+  }
+});
+
+it.each(["revision", "time"])("The reader needs a new Codex receipt after a change of %s", async field => {
+  await open("codex");
+  if (field === "revision") panel.session.annotation_revision = panel.revision_read = 2;
+  else panel.checked_at = 9999;
+  const result = await rpc.get("register")!({ ...target, binding: snapshot.binding,
+    revision: panel.session.annotation_revision, checked_at: panel.checked_at });
+  expect(result).toEqual({ state: "registration-refused" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader can copy the valid parts when the starter exceeds the limit", async () => {
+  correction = { ok: true, starter: "x".repeat(9701), parts: ["Fallback", { entry: "private" }, " board suggestion."] };
+  await open();
+  expect(text()).toContain("Fallback board suggestion.");
+  await press("Copy");
+  expect(clipboard.mock.calls).toEqual([["Fallback board suggestion."]]);
+});
+
+it.each(["ok", "registered"])("The reader cannot copy when %s is a string", async field => {
+  registered = { ok: true, registered: true, [field]: "false" };
+  await open();
+  await press("Copy");
+  expect(text()).toContain(refusal);
+  expect(clipboard).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(1);
+});
+
+it("The reader sees Refresh without a clipboard error when registration rejects", async () => {
+  rpc.set("register", async () => { throw new Error("connection lost"); });
+  await open();
+  await press("Copy");
+  expect(text()).toContain(refusal);
+  expect(button("Refresh").disabled).toBe(false);
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(clipboard).not.toHaveBeenCalled();
+});
+
+it.each(["revision", "time"])("The reader cannot preview another check after its %s changes", async field => {
+  const preview = rpc.get("correction")!;
+  rpc.set("correction", input => {
+    if (field === "time") panel.checked_at = 9999;
+    else panel.session.annotation_revision = panel.revision_read = 2;
+    return preview(input);
+  });
+  await open();
+  expect(posts("/api/correction")).toEqual([]);
+  expect(text()).not.toContain(starter);
+});
+
+it("The reader cannot register an undated check once a dated one replaces it", async () => {
+  await open("claude", false, true, true);
+  panel.checked_at = 9999;
+  await press("Copy");
+  expect(posts()).toEqual([]);
+  expect(clipboard).not.toHaveBeenCalled();
+  expect(text()).toContain(refusal);
+});
+
+it("The reader sees the new goal's suggestion even when neither check has a time", async () => {
+  await open("claude", false, true, true);
+  await press("Put in composer");
+  expect(text()).toContain(note);
+  panel.session.annotation_revision = panel.revision_read = 2;
+  correction = { ok: true, parts: ["New suggestion."] };
+  act(() => push({ ...snapshot, panel }));
+  await settle();
+  expect(text()).toContain("New suggestion.");
+  expect(text()).not.toContain(note);
+});
+
+it("The reader gets separate drafts for two agents with undated checks", async () => {
+  const second = { insertText: vi.fn(), focus: vi.fn(async () => {}) };
+  composers.mockImplementation(({ agentId }) => [agentId === target.agentId ? composer : second]);
+  await open("claude", false, true, true);
+  await press("Put in composer");
+  focused = "second";
+  panel.session.sid = panel.drift_view.sid = "abcd0000";
+  panel.session.resume_id = null;
+  correction = { ok: true, parts: ["Second agent."] };
+  snapshot = await rpc.get("panel")!({ ...target, agentId: focused }) as typeof snapshot;
+  await display();
+  expect(text()).not.toContain(note);
+  expect(text()).toContain("Second agent.");
+  await press("Put in composer");
+  expect(composer.insertText.mock.calls).toEqual([[starter]]);
+  expect(second.insertText.mock.calls).toEqual([["Second agent."]]);
+  expect(posts().map(p => p.sid)).toEqual(["4a1c9e7d", "abcd0000"]);
+});
+
+it.each(["missing", "throws"])("The reader gets local times by offset when the time zone is %s", async how => {
+  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(() => {
+    if (how === "throws") throw new Error("unknown zone");
+    return {} as Intl.ResolvedDateTimeFormatOptions;
+  });
+  await open();
+  expect(text()).toContain(starter);
+  expect(posts("/api/correction")[0]).toMatchObject({ time_zone: "", utc_offset_minutes: 0 - new Date().getTimezoneOffset() });
+});
+
+it.each(["starter", "parts"])("The reader can copy 9,700 Unicode characters from the %s", async source => {
+  const words = "🌺".repeat(9700);
+  correction = source === "starter" ? { ok: true, starter: words, parts: ["Fallback."] } :
+    { ok: true, starter: "   ", parts: [words] };
+  await open();
+  expect(text().includes(words)).toBe(true);
+  await press("Copy");
+  expect(clipboard.mock.calls[0][0] === words).toBe(true);
+  expect(posts()[0].text === words).toBe(true);
+});
+
+it.each(["missing", "rejected", "wrong agent"])(
+  "The reader gets a draft without false Sent when the initial timeline is %s", async problem => {
+    if (problem === "rejected") refetch.mockRejectedValueOnce(new Error("offline"));
+    else refetch.mockResolvedValueOnce(problem === "missing" ? undefined : { ...tail(1), agentId: "other" });
+    refetch.mockResolvedValue({ ...tail(21), entries: [row("user_message", 21)] });
+    await open();
+    await press("Put in composer");
+    expect(text()).toContain(note);
+    expect(composer.insertText).toHaveBeenCalledOnce();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+it("The reader sees Sent for the first message on an empty timeline", async () => {
+  refetch.mockResolvedValueOnce({ ...tail(0), endCursor: null })
+    .mockResolvedValue({ ...tail(1), entries: [row("user_message", 1)] });
+  await open();
+  await press("Put in composer");
+  expect(text()).toContain(sent);
+  expect(refetch).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: { epoch: "a", seq: 0 } }));
+});
+
+it("The reader sees Sent after a rejected poll and an empty page", async () => {
+  refetch.mockResolvedValueOnce(tail()).mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ ...tail(), endCursor: null })
+    .mockResolvedValue({ ...tail(21), entries: [row("user_message", 21)] });
+  await open();
+  vi.useFakeTimers();
+  await press("Put in composer");
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(text()).toContain(sent);
+  expect(refetch).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: { epoch: "a", seq: 20 } }));
+});
+
+it("The reader can reopen Explorer after an assistant reply and again after Sent without another preview", async () => {
+  refetch.mockResolvedValueOnce(tail()).mockResolvedValueOnce({ ...tail(21), entries: [row("assistant_message", 21)] });
+  await open("codex", true);
+  await press("Put in composer");
+  expect(text()).toContain(note);
+  expect(posts("/api/correction")).toHaveLength(1);
+  async function reopen() {
+    visible = false;
+    await display(true);
+    visible = true;
+    await display(true);
+  }
+  refetch.mockResolvedValueOnce({ ...tail(22), entries: [row("user_message", 22)] });
+  await reopen();
+  expect(refetch).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: { epoch: "a", seq: 21 } }));
+  expect(text()).toContain(sent);
+  const finished = refetch.mock.calls.length;
+  await reopen();
+  expect(text()).toContain(sent);
+  expect(refetch).toHaveBeenCalledTimes(finished);
+  expect(posts("/api/correction")).toHaveLength(1);
+});
+
+it("The reader can close Explorer during a rejected poll without starting a new timer", async () => {
+  let reject!: (error: Error) => void;
+  refetch.mockResolvedValueOnce(tail()).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  await open();
+  vi.useFakeTimers();
+  await press("Put in composer");
+  visible = false;
+  await display();
+  reject(new Error("offline"));
+  await settle();
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(refetch).toHaveBeenCalledTimes(2);
+});
+
+it("The reader keeps the new job when an earlier preview comes back stale", async () => {
+  let finish!: (result: object) => void;
+  rpc.set("correction", () => new Promise(done => { finish = done; }));
+  await open();
+  act(() => push({ ...snapshot, panel: { ...panel, reading_job: examples[1].body.reading_job } }));
+  finish({ state: "out-of-date" });
+  await settle();
+  expect(button("Cancel").disabled).toBe(false);
+  expect(text()).not.toContain(refusal);
+  expect(watchStarted).toHaveBeenCalledOnce();
+});
+
+it("The reader can still start a new check when the old one is out of date", async () => {
+  const answer = fake.answer;
+  fake.answer = path => path === "/api/reading"
+    ? { status: 202, body: { ok: true, job: examples[1].body.reading_job } } : answer(path);
+  await open();
+  markStale("work");
+  act(() => push({ ...snapshot, panel }));
+  await press("Check progress again");
+  expect(posts("/api/reading")).toHaveLength(1);
+  expect(button("Cancel").disabled).toBe(false);
 });

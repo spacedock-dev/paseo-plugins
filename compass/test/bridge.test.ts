@@ -16,6 +16,8 @@ const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.m
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
 const codex = examples[2].body;
+const claudeCheck = { revision: claude.session.annotation_revision, checked_at: claude.checked_at };
+const codexCheck = { revision: codex.session.annotation_revision ?? 0, checked_at: codex.checked_at };
 const job = claude.reading_job;
 const target = { agentId: "a", workspaceId: "w" };
 const clock = { time_zone: "Asia/Taipei", utc_offset_minutes: 480 };
@@ -293,7 +295,7 @@ it.each([
 });
 it("The reader registers the actual Claude words for either copy or insertion", async () => {
   const { binding } = await bound();
-  const who = { ...target, binding };
+  const who = { ...target, ...claudeCheck, binding };
   action = { status: 200, body: { ok: true, parts: ["Follow ", { entry: "a" }, "this"], starter: "Fix" } };
   const result = await call("correction", { ...who, ...clock });
   expect(result).toMatchObject({ state: "correction", parts: ["Follow ", { entry: "a" }, "this"], starter: "Fix" });
@@ -305,7 +307,7 @@ it("The reader registers the actual Claude words for either copy or insertion", 
 it("The reader needs both confirmations for Codex and never receives the board receipt", async () => {
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
-  const who = { ...target, binding: (await call()).binding };
+  const who = { ...target, ...codexCheck, binding: (await call()).binding };
   expect((await call("register", who)).state).toBe("registration-refused");
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "a".repeat(64) } };
   expect(await call("correction", { ...who, ...clock })).toEqual({ state: "correction", parts: ["Check"] });
@@ -317,7 +319,7 @@ it("The reader needs both confirmations for Codex and never receives the board r
 });
 it.each(["nothing", "too-long"])("The reader sees why a correction was refused (%s)", async reason => {
   action = { status: 200, body: { ok: false, reason } };
-  expect(await call("correction", { ...target, binding: (await call()).binding, ...clock })).toEqual({ state: reason });
+  expect(await call("correction", { ...target, ...claudeCheck, binding: (await call()).binding, ...clock })).toEqual({ state: reason });
 });
 
 it("The reader can restart watch, reconnect and reload without a single press or cancel", async () => {
@@ -405,11 +407,11 @@ it("The reader cannot cancel a replacement job or reuse a stale correction recei
   const who = { ...target, binding: (await call()).binding };
   check = stored("claude:" + claude.session.resume_id, "unrelated");
   expect(await call("cancel", { ...who, job: "different" })).toEqual({ state: "ambiguous" });
-  expect(await call("register", who)).toEqual({ state: "registration-refused" });
+  expect(await call("register", { ...who, ...claudeCheck })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
-  const next = { ...target, binding: (await call()).binding };
+  const next = { ...target, ...codexCheck, binding: (await call()).binding };
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "b".repeat(64) } };
   await call("correction", { ...next, ...clock });
   action = { status: 200, body: { ok: true, parts: ["Other"] } };
@@ -488,7 +490,7 @@ it("The reader cannot substitute the draft or send an invalid clock", async () =
   expect((await call("press", input)).state).toBe("failed");
   read = { status: 200, body: { ...codex, draft: { ...codex.draft, text: "Changed" } } };
   expect((await call("press", { ...input, adopt: true })).state).toBe("changed");
-  const who = { ...target, binding: input.binding };
+  const who = { ...target, ...codexCheck, binding: input.binding };
   for (const utc_offset_minutes of [-961, 961, 1.1]) {
     await expect(call("correction", { ...who, ...clock, utc_offset_minutes })).rejects.toThrow();
   }
@@ -505,8 +507,8 @@ it("The reader never mistakes a refusal for a completed action", async () => {
     for (const [name, args, fallback] of [
       ["cancel", { ...who, job: job.id }, "failed"],
       ["save", { ...input, goal: "draft" }, "save-refused"],
-      ["correction", { ...who, ...clock }, "correction-refused"],
-      ["register", { ...who, text: "change" }, "registration-refused"],
+      ["correction", { ...who, ...claudeCheck, ...clock }, "correction-refused"],
+      ["register", { ...who, ...claudeCheck, text: "change" }, "registration-refused"],
     ] as const) {
       expect((await call(name, args)).state).toBe(status === 403 && name !== "register" ? "forbidden" : fallback);
     }
@@ -521,12 +523,12 @@ it.each(["save", "register"])("The reader's %s never leaves after the verified s
   const who = { ...target, binding: (await call()).binding };
   if (name === "register") {
     action = { status: 200, body: { ok: true, parts: ["fix"], copy_receipt: "a".repeat(64) } };
-    expect((await call("correction", { ...who, ...clock })).state).toBe("correction");
+    expect((await call("correction", { ...who, ...codexCheck, ...clock })).state).toBe("correction");
   }
   fake.requests.length = 0;
   const original = fake.answer;
   fake.answer = path => ({ ...original(path), close: path.includes("/session?") });
-  const args = name === "save" ? { ...who, revision: 1, goal: "edit" } : who;
+  const args = name === "save" ? { ...who, revision: 1, goal: "edit" } : { ...who, ...codexCheck };
   expect(await call(name, args)).toEqual({ state: "changed" });
   expect(posts()).toHaveLength(0);
   expect(new Set(fake.requests.map(r => r.socket)).size).toBe(1);
@@ -769,7 +771,7 @@ it("The reader cannot cancel after the session mapping or board changes", async 
 });
 
 it("The reader needs explicit confirmation before copying or inserting Claude words", async () => {
-  const who = { ...target, binding: (await call()).binding };
+  const who = { ...target, ...claudeCheck, binding: (await call()).binding };
   expect(await call("register", { ...who, text: "  " })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
   for (const body of [{ ok: true }, { ok: true, registered: false }, { registered: true }, { ok: false, registered: true },
@@ -850,7 +852,7 @@ it("The reader sees no running job when Compass sends a job but refuses the pres
 it("The reader cannot register a malformed Codex receipt", async () => {
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
-  const who = { ...target, binding: (await call()).binding };
+  const who = { ...target, ...codexCheck, binding: (await call()).binding };
   for (const copy_receipt of ["a".repeat(63), "a".repeat(65), "z".repeat(64), 7]) {
     action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt } };
     expect(await call("correction", { ...who, ...clock })).toEqual({ state: "registration-refused" });
@@ -866,7 +868,7 @@ it("The reader can register only the hundred most recent Codex corrections", asy
   for (let i = 0; i <= 100; i++) {
     const who = { ...target, agentId: String(i) };
     agents.push(agent("codex", codex.session.sid, who.agentId));
-    const view = { ...who, binding: (await call("panel", who)).binding };
+    const view = { ...who, ...codexCheck, binding: (await call("panel", who)).binding };
     views.push(view);
     expect((await call("correction", { ...view, ...clock })).state).toBe("correction");
   }
@@ -960,8 +962,8 @@ it("The reader cannot use a success body on the wrong HTTP status or without ack
   for (const [name, args, status, body, state] of [
     ["cancel", { ...who, job: job.id }, 202, { cancelling: true }, "failed"],
     ["save", { ...input, goal: "draft" }, 200, { persisted: true, saved_revision: 2, outcome: "stored" }, "save-refused"],
-    ["correction", { ...who, ...clock }, 200, { parts: ["Check"] }, "correction-refused"],
-    ["register", { ...who, text: "change" }, 200, { registered: true }, "registration-refused"],
+    ["correction", { ...who, ...claudeCheck, ...clock }, 200, { parts: ["Check"] }, "correction-refused"],
+    ["register", { ...who, ...claudeCheck, text: "change" }, 200, { registered: true }, "registration-refused"],
     ["press", input, 202, { job }, "failed"],
   ] as const) {
     action = { status: 500, body: { ...body, ok: true } };
@@ -983,15 +985,15 @@ it("The reader cannot act on malformed IDs, revisions, adoption choices or clock
     await expect(call("press", { ...input, ...delta })).rejects.toThrow();
   }
   await expect(call("cancel", { ...who, job: "" })).rejects.toThrow();
-  await expect(call("register", { ...who, text: "" })).rejects.toThrow();
-  await expect(call("correction", { ...who, ...clock, time_zone: "a".repeat(129) })).rejects.toThrow();
+  await expect(call("register", { ...who, ...claudeCheck, text: "" })).rejects.toThrow();
+  await expect(call("correction", { ...who, ...claudeCheck, ...clock, time_zone: "a".repeat(129) })).rejects.toThrow();
   agents = [agent("claude", "a".repeat(129))];
   expect(await call()).toEqual({ state: "invalid-request" });
   expect(fake.requests).toHaveLength(0);
 });
 
 it("The reader never gets a correction without usable parts", async () => {
-  const args = { ...target, binding: (await call()).binding, ...clock };
+  const args = { ...target, ...claudeCheck, binding: (await call()).binding, ...clock };
   for (const parts of [[], [42], null]) {
     action = { status: 200, body: { ok: true, parts } };
     expect(await call("correction", args)).toEqual({ state: "correction-refused" });

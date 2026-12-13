@@ -147,7 +147,13 @@ displayed revision.
 clock. Each press registers the displayed words for Claude Code or the
 daemon's receipt for Codex. Registration opens the Codex hold on later
 user messages until the next successful stored check. The daemon verifies
-the board, agent, goal revision and check time. Both providers must return
+the board, agent, goal revision and check time. Before either preview or
+registration, it checks again for an out-of-date or withdrawn result.
+If the result is stale, the panel reads the board again. New entries alone
+leave the suggestion available. A second app can request a Codex preview
+while the first app uses its receipt for that check.
+
+Both providers must return
 HTTP 200 with `ok: true` and `registered: true` before the app changes
 the clipboard or composer. Refresh after a refusal never repeats the press.
 

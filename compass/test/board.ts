@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { onTestFinished } from "vitest";
 
-export type Reply = { status: number; body: unknown; redirect?: string; close?: boolean; stall?: boolean };
+export type Reply = { status: number; body: unknown; redirect?: string; close?: boolean; stall?: boolean; wait?: Promise<void> };
 
 export async function board() {
   const requests: { path: string; method: string; headers: string[]; raw: string; local?: string; socket?: number }[] = [];
@@ -13,6 +13,7 @@ export async function board() {
     requests.push({ path, method: request.method!, headers: request.rawHeaders,
       socket: request.socket.remotePort, local: request.socket.localAddress, raw: Buffer.concat(chunks).toString() });
     const reply = fake.answer(path);
+    await reply.wait;
     if (reply.stall) return;
     const marked = request.httpVersion === "1.1" && request.headers["x-compass-client"] === "paseo" &&
       request.headers.connection === "keep-alive" && request.headers.host === "127.0.0.1:" + fake.port &&

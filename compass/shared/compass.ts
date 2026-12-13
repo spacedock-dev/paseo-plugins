@@ -99,6 +99,15 @@ export const panel = z.object({
   reading_reason: text.nullable(), live_monitor: monitor.nullable(),
 });
 export type Panel = z.infer<typeof panel>;
+
+// Check the same evidence on the panel and just before a Steer back write.
+// Later entries alone do not invalidate a stored check.
+export function staleReason({ drift_view, revision_read, session }: Panel) {
+  const kind = drift_view.stale?.kind;
+  if (kind === "withdrawn" || kind === "intent" || kind === "work") return kind;
+  if (revision_read != null && revision_read !== session.annotation_revision) return "intent";
+}
+
 export const badge = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["not-found", "ambiguous", "unavailable"]) }),
   z.object({
@@ -113,7 +122,7 @@ export const failure = z.object({
     "not-found", "ambiguous", "invalid-request", "forbidden", "unavailable", "changed",
     "model-calls-paused", "daily-cap", "run-disabled", "store-unavailable", "revision-changed",
     "adoption-refused", "save-refused", "failed", "cancelled", "retry",
-    "nothing", "too-long", "correction-refused", "registration-refused",
+    "nothing", "too-long", "out-of-date", "correction-refused", "registration-refused",
   ]),
   revision: revision.optional(), reason: z.string().optional(),
 });
@@ -155,7 +164,7 @@ export const correction = z.object({
   starter: z.string().optional(),
 });
 export const correctionLimit = 9700;
-const displayed = bound.extend({ revision: revision.optional(), checked_at: time.optional() });
+const displayed = bound.extend({ revision, checked_at: time });
 export const correctionRpc = defineRpc({
   name: "correction", input: displayed.extend({
     time_zone: z.string().max(128), utc_offset_minutes: z.int().min(-960).max(960),

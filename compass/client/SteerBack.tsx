@@ -67,9 +67,10 @@ type Offer = Props & {
   revision: number;
   checked_at: number | null;
   scope: string;
+  onStale?: () => void;
 };
 
-function SteerBack({ data, check, target: { agentId, workspaceId }, binding, revision, checked_at, scope, ...props }: Offer) {
+function SteerBack({ data, check, target: { agentId, workspaceId }, binding, revision, checked_at, scope, onStale, ...props }: Offer) {
   const compose = useRpc(correctionRpc);
   const register = useRpc(registerRpc);
   const paseo = usePaseo();
@@ -91,14 +92,17 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
     if (draft) return;
     async function preview() {
       const answer = await compose({ workspaceId, agentId, binding, revision, checked_at, ...clock() });
+      if (active.current && answer.state === "out-of-date") onStale?.();
       if (answer.state !== "correction") return;
       // Entry objects identify evidence on the board. They are not draft text.
-      const text = answer.starter?.trim() ? answer.starter : answer.parts.filter(part => typeof part === "string").join("");
+      const starter = answer.starter?.trim() ? answer.starter : undefined;
+      const text = starter && Array.from(starter).length <= correctionLimit
+        ? starter : answer.parts.filter(part => typeof part === "string").join("");
       if (text.trim() && Array.from(text).length <= correctionLimit) setSuggestion(text);
     }
     // A missing preview leaves the rest of the check available.
     void preview().catch(() => {});
-  }, [compose, workspaceId, agentId, binding, revision, checked_at, draft]);
+  }, [compose, workspaceId, agentId, binding, revision, checked_at, draft, onStale]);
 
   async function apply(put: boolean) {
     if (!active.current || busy.current) return;
@@ -109,6 +113,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
         ...(data.provider === "claude" && { text: suggestion }) }).catch(() => undefined);
       if (!active.current) return;
       if (answer?.state !== "registered") {
+        if (answer?.state === "out-of-date") onStale?.();
         setRefused(true);
         return;
       }
@@ -147,7 +152,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   }} />;
 }
 
-export function LivePanel({ data, snapshot, target, ...props }: Props & { snapshot?: Snapshot; target: Target }) {
+export function LivePanel({ data, snapshot, target, ...props }: Props & { snapshot?: Snapshot; target: Target; onStale?: () => void }) {
   if (snapshot && "session" in data && !data.edit && !data.session.blocked && data.session.goal.kind === "saved") {
     const { check, goal } = data.session;
     if (check.kind === "result" && check.answer === "stored" && !check.estimate && check.departures.length) {

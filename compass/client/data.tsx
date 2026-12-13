@@ -284,7 +284,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   }, [actions]);
   return <>
     <Watch key={generation} target={target} receive={receive} retry={refresh} />
-    {displayed ? <LivePanel target={target} snapshot={event?.state === "panel" ? event : undefined}
+    {displayed ? <LivePanel target={target} onStale={refresh} snapshot={event?.state === "panel" ? event : undefined}
       key={event?.state === "panel" ? identity(event).scope : undefined}
       theme={theme} compact={layout.compact} data={displayed} /> :
       <Message theme={theme} layout={layout}>Reading Compass…</Message>}
