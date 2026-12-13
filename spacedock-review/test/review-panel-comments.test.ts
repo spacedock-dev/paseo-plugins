@@ -60,6 +60,8 @@ const device = vi.hoisted(() => ({
   os: "web",
   /** How much less than the panel's position from the root view's top Android's measureInWindow gives: the status bar while it shows. */
   windowShift: 0,
+  /** What StatusBar.currentHeight reports on Android: the status bar, or the camera cutout while the bar is hidden. */
+  statusBarHeight: 0,
   screen: { width: 390, height: 800 },
   listeners: new Map<string, Set<(event: unknown) => void>>(),
   removed: 0,
@@ -84,6 +86,11 @@ vi.mock("react-native", () => ({
     metrics: () => device.shown?.endCoordinates,
   },
   Dimensions: { get: () => device.screen },
+  StatusBar: {
+    get currentHeight() {
+      return device.statusBarHeight;
+    },
+  },
   Platform: {
     get OS() {
       return device.os;
@@ -248,6 +255,7 @@ beforeEach(() => {
   slots = [];
   device.os = "web";
   device.windowShift = 0;
+  device.statusBarHeight = 0;
   device.listeners.clear();
   device.removed = 0;
   device.shown = null;
@@ -615,6 +623,7 @@ describe("on a phone the composer sits right above the keyboard", () => {
       // The phone check of 1e3bcc1: a hidden status bar leaves the visible frame at the screen's top,
       // while StatusBar.currentHeight still reports the camera cutout; adding it left a band that high.
       openOnBeta("android", EDGE_PANEL, 0);
+      device.statusBarHeight = 24;
       fire("keyboardDidShow", ANDROID_KEYBOARD);
       expect(inset(render(true))).toBe(300);
     });
