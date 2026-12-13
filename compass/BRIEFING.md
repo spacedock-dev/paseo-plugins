@@ -11,6 +11,9 @@ follows the focused agent and keeps it when you open a file or terminal.
 Each quote shows its entry number and local time when available. Paseo
 doesn't yet offer a jump to an entry.
 
+A workspace row in the sidebar shows Off course, Out of date or On track
+for the worst stored check among its sessions.
+
 ### Before the live panel
 
 Open Compass in Explorer to see "Compass is not connected yet."
@@ -43,6 +46,13 @@ and daily checks left when available. A count of numbered entries cannot
 tell you which entries went into a prompt. The panel marks the selection
 unavailable until Compass publishes it.
 
+Each workspace row can show a Compass badge. Off course covers Slightly,
+Off course and Way off course. It comes before Out of date, then On track.
+A row with no stored check has no badge.
+Can't tell and Codex sessions add nothing. The badge never starts a check.
+While Compass cannot answer, every badge is hidden. Turn the badge off
+with Compass in the sidebar's Show menu.
+
 ### Original placeholder
 
 The panel uses Paseo's theme. It shows the same message in every workspace.
@@ -57,6 +67,11 @@ after a disconnect and shortly after a running agent goes idle. The
 [view mapping](client/project.ts) uses Compass's session words and joins
 citations by fact ID. A later entry adds to the count. A changed goal or a
 stale or withdrawn check hides the level. Codex never shows a level.
+
+The [workspace row badge](client/Badge.tsx) shares one read for every row
+on a host. The [badge order and shared read](client/badges.ts) start when
+the first row appears. They read again 30 seconds after the last read ends
+and stop when no row is shown.
 
 ### Original view and bridge split before the live panel
 
@@ -138,7 +153,7 @@ Show What happened only if the board can supply the events without a model call.
 
 ## 6. What's next
 
-The panel subscription below has landed. The badge is a separate change.
+The panel subscription and the shared badge read below have both landed.
 
 ### Original integration plan
 
@@ -147,6 +162,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Added the workspace row badge for the worst stored check across a workspace's sessions.
 - Connected the Explorer panel to the focused agent, checks and goal edits.
 - Bound writes to the verified board connection and separated Cancel from transcript reads.
 - Added the local board connection and server calls.

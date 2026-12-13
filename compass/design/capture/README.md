@@ -43,3 +43,16 @@ homes when the run finishes.
 
 Run `node --test compass/design/capture/capture.test.mjs` to check the demo board,
 browser routing and filenames without starting Paseo.
+
+## Capture the workspace badge
+
+```sh
+node compass/design/capture/badge.mjs
+```
+
+This saves `badge-dark.png` and `badge-light.png` in the same folder. The run
+creates four demo workspaces in the temporary Paseo home. Its capture copy
+replaces the client entry with one that gives the shipped badge demo answers
+in the shape of the pinned board answer. Expect Off course on
+checkout-redesign, On track on search-filters, Out of date on invoice-retries
+and no badge on docs-refresh or Demo. No agent or session starts.
