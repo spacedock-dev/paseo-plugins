@@ -37,6 +37,11 @@ their goal while they read the conversation in Paseo.
 
 ## 2. What works today
 
+At a glance shows how long the session has run and how many distinct
+workspace files its tools reported writing. The panel shows “Unavailable”
+for either value the board omits or withholds. A count of zero means
+the board found no writes.
+
 Check progress uses AI. Open What is sent to read the selected route's
 disclosure. The first check also shows it while the job runs. Only a press
 starts a check. Cancel names that job. Closing Explorer leaves it running.
@@ -61,9 +66,11 @@ in Paseo. Compass doesn't compare what you sent with the draft.
 The panel shows the board's next step. Edit goal opens the editor. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
-and daily checks left when available. A count of numbered entries cannot
-tell you which entries went into a prompt. The panel marks the selection
-unavailable until Compass publishes it.
+and daily checks left when available. For Claude Code, this section also
+explains how Compass uses the short session ID to match the goal.
+
+A count of numbered entries cannot tell you which entries went into a
+prompt. The panel marks the selection unavailable until Compass publishes it.
 
 Each workspace row can show a Compass badge. Off course covers Slightly,
 Off course and Way off course. It comes before Out of date, then On track.
@@ -182,8 +189,7 @@ are disabled. Paseo handles closing Explorer on phones.
 For each action the daemon requests reuse with `X-Compass-Client: paseo`
 and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
-daemon refuses the write. The panel awaits board data for the activity
-tiles.
+daemon refuses the write.
 
 The last release before the board routes was 3.7.1. The server requires
 a newer stable release with the version 1 replies. Pin the minimum when
@@ -202,6 +208,8 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Kept the Claude Code short ID note in technical details and removed it from the goal card.
+- Connected Running for and Files changed to the board's session data.
 - Added Copy and Put in composer for Steer back in Claude Code and Codex.
 - Added setup help and kept the saved check visible when Compass declines a new one.
 - Added the workspace row badge for the worst stored check across a workspace's sessions.

@@ -64,7 +64,6 @@ const adopt = "Is it on track? Not checked yet. Checking saves this draft as you
 const messageEvents = "Mockup only. Shown if Compass can read these events without a model call. 10:31 You sent your first message 10:36 Read the existing form and the address schema 10:49 Added country, region and postcode fields 10:58 Renamed createPaymentIntent in the payments client 11:12 Test run: 47 passed, 1 failing (payments.spec.ts)";
 const refused = "The draft changed. Compass didn't start a check. Reload goal";
 const unreadable = "Saved goal unavailable Next step Check that Compass can read its saved goals.";
-const binding = "Goal Edit goal Goal history · 2 Rebuild the checkout address form with the new country, region and postcode fields. Keep the payment API unchanged. Saved from your first message · 10:31 Another session with the same short ID would share this goal. Check that the goal belongs to this session.";
 const copyRefused = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Compass could not record the copy. Your clipboard and composer are unchanged. Refresh Checked 6 min ago · 14 new entries since";
 const store = "Is it on track? Compass can't show the number of daily checks left. Next step Check that Compass can read its saved settings. Last saved check Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Checked 6 min ago · 14 new entries since";
 const disabled = "Is it on track? Checks are turned off for this run. Next step Restart Compass with checks enabled. Last saved check Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Checked 6 min ago · 14 new entries since";
@@ -116,7 +115,7 @@ export const words = {
   "draft": [follow, draft, adopt, glance, tiles, happened, messageEvents, technical, privacy],
   "draft-refused": [follow, refused, glance, tiles, happened, messageEvents, technical, privacy],
   "goal-unavailable": [follow, unreadable],
-  "binding": [follow, binding, off, glance, tiles, happened, events, technical, privacy],
+  "binding": [follow, goal, off, glance, tiles, happened, events, technical, privacy],
   "copy-refused": [follow, locked, copyRefused, glance, tiles, happened, events, technical, privacy],
   "store-unavailable": [follow, locked, store, glance, tiles, happened, events, technical, privacy],
   "run-disabled": [follow, locked, disabled, glance, tiles, happened, events, technical, privacy],

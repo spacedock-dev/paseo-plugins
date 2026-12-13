@@ -25,6 +25,16 @@ function time(seconds?: number | null) {
   return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
 }
 
+function duration(seconds?: number | null) {
+  if (seconds == null) return "Unavailable";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes === 0) return "under 1 min";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
 function source(name?: string | null, draft = false) {
   const verb = draft ? "Drafted" : "Saved";
   switch (name) {
@@ -165,6 +175,6 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       destination: route?.words_destination || route?.destination || route?.vendor || "", disclosure: route?.disclosure || "" },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
-    runningFor: "Unavailable", files: { count: "Unavailable" },
+    runningFor: duration(p.running_for_seconds), files: { count: p.files_changed ?? "Unavailable" },
   } };
 }
