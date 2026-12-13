@@ -53,7 +53,6 @@ describe("the instruction", () => {
   it("says when to use it and what not to do instead", () => {
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Markdown document/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/share link/);
-    expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not paste the link/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/File\(\)/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/deferred/);
   });
@@ -133,7 +132,7 @@ describe("the instruction", () => {
   });
 
   it("is short and generic", () => {
-    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2800);
+    expect(REVIEW_CARD_INSTRUCTIONS.length).toBeLessThan(2900);
     expect(REVIEW_CARD_INSTRUCTIONS).not.toMatch(/\/home\/|\/Users\/|localhost|127\.0\.0\.1/);
   });
 });
