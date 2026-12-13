@@ -24,7 +24,7 @@ import { copyShareLink } from "./copy-link";
 import { DECIDING } from "../shared/features";
 import { DecideControl } from "./decide";
 import { HOME_QUERY_KEY, HomeView } from "./home-view";
-import { useComposerInset } from "./keyboard";
+import { useComposerInset, useComposerScroll } from "./keyboard";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
@@ -364,6 +364,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // the keyboard changes the ScrollView's height, and its layout event reruns the reveal then, with
   // the height the keyboard leaves (an effect here would still read the old one).
   const keyboard = useComposerInset(Boolean(selected && focus?.composing));
+  // The composer's own ScrollView keeps the focused field in view as the keyboard shrinks it.
+  const fields = useComposerScroll(keyboard.native, Boolean(selected && focus?.composing));
 
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);
@@ -495,14 +497,14 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
 
   // On a phone the composer's fields always sit in a ScrollView, so the keyboard coming up changes no
   // element above the focused field (that would remount it and drop the keyboard), and its buttons take a
-  // tap with the keyboard up.
-  const scrollOnPhone = (fields: ReactNode) =>
+  // tap with the keyboard up. It scrolls the focused field into view (useComposerScroll).
+  const scrollOnPhone = (content: ReactNode) =>
     keyboard.native ? (
-      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
-        {fields}
+      <ScrollView {...fields.scrollProps} style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+        {content}
       </ScrollView>
     ) : (
-      fields
+      content
     );
 
   return (
@@ -677,6 +679,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
               ) : null}
               <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Quote — trim it to the words you mean</Text>
               <TextInput
+                {...fields.focusProps("quote")}
+                {...fields.layoutProps("quote")}
                 style={[inputStyle(look), { maxHeight: 160 }]}
                 value={quote}
                 onChangeText={setQuote}
@@ -688,6 +692,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
                 <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{NOT_PLACED}</Text>
               ) : null}
               <TextInput
+                {...fields.focusProps("body")}
+                {...fields.layoutProps("body")}
                 // With a phone's keyboard up a long comment scrolls inside the field, so the composer keeps
                 // its place above the keyboard; without one (and on the web) the field grows as before.
                 style={[inputStyle(look), keyboard.up ? { minHeight: 84, maxHeight: 160 } : { minHeight: 84 }]}
@@ -701,9 +707,10 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
               {comment.isError ? (
                 <Text style={{ color: c.statusDanger, fontSize: 12.5 }}>{comment.error.message}</Text>
               ) : null}
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+              <View {...fields.layoutProps("as")} style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
                 <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>as</Text>
                 <TextInput
+                  {...fields.focusProps("as")}
                   style={[inputStyle(look), { flex: 1, minWidth: 100, paddingVertical: 7 }]}
                   value={name ?? snapshot.reviewerName}
                   onChangeText={setName}

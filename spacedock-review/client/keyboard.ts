@@ -25,7 +25,18 @@
  * is not resized would come out short by the status bar.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Dimensions, Keyboard, type KeyboardEvent, Platform, type View } from "react-native";
+import {
+  Dimensions,
+  Keyboard,
+  type KeyboardEvent,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  type ScrollView as NativeScrollView,
+  type View,
+} from "react-native";
+import { revealOffset } from "./scroll";
 
 /** The keyboard events that move its top edge, per platform; null where no soft keyboard is tracked. */
 export function keyboardEvents(os: string): { show: string[]; hide: string[] } | null {
@@ -38,12 +49,14 @@ export function keyboardEvents(os: string): { show: string[]; hide: string[] } |
 /**
  * The keyboard's top edge on screen, or null when it takes no room: hidden, a height of 0, or, given the
  * screen's bottom (iOS, whose frames are in screen points), a frame that stops short of it, as the iPad's
- * floating keyboard does; that one covers no strip along the panel's bottom.
+ * floating keyboard does (that one covers no strip along the panel's bottom), or one whose top is at or
+ * below it, as the frame a leaving keyboard ends at.
  */
 export function keyboardTopOf(event: Pick<KeyboardEvent, "endCoordinates">, screenBottom: number | null = null) {
   const frame = event.endCoordinates;
   if (!frame || frame.height <= 0) return null;
   if (screenBottom !== null && frame.screenY + frame.height < screenBottom - 1) return null;
+  if (screenBottom !== null && frame.screenY >= screenBottom - 1) return null;
   return frame.screenY;
 }
 
@@ -116,6 +129,8 @@ export function useComposerInset(composing: boolean) {
   const owedHide = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lateHide = useRef<ReturnType<typeof setTimeout> | null>(null);
   const held = useRef(0);
+  // Whether a keyboard event has come since the listeners were added: a newer word than Keyboard.metrics().
+  const heard = useRef(false);
 
   const measure = useCallback(() => {
     const under = live.current.settled ? live.current.top : undefined;
@@ -195,6 +210,7 @@ export function useComposerInset(composing: boolean) {
     const subscriptions = [
       ...events.show.map((name) =>
         Keyboard.addListener(name as "keyboardDidShow", (event) => {
+          heard.current = true;
           cancelLateHide();
           cancelOwedHide();
           moveTo(keyboardTopOf(event, screenBottom()));
@@ -202,6 +218,7 @@ export function useComposerInset(composing: boolean) {
       ),
       ...events.hide.map((name) =>
         Keyboard.addListener(name as "keyboardDidHide", () => {
+          heard.current = true;
           cancelLateHide();
           // The hide a closed composer owed, arriving after another composer opened: the earlier
           // keyboard leaving while this one's comes back up. Keep the padding until this composer's
@@ -216,6 +233,14 @@ export function useComposerInset(composing: boolean) {
         }),
       ),
     ];
+    // On iOS a panel mounted with the keyboard already up (raised for another input) hears no will-event
+    // until the keyboard moves again, so it starts from the keyboard React Native last announced; the
+    // will-events it follows are newer, so once one came it is not read again. Android reads it at the
+    // panel's layout (onLayout).
+    if (Platform.OS === "ios" && !heard.current) {
+      const metrics = Keyboard.metrics();
+      if (metrics) moveTo(keyboardTopOf({ endCoordinates: metrics }, screenBottom()));
+    }
     return () => {
       subscriptions.forEach((subscription) => subscription.remove());
       cancelLateHide();
@@ -235,4 +260,86 @@ export function useComposerInset(composing: boolean) {
       : held.current;
   held.current = inset;
   return { native, up, inset, panelProps: native ? { ref: panelRef, onLayout } : {} };
+}
+
+/** The composer's fields the reader can type in. */
+export type ComposerField = "quote" | "body" | "as";
+
+/** Room left beside a field scrolled into the composer's view. */
+const FIELD_MARGIN = 8;
+
+/**
+ * Keeps the focused field in the composer's view on a phone. With the keyboard up the composer shrinks
+ * to the room above it and its fields scroll (see the ScrollView in review-panel.tsx), but nothing there
+ * follows focus: the body autofocuses before the keyboard's padding shrinks the composer, so a long
+ * Quote above it can leave it below the view, focused and hidden. The field that has focus is brought
+ * into view when it gains focus, when its own layout changes and when the composer's view changes
+ * height, with the same rule as a passage's reveal (revealOffset). Off a phone nothing is wired.
+ * `scrollProps` go on the composer's ScrollView; `focusProps(name)` on a field, `layoutProps(name)` on
+ * the view whose place counts for it (the field, or for "as" its row with Cancel and Send).
+ */
+export function useComposerScroll(native: boolean, composing: boolean) {
+  const scrollRef = useRef<NativeScrollView>(null);
+  const focused = useRef<ComposerField | null>(null);
+  const places = useRef<Partial<Record<ComposerField, { y: number; height: number }>>>({});
+  const view = useRef({ height: 0, offset: 0 });
+
+  // A composer that closes takes its fields and its ScrollView with it; the next one starts at the top.
+  useEffect(() => {
+    if (composing) return;
+    focused.current = null;
+    places.current = {};
+    view.current = { height: 0, offset: 0 };
+  }, [composing]);
+
+  const keep = useCallback(() => {
+    const name = focused.current;
+    const at = name ? places.current[name] : undefined;
+    if (!at) return;
+    const y = revealOffset({
+      blockY: at.y,
+      blockHeight: at.height,
+      viewportHeight: view.current.height,
+      offset: view.current.offset,
+      margin: FIELD_MARGIN,
+    });
+    if (y === null) return;
+    view.current.offset = y;
+    scrollRef.current?.scrollTo({ y, animated: true });
+  }, []);
+
+  const scrollProps = {
+    ref: scrollRef,
+    scrollEventThrottle: 32,
+    onLayout: (e: LayoutChangeEvent) => {
+      view.current.height = e.nativeEvent.layout.height;
+      keep();
+    },
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      view.current.offset = e.nativeEvent.contentOffset.y;
+    },
+  };
+  const focusProps = (name: ComposerField) =>
+    native
+      ? {
+          onFocus: () => {
+            focused.current = name;
+            keep();
+          },
+          onBlur: () => {
+            if (focused.current === name) focused.current = null;
+          },
+        }
+      : {};
+  const layoutProps = (name: ComposerField) =>
+    native
+      ? {
+          onLayout: (e: LayoutChangeEvent) => {
+            const { y, height } = e.nativeEvent.layout;
+            places.current[name] = { y, height };
+            if (focused.current === name) keep();
+          },
+        }
+      : {};
+  return { scrollProps, focusProps, layoutProps };
 }

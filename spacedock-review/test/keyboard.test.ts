@@ -33,13 +33,19 @@ describe("keyboardTopOf", () => {
     expect(keyboardTopOf({ endCoordinates: { screenX: 0, screenY: 520, width: 390, height: 160 } }, 800)).toBeNull();
   });
 
-  it("given the screen's bottom, a docked frame reaching it, or one leaving below it, keeps its top", () => {
+  it("given the screen's bottom, a docked frame reaching it keeps its top", () => {
     const frame = (screenY: number, height: number) => ({
       endCoordinates: { screenX: 0, screenY, width: 390, height },
     });
     expect(keyboardTopOf(frame(464, 336), 800)).toBe(464);
     expect(keyboardTopOf(frame(464.4, 335.4), 800)).toBe(464.4);
-    expect(keyboardTopOf(frame(800, 336), 800)).toBe(800);
+  });
+
+  it("given the screen's bottom, a frame whose top is at or below it (the keyboard gone off screen): no keyboard", () => {
+    const frame = (screenY: number, height: number) => ({ endCoordinates: { screenX: 0, screenY, width: 390, height } });
+    expect(keyboardTopOf(frame(800, 336), 800)).toBeNull();
+    expect(keyboardTopOf(frame(799.5, 336), 800)).toBeNull();
+    expect(keyboardTopOf(frame(1136, 336), 800)).toBeNull();
   });
 });
 
