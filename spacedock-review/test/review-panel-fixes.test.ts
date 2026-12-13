@@ -6,7 +6,7 @@
 // native views a ref would hold. Every name, link and comment here is demo data.
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { ReviewComment, ReviewSnapshot } from "../shared/review";
+import type { ReviewComment, ReviewSnapshot, StoredDocument } from "../shared/review";
 
 let slots: unknown[] = [];
 let cursor = 0;
@@ -113,11 +113,14 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 vi.mock("@getpaseo/plugin/client", () => ({
   openExternalUrl: vi.fn(),
   useRpc: () => vi.fn(),
-  useSubscription: vi.fn(),
+  useSubscription: (_sub: unknown, _input: unknown, handler: (event: { link: string; message: string }) => void) => {
+    refused = handler;
+  },
   useTabState: () => [{ history: links, shared: false, seen: 0 }, vi.fn()],
   useWorkspaceLayout: (_id: string, select?: (state: unknown) => unknown) =>
     select ? select({ focusedTabId: shownTab, panes: panes.map((activeTabId) => ({ activeTabId })), tabs: [] }) : { get: () => ({ panes: [], tabs: [] }), open: vi.fn(), focus: vi.fn() },
 }));
+let refused: (event: { link: string; message: string }) => void = () => {};
 let shownTab = "t1";
 let panes: string[] = [];
 let links: string[] = [];
@@ -125,7 +128,7 @@ let freshKey: string[] = [];
 let freshEnabled = true;
 let current: ReviewSnapshot | undefined;
 let stamp = 8_000_000_000_000;
-let cached: { cached: boolean; snapshot: ReviewSnapshot | null; identity?: string | null } | undefined;
+let cached: { document: StoredDocument | null; identity?: string | null } | undefined;
 let fetchError: Error | null;
 let fetching: boolean;
 let interval: number | false | undefined;
@@ -250,6 +253,10 @@ function rows(tree: El): Row[] {
     });
 }
 
+const storedOf = (snapshot: ReviewSnapshot): StoredDocument => {
+  const { shareUrl, briefingId, version, question, publishedAt, artifactSha256, documentName, mediaType, document, fetchedAt } = snapshot;
+  return { shareUrl, briefingId, version, question, publishedAt, artifactSha256, documentName, mediaType, document, fetchedAt };
+};
 const bodies = (row: Row) => row.cards.map((cm) => cm.body);
 const composer = (tree: El) => all(tree).find((el) => el.props.placeholder === "Your comment") ?? null;
 const type = (tree: El, text: string) => (composer(tree)!.props.onChangeText as (text: string) => void)(text);
@@ -327,7 +334,7 @@ it("Show does not select an unrelated passage that took the old position", () =>
 });
 
 it("data held by the client from before this open never paints", () => {
-  cached = { cached: false, snapshot: null };
+  cached = { document: null, identity: null };
   current = { ...snapshotOf(monday, [{ body: "Earlier account's comment", quote: monday }]), publisherAccess: true, commentSource: "publisher" };
   stamp = 1;
   fetching = true;
@@ -346,12 +353,6 @@ it("a refusal keeps the document hidden when a later refresh fails for another r
   expect(rows(render()).length).toBe(0);
 });
 
-it("a same-version read with a part missing does not drop the comments shown", () => {
-  current = snapshotOf(monday, [{ body: "C1", quote: monday }]);
-  expect(bodies(rowOf(render(), monday))).toEqual(["C1"]);
-  current = { ...snapshotOf(monday, []), partial: true };
-  expect(bodies(rowOf(render(), monday))).toEqual(["C1"]);
-});
 
 it("a version held for an unsent draft is shown, with the draft, by Show", () => {
   current = snapshotOf(monday, []);
@@ -386,7 +387,7 @@ it("a refusal given for one link does not hide another link's stored document", 
   links = [SHARE_URL, other];
   fetchError = null;
   current = undefined;
-  cached = { cached: true, snapshot: { ...snapshotOf(friday, []), shareUrl: other } };
+  cached = { document: storedOf({ ...snapshotOf(friday, []), shareUrl: other }), identity: null };
   fetching = true;
   expect(rows(render()).map((row) => row.source)).toContain(friday);
 });
@@ -396,23 +397,57 @@ it("the fresh read is keyed by the link and by who reads it, and waits for the s
   render();
   expect(freshEnabled).toBe(false);
   storedPending = false;
-  cached = { cached: false, snapshot: null, identity: "account-a" };
+  cached = { document: null, identity: "account-a" };
   render();
   const keyA = freshKey;
   expect(freshEnabled).toBe(true);
-  cached = { cached: false, snapshot: null, identity: "account-b" };
+  cached = { document: null, identity: "account-b" };
   render();
   expect(freshKey).not.toEqual(keyA);
   expect(freshKey).toContain(SHARE_URL);
   expect(keyA).toContain("account-a");
 });
 
-it("a read that lost the publisher's access replaces the comments it allowed", () => {
-  const shown = { ...snapshotOf(monday, [{ body: "Publisher-only comment", quote: monday }]), publisherAccess: true, commentSource: "publisher" as const };
-  current = shown;
-  expect(bodies(rowOf(render(), monday))).toEqual(["Publisher-only comment"]);
-  stamp += 10;
-  current = { ...snapshotOf(monday, []), publisherAccess: false, commentSource: "session" as const, partial: true, fetchedAt: "2099-01-01T00:00:00.000Z" };
-  stamp += 10;
-  expect(bodies(rowOf(render(), monday))).toEqual([]);
+
+it("shows the stored document at once with no comments, a loading line, and nothing to write on, until the fresh read lands", () => {
+  cached = { document: storedOf(snapshotOf(monday, [{ body: "Private comment", quote: monday }])), identity: "a" };
+  fetching = true;
+  const first = render();
+  expect(rowOf(first, monday).cards).toEqual([]);
+  expect(notice(first)?.props.text).toBe("Loading comments…");
+  rowOf(first, monday).tap();
+  expect(composer(render())).toBeNull();
+  current = snapshotOf(monday, [{ body: "Fresh comment", quote: monday }]);
+  fetching = false;
+  const loaded = render();
+  expect(bodies(rowOf(loaded, monday))).toEqual(["Fresh comment"]);
+  expect(notice(loaded)).toBeUndefined();
+});
+
+it("Show with the passage gone keeps an edited quote with the draft, and the copy action takes both", async () => {
+  const { copyText } = await import("@getpaseo/plugin/client/ui");
+  current = snapshotOf("Intro\n\n" + monday, []);
+  rowOf(render(), monday).tap();
+  const tree = render();
+  const quoteField = all(tree).find((el) => el.props.value === monday && typeof el.props.onChangeText === "function")!;
+  (quoteField.props.onChangeText as (text: string) => void)("Ship on Mon");
+  type(render(), "Check this date");
+  current = next("Intro");
+  (notice(render())?.props.onAction as () => void)();
+  render();
+  const kept = render();
+  expect(rows(kept).some((row) => row.selected)).toBe(false);
+  (notice(kept)?.props.onAction as () => void)();
+  expect(copyText).toHaveBeenLastCalledWith("Ship on Mon\n\nCheck this date");
+});
+
+it("a refusal sent by the server hides the document in a panel that did not read it, and only for its own link", async () => {
+  const { linkRefusalIn, refusalMessage } = await import("../shared/review");
+  const message = refusalMessage(linkRefusalIn(410, JSON.stringify({ error: "briefing has expired" }))!);
+  current = snapshotOf(monday, []);
+  expect(rows(render()).length).toBe(1);
+  refused({ link: `${SHARE_URL}-other`, message });
+  expect(rows(render()).length).toBe(1);
+  refused({ link: SHARE_URL, message });
+  expect(rows(render()).length).toBe(0);
 });

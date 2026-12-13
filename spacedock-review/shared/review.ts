@@ -198,8 +198,6 @@ export const reviewSnapshot = z.object({
    * another shape), so its comments and decision may be missing a part. Absent or false otherwise.
    */
   publisherIncomplete: z.boolean().optional(),
-  /** True when a part of this read failed (a listed result, the peers' comments): it may show less than the last complete read did. Never stored. */
-  partial: z.boolean().optional(),
   /**
    * The owner's decision link, `<shareUrl>#decide`, which opens Review Web's Finish step. Set only when this
    * computer's rr device published the review and the share link's origin is the session's origin; null for a
@@ -219,19 +217,40 @@ export const openReviewRpc = defineRpc({
 });
 
 /**
- * What the panel was last shown for a link, read from this computer's own store with no request to
- * Review. `snapshot` is null when nothing usable is stored (never opened, another account, a corrupt or
- * refused entry); `cached` is true exactly when a snapshot is returned, so the panel can tell it from a fresh read.
+ * What is kept on this computer for a link: the document and its images, and nothing that depends on who
+ * reads it (no comments, decision, reviewer, publisher data or decide link).
+ */
+export const storedDocument = reviewSnapshot.pick({
+  shareUrl: true,
+  briefingId: true,
+  version: true,
+  question: true,
+  publishedAt: true,
+  artifactSha256: true,
+  documentName: true,
+  mediaType: true,
+  document: true,
+  images: true,
+  fetchedAt: true,
+});
+export type StoredDocument = z.output<typeof storedDocument>;
+
+/**
+ * The stored document for a link, read from this computer's own store with no request to Review; null when
+ * nothing is stored (never opened, refused, corrupt). `identity` is an opaque digest of who reads the review
+ * now (null with no session); the panel keys its fresh read by it.
  */
 export const cachedReviewRpc = defineRpc({
   name: "review.cached",
   input: z.object({ shareUrl: z.string() }),
-  output: z.object({
-    cached: z.boolean(),
-    snapshot: reviewSnapshot.nullable(),
-    /** An opaque digest of who reads the review now (device ids and session); null with no session. The panel keys its reads by it. */
-    identity: z.string().nullable(),
-  }),
+  output: z.object({ document: storedDocument.nullable(), identity: z.string().nullable() }),
+});
+
+/** A link Review refused for good (expired, withdrawn, closed, not found), sent to every open panel at once. */
+export const refusalSubscription = defineSubscription({
+  name: "review.refused.watch",
+  input: z.object({}),
+  event: z.object({ link: z.string(), message: z.string() }),
 });
 
 /** The longest quote Review takes, in UTF-16 units as Review counts them. */

@@ -50,7 +50,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 let current: ReviewSnapshot;
 vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false }),
-  useQuery: () => ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 8_000_000_000_000, refetch: vi.fn() }),
+  useQuery: (options: { queryKey: string[] }) => options.queryKey[0] === "spacedock-review-stored" ? { data: { document: null, identity: null }, dataUpdatedAt: 8_000_000_000_000, isPending: false } : ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 8_000_000_000_000, refetch: vi.fn() }),
   useQueryClient: () => ({ invalidateQueries: vi.fn(), isFetching: () => 0, getQueryState: () => undefined }),
 }));
 

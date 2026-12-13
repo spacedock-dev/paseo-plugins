@@ -1,7 +1,7 @@
 import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReviewSnapshot } from "../shared/review";
+import type { ReviewSnapshot, StoredDocument } from "../shared/review";
 import { enterAnswer, json, mockFetch, roomCookie, SHARE, tempState, writeCredential, ORIGIN } from "./helpers";
 
 type Handler = (input: never, ctx?: never) => unknown;
@@ -18,7 +18,7 @@ async function boot() {
   const call = <T,>(name: string, input: unknown) => handlers.get(name)!(input as never) as Promise<T>;
   return {
     open: (shareUrl = SHARE) => call<ReviewSnapshot>("review.open", { shareUrl }),
-    cached: (shareUrl = SHARE) => call<{ cached: boolean; snapshot: ReviewSnapshot | null; identity: string | null }>("review.cached", { shareUrl }),
+    cached: (shareUrl = SHARE) => call<{ document: StoredDocument | null; identity: string | null }>("review.cached", { shareUrl }),
   };
 }
 
@@ -49,15 +49,14 @@ describe("stored snapshot per link", () => {
     const reborn = await boot();
     const hit = await reborn.cached();
     expect(calls).toHaveLength(0);
-    expect(hit.cached).toBe(true);
-    expect(hit.snapshot?.version).toBe(1);
-    expect(hit.snapshot?.document).toContain("Do it.");
-    expect(hit.snapshot?.images?.[0]?.bytes).toBe(png);
+    expect(hit.document?.version).toBe(1);
+    expect(hit.document?.document).toContain("Do it.");
+    expect(hit.document?.images?.[0]?.bytes).toBe(png);
   });
 
   it("answers a miss for a link never opened", async () => {
     const hit = await (await boot()).cached();
-    expect(hit).toMatchObject({ cached: false, snapshot: null });
+    expect(hit.document).toBeNull();
   });
 
   it("writes one 0600 file holding no cookie, CSRF, secret, handoff or draft scope", async () => {
@@ -81,12 +80,30 @@ describe("stored snapshot per link", () => {
     }
   });
 
-  it("never stores a decide link", async () => {
+  it("stores the document only: no comment, decision, reviewer, publisher or decide data", async () => {
     await writeCredential(state.dir, ORIGIN);
-    mockFetch((call) => (call.url.includes("/api/") ? json({ results: [] }) : room()));
+    mockFetch((call) =>
+      call.url.includes("/api/")
+        ? json({ results: [] })
+        : room(
+            { submissions: [{ receivedAt: "2026-12-01T11:00:00Z", annotations: [{ by: "person:Quiet Otter", body: "COMMENT-SENTINEL", anchor: { exact: "Do it." } }] }] },
+            { decided: { decision: "DECISION-SENTINEL" } },
+          ),
+    );
     const fresh = await (await boot()).open();
     expect(fresh.decideUrl).not.toBeNull();
-    expect((await (await boot()).cached()).snapshot?.decideUrl).toBeNull();
+    // The fresh read carries them; the file does not.
+    expect(JSON.stringify(fresh)).toContain("COMMENT-SENTINEL");
+    expect(JSON.stringify(fresh)).toContain("DECISION-SENTINEL");
+    const [name] = await readdir(dirOf());
+    const stored = JSON.parse(await readFile(join(dirOf(), name), "utf8")) as { document: Record<string, unknown> };
+    for (const key of ["comments", "decision", "decideUrl", "reviewerName", "publisherAccess", "commentSource", "publisherReadError", "owner", "snapshot"]) {
+      expect(stored).not.toHaveProperty(key);
+      expect(stored.document).not.toHaveProperty(key);
+    }
+    const text = JSON.stringify(stored);
+    for (const word of ["COMMENT-SENTINEL", "DECISION-SENTINEL", "Quiet Otter"]) expect(text).not.toContain(word);
+    expect((await (await boot()).cached()).document).not.toHaveProperty("comments");
   });
 });
 
@@ -101,18 +118,18 @@ describe("corrupt files", () => {
 
   it.each([
     ["malformed JSON", "{nope"],
-    ["a missing field", JSON.stringify({ format: 1, link: SHARE, owner: "guest", snapshot: { shareUrl: SHARE } })],
+    ["a missing field", JSON.stringify({ format: 2, link: SHARE, document: { shareUrl: SHARE } })],
     ["another link's snapshot", ""],
   ])("ignores %s, removes it and replaces it on the next open", async (_name, content) => {
     const { app, file } = await seed();
     const good = JSON.parse(await readFile(file, "utf8"));
-    const body = content || JSON.stringify({ ...good, snapshot: { ...good.snapshot, shareUrl: `${ORIGIN}/r/other` } });
+    const body = content || JSON.stringify({ ...good, document: { ...good.document, shareUrl: `${ORIGIN}/r/other` } });
     await writeFile(file, body);
-    expect((await app.cached()).snapshot).toBeNull();
+    expect((await app.cached()).document).toBeNull();
     await expect(stat(file)).rejects.toThrow();
     mockFetch(() => room({ version: 3 }));
     await app.open();
-    expect((await app.cached()).snapshot?.version).toBe(3);
+    expect((await app.cached()).document?.version).toBe(3);
     expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
 
@@ -121,7 +138,7 @@ describe("corrupt files", () => {
     await chmod(file, 0o000);
     const hit = await app.cached();
     // As root a 000 file still reads; either way the open is not blocked.
-    expect([null, 2]).toContain(hit.snapshot?.version ?? null);
+    expect([null, 2]).toContain(hit.document?.version ?? null);
     mockFetch(() => room({ version: 4 }));
     expect((await app.open()).version).toBe(4);
   });
@@ -138,8 +155,8 @@ describe("a refused reload", () => {
     mockFetch(() => json({ error }, { status }));
     const app = await boot();
     await expect(app.open()).rejects.toThrow();
-    expect((await app.cached()).snapshot).toBeNull();
-    expect((await (await boot()).cached()).snapshot).toBeNull();
+    expect((await app.cached()).document).toBeNull();
+    expect((await (await boot()).cached()).document).toBeNull();
   });
 
   it.each([[503, { error: "briefing has expired" }], [410, { error: "something else" }], [429, {}]])(
@@ -150,7 +167,7 @@ describe("a refused reload", () => {
       mockFetch(() => json(body, { status }));
       const app = await boot();
       await expect(app.open()).rejects.toThrow();
-      expect((await app.cached()).snapshot?.version).toBe(2);
+      expect((await app.cached()).document?.version).toBe(2);
     },
   );
 
@@ -162,7 +179,7 @@ describe("a refused reload", () => {
     });
     const app = await boot();
     await expect(app.open()).rejects.toThrow();
-    expect((await app.cached()).snapshot).not.toBeNull();
+    expect((await app.cached()).document).not.toBeNull();
   });
 
   it("does not let a read that began before the refusal write the entry back", async () => {
@@ -182,29 +199,23 @@ describe("a refused reload", () => {
     await expect(app.open()).rejects.toThrow();
     release();
     await slow;
-    expect((await app.cached()).snapshot).toBeNull();
+    expect((await app.cached()).document).toBeNull();
   });
 });
 
-describe("whose snapshot it is", () => {
-  it("shows nothing of the old account after unpairing or pairing another", async () => {
+describe("who reads it", () => {
+  it("serves the document for the link and reports who reads it now, which changes with the pairing", async () => {
     await writeCredential(state.dir, ORIGIN, { deviceId: "dev_OLD", secret: "sec_OLD" });
-    mockFetch((call) =>
-      call.url.includes("/api/") ? json({ results: [] }) : room({ question: "Private question" }),
-    );
+    mockFetch((call) => (call.url.includes("/api/") ? json({ results: [] }) : room({ question: "Demo question" })));
     const app = await boot();
     await app.open();
-    expect((await app.cached()).snapshot?.question).toBe("Private question");
-    // Another account pairs on this computer.
+    const before = await app.cached();
+    expect(before.document?.question).toBe("Demo question");
+    expect(before.identity).not.toBeNull();
     await writeCredential(state.dir, ORIGIN, { deviceId: "dev_NEW", secret: "sec_NEW" });
-    expect(await app.cached()).toMatchObject({ cached: false, snapshot: null });
-    // Unpaired: the guest does not see the device's snapshot either.
-    const { rm } = await import("node:fs/promises");
-    await rm(join(state.dir, "subspace"), { recursive: true });
-    expect(await app.cached()).toMatchObject({ cached: false, snapshot: null });
-    // The original identity again is a hit.
-    await writeCredential(state.dir, ORIGIN, { deviceId: "dev_OLD", secret: "sec_OLD" });
-    expect((await app.cached()).snapshot?.question).toBe("Private question");
+    const after = await app.cached();
+    expect(after.identity).not.toBe(before.identity);
+    expect(JSON.stringify(after)).not.toContain("dev_");
   });
 
   it("is a miss when the link's server is no longer paired", async () => {
@@ -214,10 +225,10 @@ describe("whose snapshot it is", () => {
     const link = `${other}/r/share_TWO`;
     const app = await boot();
     await app.open(link);
-    expect((await app.cached(link)).cached).toBe(true);
+    expect((await app.cached(link)).document).not.toBeNull();
     const { rm } = await import("node:fs/promises");
     await rm(join(state.dir, "subspace"), { recursive: true });
-    expect((await app.cached(link)).cached).toBe(false);
+    expect((await app.cached(link)).document).toBeNull();
   });
 });
 
@@ -228,9 +239,8 @@ describe("limits and order", () => {
     const { storeSnapshot, readSnapshot, beginRead } = await import("../server/snapshot-cache");
     const newer = { ...base, version: 3, fetchedAt: "2026-12-13T10:00:02.000Z" };
     const older = { ...base, version: 2, fetchedAt: "2026-12-13T10:00:01.000Z" };
-    const owner = (await (await import("../server/relay")).identityOf(SHARE)).owner;
-    await storeSnapshot(newer, beginRead(), owner);
-    await storeSnapshot(older, beginRead(), owner);
+    await storeSnapshot(newer, beginRead());
+    await storeSnapshot(older, beginRead());
     expect((await readSnapshot(SHARE))?.version).toBe(3);
   });
 
@@ -242,11 +252,10 @@ describe("limits and order", () => {
       await app.open(`${ORIGIN}/r/link_${i}`);
       await new Promise((r) => setTimeout(r, 5));
     }
-    const { identity: owner } = await app.cached(`${ORIGIN}/r/link_0`);
     const files = (await readdir(dirOf())).filter((n) => n.endsWith(".json"));
     expect(files).toHaveLength(CACHE_MAX_ENTRIES);
-    expect(await readSnapshot(`${ORIGIN}/r/link_0`, owner)).toBeNull();
-    expect(await readSnapshot(`${ORIGIN}/r/link_${CACHE_MAX_ENTRIES}`, owner)).not.toBeNull();
+    expect(await readSnapshot(`${ORIGIN}/r/link_0`)).toBeNull();
+    expect(await readSnapshot(`${ORIGIN}/r/link_${CACHE_MAX_ENTRIES}`)).not.toBeNull();
   });
 });
 
@@ -262,5 +271,23 @@ describe("the read tool", () => {
       throw new TypeError("fetch failed");
     });
     await expect(openReview(SHARE)).rejects.toThrow();
+  });
+});
+
+describe("a refusal reaches every panel", () => {
+  it("the open that is refused announces the link to the refusal subscription", async () => {
+    mockFetch(() => room());
+    vi.resetModules();
+    const subs = new Map<string, Handler>();
+    const { default: contribute } = await import("../index.server");
+    contribute({
+      handle: (rpc: { name: string }, fn: Handler) => subs.set(rpc.name, fn),
+      addHook: () => undefined,
+    } as never);
+    const events: unknown[] = [];
+    (subs.get("review.refused.watch") as unknown as (i: unknown, c: unknown) => void)({}, { push: async (e: unknown) => events.push(e), signal: new AbortController().signal });
+    mockFetch(() => json({ error: "briefing has expired" }, { status: 410 }));
+    await expect(subs.get("review.open")!({ shareUrl: SHARE } as never)).rejects.toThrow();
+    expect(events).toEqual([expect.objectContaining({ link: SHARE, message: expect.stringContaining("expired") })]);
   });
 });

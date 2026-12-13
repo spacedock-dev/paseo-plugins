@@ -2,6 +2,7 @@ import {
   openExternalUrl,
   type PluginWorkspacePanelProps,
   useRpc,
+  useSubscription,
   useTabState,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
@@ -18,6 +19,8 @@ import {
   QUOTE_TOO_LONG,
   type LinkRefusal,
   refusalOfMessage,
+  refusalSubscription,
+  type StoredDocument,
   type ReviewComment,
   type ReviewSnapshot,
 } from "../shared/review";
@@ -272,6 +275,21 @@ function Gutter({ look, count, selected, onPress }: { look: Look; count: number;
   );
 }
 
+/** The stored document as a snapshot with nothing reader-dependent: no comments, decision or reviewer. Older than any fresh read. */
+function storedSnapshot(doc: StoredDocument): ReviewSnapshot {
+  return {
+    ...doc,
+    fetchedAt: "",
+    reviewerName: "",
+    publisherAccess: false,
+    commentSource: "session",
+    publisherReadError: null,
+    decideUrl: null,
+    comments: [],
+    decision: null,
+  };
+}
+
 /** How often an open panel looks for a new version or comments. */
 const REFRESH_MS = 60_000;
 const UPDATED_NOTICE_MS = 6_000;
@@ -385,11 +403,13 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [refusedAt, setRefusedState] = useState<{ link: string; at: number; refusal: LinkRefusal } | null>(null);
   const refusedState = refusedAt?.link === shareUrl ? refusedAt : null;
   const floor = Math.max(viewStart, refusedState?.at ?? 0);
-  const storedData = stored.data && stored.dataUpdatedAt >= floor ? stored.data : undefined;
+  const storedDoc = stored.data && stored.dataUpdatedAt >= floor ? stored.data.document : null;
   const freshData = query.data && query.dataUpdatedAt >= floor ? query.data : undefined;
   // What the person had written, kept when the passage it was on is gone from a new version.
   const [anchorSource, setAnchorSource] = useState<string | null>(null);
-  const [draftKept, setDraftKept] = useState(false);
+  // The quote as the tap set it, to tell an edited one.
+  const quoteAtTap = useRef("");
+  const [draftKept, setDraftKept] = useState<{ quote: string; body: string } | null>(null);
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);
   useEffect(() => {
@@ -419,13 +439,15 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // read never waits a frame; the effect keeps it for the next render. Receiving the same read twice changes nothing.
   const folded = useMemo(() => {
     let next = swap;
-    if (storedData?.snapshot) next = receive(next, storedData.snapshot, unsent);
+    if (storedDoc) next = receive(next, storedSnapshot(storedDoc), unsent);
     if (freshData) next = receive(next, freshData, unsent);
     // What was unsent is sent or dropped: a version that waited shows now.
     return settle(next, unsent);
-  }, [swap, storedData?.snapshot, freshData, unsent]);
+  }, [swap, storedDoc, freshData, unsent]);
   useEffect(() => setSwap(folded), [folded]);
   const snapshot = folded.shown?.shareUrl === shareUrl ? folded.shown : null;
+  // The stored document stands in until the fresh read lands; what depends on who reads comes only from that.
+  const commentsLoading = Boolean(snapshot) && !freshData && !query.isError;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
   // The passage a draft is on is found by its text: a new version that put another passage at the same
   // position does not select it.
@@ -493,8 +515,9 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       return;
     }
     setFocus(null);
-    if (body.trim() !== "") setDraftKept(true);
-  }, [focus, anchorSource, selected, blocks, body]);
+    // What was written, the edited quote with it, stays recoverable.
+    if (body.trim() !== "" || quote !== quoteAtTap.current) setDraftKept({ quote, body });
+  }, [focus, anchorSource, selected, blocks, body, quote]);
   // Coming back to a shown tab, or to the app, looks again.
   const { refetch } = query;
   const wasVisible = useRef(visible);
@@ -513,11 +536,21 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // It stays until a read newer than it arrives: a later failed refresh does not bring the document back.
   const refusal = current?.stop ? current : (refusedState?.refusal ?? null);
   const refused = Boolean(refusal?.stop);
+  const refuseHere = useCallback(
+    (link: string, found: LinkRefusal) => {
+      setRefusedState((now) => (now?.link === link ? now : { link, at: Date.now(), refusal: found }));
+      setSwap(EMPTY_SWAP);
+    },
+    [],
+  );
   useEffect(() => {
-    if (!current?.stop) return;
-    setRefusedState((now) => (now?.link === shareUrl ? now : { link: shareUrl, at: Date.now(), refusal: current }));
-    setSwap(EMPTY_SWAP);
-  }, [current, shareUrl]);
+    if (current?.stop) refuseHere(shareUrl, current);
+  }, [current, shareUrl, refuseHere]);
+  // Another panel's read found the link refused: this one stops showing it at once, without its own check.
+  useSubscription(refusalSubscription, {}, (event) => {
+    const found = refusalOfMessage(event.message);
+    if (found?.stop && event.link === shareUrl) refuseHere(shareUrl, found);
+  });
   // A newer read than the refusal ends it.
   useEffect(() => {
     if (refusedState && freshData && !current?.stop) setRefusedState(null);
@@ -613,16 +646,23 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
 
   const pickRow = (block: DocBlock, index: number) => {
     setRow(index);
-    setQuote(rowQuote(blocks, block, index).exact);
+    const exact = rowQuote(blocks, block, index).exact;
+    quoteAtTap.current = exact;
+    setQuote(exact);
   };
   const tap = (block: DocBlock) => {
+    // Nothing is written on a document whose comments have not arrived yet.
+    if (commentsLoading) return;
     const next = tapBubble(focus, block.key);
     if (next) {
       setAnchorSource(block.source);
-      setDraftKept(false);
+      setDraftKept(null);
       // A table comment is on one row, the first under the header until another is picked.
       if (block.kind === "table") pickRow(block, Math.min(1, tableRows(block).length - 1));
-      else setQuote(defaultQuote(block));
+      else {
+        quoteAtTap.current = defaultQuote(block);
+        setQuote(quoteAtTap.current);
+      }
       // A draft still being sent belongs to the passage it was written on, not to this one.
       if (comment.isPending && next.key !== focus?.key) setBody("");
       comment.reset();
@@ -651,7 +691,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         look={look}
         crumb="Reviews"
         title={snapshot.documentName}
-        synced={ago(query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : snapshot.fetchedAt)}
+        synced={query.dataUpdatedAt ? ago(new Date(query.dataUpdatedAt).toISOString()) : null}
         refreshing={query.isFetching}
         onBack={goBack}
         onHome={goHome}
@@ -665,14 +705,15 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       ) : folded.updatedTo !== null ? (
         <NoticeBar look={look} text={`Updated to v${folded.updatedTo}`} />
       ) : null}
-      {draftKept && !focus && body.trim() !== "" ? (
+      {draftKept && !focus ? (
         <NoticeBar
           look={look}
           text="Your draft is kept; its passage is not in this version. Tap a passage to continue it."
           action="Copy draft"
-          onAction={() => void copyText(body)}
+          onAction={() => void copyText(draftKept.body.trim() === "" ? draftKept.quote : `${draftKept.quote}\n\n${draftKept.body}`)}
         />
       ) : null}
+      {commentsLoading ? <NoticeBar look={look} text="Loading comments…" /> : null}
       {query.isError ? (
         <NoticeBar
           look={look}
