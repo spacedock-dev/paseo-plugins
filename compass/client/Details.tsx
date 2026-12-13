@@ -96,7 +96,7 @@ export function Details({ data }: { data: Reading }) {
         {technical && <Facts data={data} />}
       </View>
       {route.disclosure && <View style={{ gap: 6 }}>
-        <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination}.</Text>
+        <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination || "the selected AI provider"}.</Text>
         <Button kind="privacy" label="What is sent" expanded={privacy}
           icon={privacy ? "ChevronDown" : "ChevronRight"} onPress={() => setPrivacy(!privacy)} />
         {privacy && <Text style={s.notice}>{route.disclosure}</Text>}

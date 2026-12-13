@@ -1085,3 +1085,14 @@ it("The reader gets the optional selection count without unrelated diagnostic fi
   expect(result).toMatchObject({ panel: { selection: { selected_entries: 5 } } });
   expect(JSON.stringify(result)).not.toContain("ignored");
 });
+
+it.each(["next_step", "line_steps"])("The reader is asked to update an old board missing %s", async key => {
+  read = structuredClone(examples[1]);
+  delete (read.body as Record<string, unknown>)[key];
+  expect(await call()).toMatchObject({ state: "update-compass" });
+});
+
+it("The reader receives the board's unavailable view without losing its state", async () => {
+  read = { ...examples[1], body: { ...claude, drift_view: { ...claude.drift_view, state: "unavailable" } } };
+  expect(await call()).toMatchObject({ state: "panel", panel: { drift_view: { state: "unavailable" } } });
+});

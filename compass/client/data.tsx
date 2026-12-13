@@ -4,7 +4,7 @@ import { z } from "zod";
 import { Text, View } from "react-native";
 import { cancelRpc, pressRpc, saveRpc, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { Panel } from "./Panel";
-import { problem, project, running, type Target } from "./project";
+import { jobNotice, problem, project, running, type Snapshot, type Target } from "./project";
 import type { Check, Reading } from "./types";
 
 type Props = Pick<PluginWorkspacePanelProps, "theme" | "layout">;
@@ -17,7 +17,23 @@ const refusals = new Map([
   ["unobservable", "Compass can't observe the end of this turn."],
   ["revision-after-end", "The goal changed after the session ended."],
 ]);
-type Edit = { text: string; revision: number; binding: string; conflict?: boolean; error?: string };
+type Job = NonNullable<BoardPanel["reading_job"]> & { already?: boolean };
+type ActionMessage = Extract<Check, { kind: "stopped" }> | { kind: "refused" };
+type Edit = {
+  text: string; revision: number; scope: string; conflict?: boolean; error?: string;
+  reloading?: boolean; compare?: boolean;
+};
+
+type Identity = { scope: string; revision: number; jobId?: string };
+
+function identity({ panel, port, binding }: Snapshot): Identity {
+  const { harness, sid, resume_id, annotation_revision } = panel.session;
+  return {
+    scope: JSON.stringify([port, binding, harness, sid, resume_id]),
+    revision: annotation_revision ?? 0,
+    jobId: panel.reading_job?.id,
+  };
+}
 
 function Message({ theme, children }: Props & { children: string }) {
   return (
@@ -55,13 +71,17 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const cancel = useRpc(cancelRpc);
   const save = useRpc(saveRpc);
   const [generation, setGeneration] = useState(0);
-  const refresh = useCallback(() => setGeneration(n => n + 1), []);
+  // Fence the old subscription immediately, even before React runs cleanup.
+  const stream = useRef(0);
+  const refresh = useCallback(() => setGeneration(++stream.current), []);
+  const current = useRef<Identity | undefined>(undefined);
   const [event, setEvent] = useState<PanelEvent>();
   const [edit, setEdit] = useState<Edit>();
-  const [override, setOverride] = useState<Check>();
-  const [job, setJob] = useState<BoardPanel["reading_job"]>();
+  const [override, setOverride] = useState<ActionMessage>();
+  const [notice, setNotice] = useState<Extract<Check, { kind: "job" }>["notice"]>();
+  const [job, setJob] = useState<Job>();
   const [pending, setPending] = useState(false);
-  const busy = useRef(false);
+  const busy = useRef<Identity | undefined>(undefined);
   const previous = useRef(status);
   useEffect(() => {
     const ended = previous.current === "running" && status === "idle";
@@ -72,36 +92,71 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   }, [status, refresh]);
 
   function receive(next: PanelEvent) {
+    if (generation !== stream.current) return;
+    const previous = current.current;
+    const incoming = next.state === "panel" ? identity(next) : undefined;
+    const same = incoming && previous && incoming.scope === previous.scope;
+    if (same && incoming.revision < previous.revision) return;
+    const revised = !same || previous.revision !== incoming.revision;
+    const newJob = incoming?.jobId !== previous?.jobId;
+    if (revised || newJob) {
+      busy.current = undefined;
+      setPending(false);
+    }
+    current.current = incoming;
     setEvent(next);
     setJob(undefined);
-    setOverride(undefined);
+    if (revised || (newJob && incoming?.jobId)) setOverride(undefined);
+    // A poll may change the phase or the next route, not the disclosure of
+    // the check already in progress.
+    const watched = next.state === "panel" && next.panel.reading_job;
+    const published = watched ? jobNotice(watched, next.panel.reading_route) : undefined;
+    setNotice(old => revised || newJob ? published : old ?? published);
+    if (incoming) setEdit(old => {
+      if (!old || old.scope !== incoming.scope || !old.reloading) return old;
+      return { text: old.text, scope: old.scope, revision: incoming.revision, compare: true };
+    });
   }
 
-  // A double tap can precede React disabling the button. Only reads retry.
-  async function once<T>(run: () => Promise<T>) {
-    if (busy.current) return;
-    busy.current = true;
+  function matches({ scope, revision, jobId }: Identity) {
+    return current.current?.scope === scope && current.current.revision === revision && current.current.jobId === jobId;
+  }
+
+  // Each reply owns a single request slot. Replacing the session, revision or
+  // job releases it so even a late rejection cannot clear a newer request.
+  async function once<T>(issued: Identity, run: () => Promise<T>, apply: (answer: T) => void) {
+    if (busy.current || !matches(issued)) return;
+    const token = { ...issued };
+    busy.current = token;
     setPending(true);
     try {
-      await run();
+      const answer = await run();
+      if (busy.current === token) apply(answer);
     } catch {
+      if (busy.current !== token) return;
       if (edit) setEdit({ ...edit, error: "Compass couldn't confirm the save." });
       else setOverride({ kind: "stopped", reason: "Compass couldn't confirm the action.", action: "Refresh" });
     } finally {
-      busy.current = false;
-      setPending(false);
+      if (busy.current === token) {
+        busy.current = undefined;
+        setPending(false);
+      }
     }
   }
 
-  function reading(data: Reading, current: Extract<PanelEvent, { state: "panel" }>): Reading {
-    const { panel, binding } = current;
+  function reading(data: Reading, snapshot: Snapshot): Reading {
+    const { panel, binding } = snapshot;
     const { session } = data;
     const bound = { ...target, binding };
-    const revision = panel.session.annotation_revision ?? 0;
+    const { scope, revision } = identity(snapshot);
     const active = job ?? panel.reading_job;
-    const conflict = edit && (edit.conflict || edit.revision !== revision || edit.binding !== binding);
+    const issued = { scope, revision, jobId: active?.id };
+    const check = job ? running(job, job.already) : session.check;
+    const changed = edit && edit.scope !== scope;
+    const conflict = edit && (edit.conflict || edit.revision !== revision);
     const reload = () => {
-      setEdit(undefined);
+      setEdit(edit && conflict && !changed ? { ...edit, reloading: true } : undefined);
+      setOverride(undefined);
       setEvent(undefined);
       refresh();
     };
@@ -112,11 +167,13 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       if (answer.state === "running" || answer.state === "in-flight") {
         if (!answer.job) return stopped("Compass is busy with another check.");
         const next = { ...answer.job, notice: answer.state === "running" ? answer.notice ?? answer.job.notice : answer.job.notice };
-        setJob(next);
-        setOverride(running(next, session.route.disclosure, answer.state === "in-flight"));
+        current.current = { scope, revision, jobId: next.id };
+        setJob({ ...next, already: answer.state === "in-flight" });
+        setNotice(jobNotice(next, panel.reading_route));
+        setOverride(undefined);
         refresh();
       } else if (answer.state === "adoption-refused") {
-        stopped("The draft changed. Compass didn't start a check.", "Reload goal");
+        setOverride({ kind: "refused" });
       } else if (answer.state === "revision-changed") {
         stopped("The goal changed before the check started.", "Reload goal");
       } else if (answer.state === "failed" || answer.state === "cancelled") {
@@ -128,34 +185,37 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     }
 
     return {
-      ...data, session: { ...session, check: override ?? session.check },
-      edit: edit && { ...edit, conflict, changed: edit.binding !== binding },
+      ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused" } } :
+        { ...session, check: override ?? (check.kind === "job" ? { ...check, notice } : check) },
+      edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
       actions: {
-        edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, binding }),
-        change: text => setEdit(old => old && { ...old, text, error: undefined }),
-        discard: () => setEdit(undefined),
+        edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
+        change: text => {
+          if (!busy.current) setEdit(old => old && { ...old, text, error: undefined });
+        },
+        discard: () => { if (!busy.current) setEdit(undefined); },
         refresh: reload,
-        save: pending || !edit || conflict ? undefined : () => once(async () => {
-          const result = await save({ ...bound, revision: edit.revision, goal: edit.text });
-          if (result.state === "saved") reload();
-          else if (result.state === "revision-changed" || result.state === "changed") {
-            setEdit({ ...edit, conflict: true });
-            refresh();
-          } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
-        }),
-        check: pending || active || session.blocked ? undefined : () => once(async () => {
-          follow(await press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }));
-        }),
-        cancel: pending || !active || active.cancelling ? undefined : () => once(async () => {
-          const result = await cancel({ ...bound, job: active.id });
-          if (result.state === "cancelling") {
-            const next = { ...active, cancelling: true };
-            setJob(next);
-            setOverride(running(next, session.route.disclosure));
-          } else if (result.state === "not-running") stopped("The check already stopped.");
-          else stopped("Compass couldn't cancel the check.");
-          refresh();
-        }),
+        save: pending || !edit || changed || conflict ? undefined : () => once(issued,
+          () => save({ ...bound, revision: edit.revision, goal: edit.text }), result => {
+            if (result.state === "saved") {
+              current.current = { scope, revision: result.revision, jobId: undefined };
+              reload();
+            } else if (result.state === "revision-changed" || result.state === "changed") {
+              if (result.revision != null) current.current = { ...issued, revision: result.revision };
+              setEdit({ ...edit, conflict: true });
+              refresh();
+            } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
+          }),
+        check: pending || active || session.blocked ? undefined : () => once(issued,
+          () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
+        cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
+          () => cancel({ ...bound, job: active.id }), result => {
+            if (result.state === "cancelling") {
+              setJob({ ...active, cancelling: true });
+              refresh();
+            } else if (result.state === "not-running") stopped("The check already stopped.");
+            else stopped("Compass couldn't cancel the check.");
+          }),
       },
     };
   }

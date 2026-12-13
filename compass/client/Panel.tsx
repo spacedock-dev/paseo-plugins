@@ -36,7 +36,7 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
         {warning}
         {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
         <View style={s.actions}>
-          {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> : <Button label="Reload goal" />}
+          {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> : <Button label="Reload goal" onPress={data.actions?.refresh} />}
         </View>
       </View>
     );
@@ -74,12 +74,18 @@ function SessionBody({ data }: { data: Reading }) {
   const edit = data.actions?.edit ?? (() => setDraft(saved));
   if (draft !== undefined) {
     const conflict = data.edit?.conflict;
-    const label = conflict ? "Your edit" : "Goal";
+    if (data.edit?.changed) return (
+      <View style={s.card}>
+        <Text style={s.question}>The session or board changed.</Text>
+        <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View>
+      </View>
+    );
+    const label = conflict || data.edit?.compare ? "Your edit" : "Goal";
     return (
       <View style={s.card}>
-        {conflict && <>
-          <Text style={s.question}>{data.edit?.changed ? "The session or board changed." : "Someone saved a different goal."}</Text>
-          <Text style={s.why}>{saved}</Text>
+        {(conflict || data.edit?.compare) && <>
+          <Text style={s.question}>{conflict ? "Someone saved a different goal." : "Current goal"}</Text>
+          {!data.edit?.awaiting && <Text style={s.why}>{saved}</Text>}
           <Text style={[s.caption, { marginBottom: 12 }]}>Your edit is still here.</Text>
         </>}
         <Text style={[s.label, { marginBottom: 6 }]}>{label}</Text>
@@ -89,7 +95,7 @@ function SessionBody({ data }: { data: Reading }) {
         {data.edit?.error && <Text style={s.why}>{data.edit.error}</Text>}
         {conflict ? <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View> :
           <View style={[s.actions, { justifyContent: "flex-end", gap: 8 }]}>
-            <Button kind="ghost" label="Cancel" onPress={data.actions?.discard ?? (() => setDraft(undefined))} />
+            <Button kind="ghost" label="Cancel" onPress={data.edit?.pending ? undefined : data.actions?.discard ?? (() => setDraft(undefined))} />
             <Button kind="primary" label="Save goal" onPress={data.actions?.save} />
           </View>}
       </View>

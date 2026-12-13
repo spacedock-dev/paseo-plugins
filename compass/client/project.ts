@@ -1,5 +1,5 @@
 import type { PanelEvent, Panel } from "../shared/compass";
-import type { Check, Departure, Goal, Level, PanelData, Problem } from "./types";
+import type { Check, Goal, Level, PanelData, Problem } from "./types";
 
 export type Snapshot = Extract<PanelEvent, { state: "panel" }>;
 export type Target = { workspaceId: string; agentId: string };
@@ -40,9 +40,9 @@ export function problem(state: string): Problem {
 }
 
 function time(seconds?: number | null) {
-  if (seconds == null) return "Time unavailable";
+  if (seconds == null) return;
   const d = new Date(seconds * 1000);
-  if (!Number.isFinite(d.getTime())) return "Time unavailable";
+  if (!Number.isFinite(d.getTime())) return;
   return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
 }
 
@@ -62,63 +62,94 @@ function goal({ session: s, draft, goal_history }: Panel): Goal {
   return {
     kind: suggested ? "draft" : "saved", revision: s.annotation_revision ?? 0,
     text: suggested ? suggested.text : s.annotation_goal!,
-    time: time(suggested ? suggested.at : s.annotation_goal_saved_at ?? s.annotation_at),
+    time: time(suggested ? suggested.at : s.annotation_goal_saved_at ?? s.annotation_at) ?? "Time unavailable",
     source: suggested ? (suggested.cut ? "Drafted from part of the session goal" : source(suggested.source, true)) :
       source(s.annotation_goal_source),
     historyUnavailable: goal_history === null,
     bindingWhy: s.annotation_binding_why || undefined,
-    history: (goal_history ?? []).map(g => ({ text: g.goal, source: source(g.source), time: time(g.at) })),
+    history: (goal_history ?? []).map(g => ({ text: g.goal, source: source(g.source), time: time(g.at) ?? "Time unavailable" })),
   };
 }
 
-function departures({ drift_view: drift, citations }: Panel): Departure[] {
+function departures({ drift_view: drift, citations }: Panel) {
   const facts = new Map(citations.map(fact => [fact.fact_id, fact]));
   return (drift.lines ?? []).filter(line => line.key && drift.departures?.includes(line.key)).map(line => ({
     rule: line.clause || line.detail || "Your goal",
+    detail: line.clause ? line.detail : undefined,
     quotes: (line.cites ?? []).flatMap(id => {
       const fact = facts.get(id);
       if (!fact?.summary) return [];
       const who = fact.type === "user_message" ? "You said" :
         fact.type === "agent_message" || fact.type === "assistant_message" ? "Agent said" :
           fact.subject === "write" ? "File write" : "Tool report";
-      return [{ who, text: fact.summary, number: fact.number ?? null, at: time(fact.at) }];
+      return [{ who, text: fact.summary, number: fact.number ?? null, at: time(fact.at) ?? "Time unavailable" }];
     }),
   }));
 }
 
-export function running(job: NonNullable<Panel["reading_job"]>, disclosure?: string, already = false): Check {
+type Job = NonNullable<Panel["reading_job"]>;
+
+export function jobNotice(job: Job, route: Panel["reading_route"]) {
+  if (!job.notice) return;
+  const { destination, provider = job.provider } = job.notice;
+  const selected = route?.words_destination || route?.destination || route?.vendor;
+  const vendor = destination === "api.anthropic.com" ? "Anthropic" : destination === "api.openai.com" ? "OpenAI" : destination;
+  const matches = (value?: string) => value === destination || value === vendor;
+  if (route?.disclosure && provider === route.provider && (!job.provider || job.provider === provider) &&
+      destination && matches(selected) && (!route.destination || matches(route.destination))) return route.disclosure;
+  return destination ? "This check sends data to " + destination + "." : undefined;
+}
+
+export function running(job: Job, already = false): Extract<Check, { kind: "job" }> {
   const phase = job.steps?.find(step => step.phase === job.phase)?.text || "Reading the session against your goal…";
-  return { kind: "job", phase: job.cancelling ? "Cancelling…" : (already ? "A check is already running. " : "") + phase,
-    notice: job.notice ? disclosure : undefined };
+  return { kind: "job", phase: job.cancelling ? "Cancelling…" : (already ? "A check is already running. " : "") + phase };
 }
 
 function answer({ panel: p, stopped }: Snapshot): Check {
   const { session: s, drift_view: d, reading_job: job } = p;
-  if (job) return running(job, p.reading_route?.disclosure);
+  if (job) return running(job);
   if (stopped === "cancelled") return { kind: "stopped", reason: "Check cancelled.", action: "retry" };
+  const reason = stopped || d.latest_check_withheld || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate
+    ? s.annotation_reading_withheld || "Compass withheld the latest check." : undefined;
   const stale = d.stale?.kind;
-  if (stale === "withdrawn" || stale === "intent" || stale === "work") return { kind: "stale", stale };
-  if (p.revision_read != null && p.revision_read !== s.annotation_revision) return { kind: "stale", stale: "intent" };
-  if (stopped || d.latest_check_withheld || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate) {
-    return { kind: "stopped", reason: s.annotation_reading_withheld || "Compass withheld the latest check.", action: "retry" };
-  }
+  if (stale === "withdrawn" || stale === "intent" || stale === "work") return { kind: "stale", stale, reason };
+  if (p.revision_read != null && p.revision_read !== s.annotation_revision) return { kind: "stale", stale: "intent", reason };
+  if (reason) return { kind: "stopped", reason, action: "retry" };
+
   const codex = s.harness === "codex";
   const estimate = !codex && !d.reading && d.pill && d.pill.source !== "analysis";
-  if (!d.reading && !estimate) return { kind: "unchecked" };
+  if (!d.reading && !estimate) {
+    if (!codex && d.estimate?.level === "not_enough") {
+      return { kind: "result", answer: "absence", word: "Too early to tell", estimate: true, why: "" };
+    }
+    return { kind: "unchecked" };
+  }
   const level = !codex && d.pill && (estimate || (d.pill.source === "analysis" && !d.analysis?.withheld))
     ? levels.get(d.pill.level) : undefined;
+  const checked = time(p.checked_at);
+  const findings = departures(p);
   const why = [...(d.analysis?.reasons ?? []).map(key => reasons.get(key)),
-    ...(d.lines ?? []).filter(line => line.state === "departs").map(line => line.detail)].filter(Boolean).join(" ");
+    ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
     kind: "result" as const, why: why || (level === "On track" ? "No departure found in what Compass read." : ""),
-    checkedAgo: p.checked_at == null ? undefined : "at " + time(p.checked_at),
+    checkedAgo: checked && "at " + checked,
     entriesSince: p.entries_since ?? undefined, revisionRead: p.revision_read ?? undefined,
     capacity: p.prompt_size ? { promptKB: Math.ceil(p.prompt_size.prompt_bytes / 1024),
       maximumKB: Math.ceil(p.prompt_size.maximum_prompt_bytes / 1024) } : undefined,
   };
-  if (!level && !codex) return { ...result, answer: "absence",
-    word: d.analysis?.reasons.includes("goal-unclear") ? "Goal too vague to check" : "Can't tell" };
-  return { ...result, answer: "stored", level, departures: departures(p), estimate: !!estimate };
+  // A pill is optional. The board publishes the finding and evidence separately.
+  if (!level && !findings.length) {
+    const vague = d.analysis?.reasons.includes("goal-unclear") ||
+      d.lines?.some(line => line.key === "goal" && line.result === "goal too vague to analyze against");
+    if (vague) return { ...result, answer: "absence", word: "Goal too vague to check" };
+    if (d.analysis?.level === "not_enough" && d.analysis.reasons.includes("outcome-not-reached")) {
+      return { ...result, answer: "absence", word: "Too early to tell" };
+    }
+    if (!codex || d.lines?.some(line => line.state === "cant-tell")) {
+      return { ...result, answer: "absence", word: "Can't tell" };
+    }
+  }
+  return { ...result, answer: "stored", level, departures: findings, estimate: !!estimate };
 }
 
 export function project(snapshot: Snapshot, target: Target, title: string): PanelData {
@@ -137,15 +168,16 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     !route?.disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
       next: "Wait for the agent to finish a turn." } : undefined;
-  const step = check.kind === "job" || check.kind === "stale" && check.stale === "intent" && !d.stale
-    ? undefined : p.next_step ?? undefined;
+  const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
+  const step = check.kind === "job" || superseded && !d.stale ? undefined : p.next_step ?? undefined;
   if (blocked && step?.control === "resume-ai") blocked.next = step.sentence;
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,
     board: { port }, goal: goal(p), check, blocked, liveOn: d.live_on, step,
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
-      return next && check.kind !== "job" && check.kind !== "stopped" ?
+      return next && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
+        !(check.kind === "stale" && (check.stale !== "work" || check.reason)) ?
         [{ clause: line.clause || "Goal", sentence: next.sentence }] : [];
     }),
     route: { model: route?.model || "Unavailable", signIn: route?.label || route?.provider || undefined,

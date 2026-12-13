@@ -27,6 +27,14 @@ disclosure. The first check also shows it while the job runs. Only a press
 starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
+Reload goal keeps your words beside the newly saved goal for comparison.
+While a save is pending, the editor disables typing and Cancel. A different
+board or session cannot inherit those words or the previous check's Cancel.
+
+A cited departure stays visible even when Compass gives no level. The
+panel distinguishes “Too early to tell”, “Can't tell” and “Goal too vague
+to check”. If a check fails after the goal or work changes, the panel
+shows the reason alongside “Out of date”.
 
 The panel shows the board's next step. Edit goal opens the editor. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.

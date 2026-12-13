@@ -35,14 +35,14 @@ export type Result = {
   entriesRead?: readonly number[];
   capacity?: { promptKB: number; maximumKB: number };
 } & (
-  | { answer: "absence"; word: "Can't tell" | "Goal too vague to check"; next?: string | { edit: true } }
+  | { answer: "absence"; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
   | { answer: "stored"; level?: Level; departures: Departure[]; steer?: string }
 );
 export type Check =
   | { kind: "unchecked" }
   | { kind: "job"; phase: string; notice?: string }
   | { kind: "stopped"; reason: string; action: "Refresh" | "Reload goal" | "retry" }
-  | { kind: "stale"; stale: Stale }
+  | { kind: "stale"; stale: Stale; reason?: string }
   | Result;
 
 export type Session = {
@@ -74,7 +74,7 @@ export type PanelData = Follow & (
   | { problem: Problem }
   | {
       session: Session;
-      edit?: { text: string; conflict?: boolean; changed?: boolean; error?: string };
+      edit?: { text: string; conflict?: boolean; changed?: boolean; compare?: boolean; pending?: boolean; awaiting?: boolean; error?: string };
       actions?: {
         edit: () => void;
         change: (text: string) => void;

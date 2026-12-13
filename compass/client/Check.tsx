@@ -18,7 +18,7 @@ const staleReasons = {
 function Headline({ title, level }: { title: string; level?: Level }) {
   const s = useStyles();
   const color = level ? s.c[levels[level][1]] :
-    title === "Out of date" ? s.c.statusWarning : title === "Can't tell" || title === "Goal too vague to check"
+    title === "Out of date" ? s.c.statusWarning : title === "Can't tell" || title === "Goal too vague to check" || title === "Too early to tell"
       ? s.c.foregroundMuted : s.c.foreground;
   return (
     <View style={[s.row, { marginTop: 10, flexWrap: "wrap", gap: 10 }]}>
@@ -38,7 +38,8 @@ function Headline({ title, level }: { title: string; level?: Level }) {
 
 function CheckButton({ again = true, data }: { again?: boolean; data: Reading }) {
   const s = useStyles();
-  return (
+  return <>
+    {data.session.goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
     <View style={s.actions}>
       {again ? <Button label="Check progress again" icon="RotateCw" onPress={data.actions?.check} /> : <Button label="Check progress" kind="primary" onPress={data.actions?.check} />}
       <View style={[s.row, { gap: 5 }]}>
@@ -46,14 +47,14 @@ function CheckButton({ again = true, data }: { again?: boolean; data: Reading })
         <Text style={s.label}>Uses AI</Text>
       </View>
     </View>
-  );
+  </>;
 }
 
-function Evidence({ departures, codex }: { departures: Departure[]; codex: boolean }) {
+function Evidence({ departures, showTitle }: { departures: Departure[]; showTitle: boolean }) {
   const s = useStyles();
   return (
     <View style={[s.rule, { paddingTop: 12, gap: 8 }]}>
-      {!codex && <Text style={{ ...s.font(s.base - 1), fontWeight: "600" }}>Departs from your goal · {departures.length}</Text>}
+      {showTitle && <Text style={{ ...s.font(s.base - 1), fontWeight: "600" }}>Departs from your goal · {departures.length}</Text>}
       {departures.map(({ rule, quotes }, index) => (
         <View key={index} style={{ gap: 8 }}>
           <Text style={s.label}>"{rule}"</Text>
@@ -108,7 +109,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   const { blocked } = data.session;
   const codex = data.provider === "codex";
   const level = result.answer === "stored" && !codex ? result.level : undefined;
-  const title = result.answer === "absence" ? result.word : codex ?
+  const title = result.answer === "absence" ? result.word : !level ?
     result.departures.length ? `Departs from your goal · ${result.departures.length}` : "No departure found in what Compass read"
     : level;
   const since = result.entriesSince === 1 ? " · 1 new entry since" :
@@ -118,7 +119,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
       {blocked && <>
         <Text style={s.why}>{blocked.reason}</Text>
         <Next>{blocked.next}</Next>
-        <Text style={s.caption}>Last saved check</Text>
+        {!result.estimate && <Text style={s.caption}>Last saved check</Text>}
       </>}
       {result.estimate && <Text style={s.label}>Live estimate</Text>}
       {title && <Headline title={title} level={level} />}
@@ -126,13 +127,13 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
       {result.answer === "absence" ? (
         result.next && <Next>{typeof result.next !== "string" ? <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View> : result.next}</Next>
       ) : result.departures.length > 0 && <>
-        <Evidence departures={result.departures} codex={codex} />
+        <Evidence departures={result.departures} showTitle={!!level} />
         {!blocked && <Steer correction={data.correction} suggestion={result.steer} />}
       </>}
+      <Steps data={data} edit={edit} />
       {!result.estimate && <Text style={[s.caption, { marginTop: 10 }]}>
         {result.checkedAgo ? `Checked ${result.checkedAgo}` : "Check time unavailable"}{since}
       </Text>}
-      <Steps data={data} edit={edit} />
       {!blocked && data.correction !== "refused" && (result.answer === "stored" || data.session.step?.control === "check-progress") && <CheckButton data={data} again={!result.estimate} />}
     </>
   );
@@ -155,12 +156,15 @@ function Steps({ data, edit }: Props) {
 
 function Body({ data, edit }: Props) {
   const s = useStyles();
-  const { check, goal, blocked } = data.session;
+  const { check, blocked } = data.session;
   const steps = <Steps data={data} edit={edit} />;
   if (blocked && check.kind !== "job" && check.kind !== "result") return <>
     <Text style={s.why}>{blocked.reason}</Text>
     <Next>{blocked.next}</Next>
-    {check.kind === "stale" && <Headline title="Out of date" />}
+    {check.kind === "stale" && <>
+      <Headline title="Out of date" />
+      {check.reason && <Text style={s.why}>{check.reason}</Text>}
+    </>}
     {check.kind === "stopped" && <Text style={s.why}>{check.reason}</Text>}
   </>;
   switch (check.kind) {
@@ -182,7 +186,6 @@ function Body({ data, edit }: Props) {
     case "unchecked":
       return <>
         <Text style={s.why}>Not checked yet.</Text>
-        {goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
         {steps}
         <CheckButton data={data} again={false} />
       </>;
@@ -190,6 +193,7 @@ function Body({ data, edit }: Props) {
       return <>
         <Headline title="Out of date" />
         <Text style={s.why}>{staleReasons[check.stale]}</Text>
+        {check.reason && <Text style={s.why}>{check.reason}</Text>}
         {steps}
         <CheckButton data={data} />
       </>;
