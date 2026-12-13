@@ -40,11 +40,12 @@ async function candidates(signal: AbortSignal) {
   return files.sort((a, b) => b.age - a.age || a.port - b.port);
 }
 
-// The last pre-Paseo tag is 3.7.1. Pin the inclusive floor when Compass cuts v1.
+// 3.8.0 had the routes, but on a long Claude Code history it answered every new
+// session as ambiguous. 3.8.1 is the first release a reader can rely on.
 function compatible(version: unknown) {
   if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) return false;
   const [major, minor, patch] = version.split(".").map(Number);
-  return major > 3 || (major === 3 && (minor > 7 || (minor === 7 && patch > 1)));
+  return major > 3 || (major === 3 && (minor > 8 || (minor === 8 && patch >= 1)));
 }
 
 export async function discover(signal: AbortSignal, peer?: Peer, pinnedPort?: number) {
