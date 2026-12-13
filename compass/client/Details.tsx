@@ -49,7 +49,7 @@ function Facts({ data }: { data: Reading }) {
   const s = useStyles();
   const { board, route, workspace, sid, goal, check, reading } = data.session;
   const rows = [
-    ["Board", `Port ${board.port}${board.newestOfTwo ? " · newest of two boards that answered" : " · newest healthy board"}`],
+    ["Board", `Port ${board.port} · newest healthy board`],
     ["Check model", route.model],
   ];
   const { agentId, resumeId, numbered, checksLeft } = data.session;

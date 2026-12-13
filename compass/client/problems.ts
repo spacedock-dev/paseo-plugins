@@ -36,3 +36,14 @@ export function policyProblem(reason: string | null) {
       return problem(reason);
   }
 }
+
+export function eligibilityStep(reason?: string | null) {
+  switch (reason) {
+    case "settling": return "Wait for the session to settle for a few seconds, then check progress again.";
+    case "stop-settling": return "Wait a few seconds, then check progress again.";
+    case "turn-stop":
+    case "idle-unknown": return "Check progress while the session is working, or after it ends.";
+    case "unobservable": return "Check progress while the session is working.";
+    case "revision-after-end": return "Resume the session and let it do some work, then check progress again.";
+  }
+}

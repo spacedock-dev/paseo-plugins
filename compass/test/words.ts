@@ -43,7 +43,7 @@ const noBoard = "No Compass board answered. Next step Start Compass on the compu
 const setup = "Compass checks your agent's work against your goal. Compass and your sessions must be on the computer running Paseo's daemon. Which setup applies? Compass isn't installed Paseo runs in Docker Compass runs elsewhere";
 const docker = "The Compass plugin can't reach the board from Docker. Next step Run Paseo's daemon outside Docker on the computer running Compass.";
 const secondHost = "Paseo and Compass are on different computers. Next step Run Compass on the computer running Paseo's daemon.";
-const boards = "Show technical details Board Port 8742 · newest of two boards that answered Check model claude-sonnet-5-5 Entries read #1, #4, #12, #22, #41, #43 Prompt size 38 KB of 512 KB Agent claude · a1-7f3c2e Workspace storefront/checkout-redesign Daily checks 94 of 100 left";
+const boards = "Show technical details Board Port 8742 · newest healthy board Check model claude-sonnet-5-5 Entries read #1, #4, #12, #22, #41, #43 Prompt size 38 KB of 512 KB Agent claude · a1-7f3c2e Workspace storefront/checkout-redesign Daily checks 94 of 100 left";
 const boardOld = "This version of Compass is too old for the plugin. Next step Update Compass on the computer running Paseo.";
 const pluginOld = "This board needs a newer plugin. Next step Update the Compass plugin in Paseo.";
 const starting = "The agent is starting. Next step Compass will look for the session when the agent is ready.";
@@ -95,8 +95,9 @@ export const words = {
   "sent": [follow, goal, sent, glance, tiles, happened, events, technical, privacy],
   "home-missing": [follow, homeMissing, setup],
   "no-board": [follow, noBoard, 'With the Compass skill installed, ask your agent to "open Compass".', setup],
-  "docker": [follow, docker],
-  "second-host": [follow, secondHost],
+  "not-installed": [follow, "Compass isn't installed. Next step Follow the setup guide at github.com/spacedock-dev/compass to start the board.", setup],
+  "docker": [follow, docker, setup],
+  "second-host": [follow, secondHost, setup],
   "multiple-boards": [follow, goal, ontrack, glance, tiles, happened, earlyEvents, boards, privacy],
   "board-old": [follow, boardOld],
   "plugin-old": [follow, pluginOld],

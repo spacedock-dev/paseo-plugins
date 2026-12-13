@@ -1,4 +1,4 @@
-import type { Check, PanelData, Reading, Result, Session } from "../client/types";
+import type { Check, PanelData, Problem, Reading, Result, Session } from "../client/types";
 
 // Synthetic route disclosures from the approved mockup.
 const routes = {
@@ -67,6 +67,10 @@ function session(check: Check, changes: Partial<Session> = {}): Reading {
 function problem(reason: string, next: string, setup?: "home-missing" | "no-board") {
   return { ...follow, problem: { reason, next, setup } };
 }
+function noBoard(choice?: Problem["choice"]) {
+  const base = problem("No Compass board answered.", "Start Compass on the computer running Paseo's daemon.", "no-board");
+  return { ...base, problem: { ...base.problem, choice } };
+}
 function blocked(reason: string, next: string, reading?: Session["reading"]) {
   return session(off, { blocked: { reason, next }, reading });
 }
@@ -119,10 +123,11 @@ export const states = {
   composer: { ...session(off), correction: "composer" },
   sent: { ...session(off), correction: "sent" },
   "home-missing": problem("Paseo can't find Compass home.", "Set PASEO_COMPASS_HOME to the Compass folder on the computer running Paseo's daemon.", "home-missing"),
-  "no-board": problem("No Compass board answered.", "Start Compass on the computer running Paseo's daemon.", "no-board"),
-  docker: problem("The Compass plugin can't reach the board from Docker.", "Run Paseo's daemon outside Docker on the computer running Compass."),
-  "second-host": problem("Paseo and Compass are on different computers.", "Run Compass on the computer running Paseo's daemon."),
-  "multiple-boards": { ...session(on, { ...early, board: { port: 8742, newestOfTwo: true } }), technicalOpen: true },
+  "no-board": noBoard(),
+  "not-installed": noBoard("not-installed"),
+  docker: noBoard("docker"),
+  "second-host": noBoard("second-host"),
+  "multiple-boards": { ...session(on, early), technicalOpen: true },
   "board-old": problem("This version of Compass is too old for the plugin.", "Update Compass on the computer running Paseo."),
   "plugin-old": problem("This board needs a newer plugin.", "Update the Compass plugin in Paseo."),
   starting: problem("The agent is starting.", "Compass will look for the session when the agent is ready."),

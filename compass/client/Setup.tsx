@@ -5,17 +5,17 @@ import { Button, Next, useStyles } from "./ui";
 
 const alternatives = [
   {
-    label: "Compass isn't installed",
+    id: "not-installed", label: "Compass isn't installed",
     reason: "Compass isn't installed.",
     next: "Follow the setup guide at github.com/spacedock-dev/compass to start the board.",
   },
   {
-    label: "Paseo runs in Docker",
+    id: "docker", label: "Paseo runs in Docker",
     reason: "The Compass plugin can't reach the board from Docker.",
     next: "Run Paseo's daemon outside Docker on the computer running Compass.",
   },
   {
-    label: "Compass runs elsewhere",
+    id: "second-host", label: "Compass runs elsewhere",
     reason: "Paseo and Compass are on different computers.",
     next: "Run Compass on the computer running Paseo's daemon.",
   },
@@ -27,7 +27,7 @@ type Alternative = typeof alternatives[number];
 // Let the reader identify their setup without probing the host.
 export function Setup({ problem }: { problem: Problem }) {
   const s = useStyles();
-  const [selected, select] = useState<Alternative>();
+  const [selected, select] = useState<Alternative | undefined>(() => alternatives.find(option => option.id === problem.choice));
   const { reason, next } = selected ?? problem;
   return <>
     <View style={s.card}>
@@ -42,8 +42,8 @@ export function Setup({ problem }: { problem: Problem }) {
       <Text style={s.small}>Compass checks your agent's work against your goal. Compass and your sessions must be on the computer running Paseo's daemon.</Text>
       <Text style={s.label}>Which setup applies?</Text>
       {alternatives.map(option => (
-        <Button key={option.label} label={option.label} kind="disclosure" expanded={selected === option}
-          icon={selected === option ? "ChevronDown" : "ChevronRight"}
+        <Button key={option.label} label={option.label} selected={selected === option}
+          icon={selected === option ? "Check" : undefined}
           onPress={() => select(selected === option ? undefined : option)} />
       ))}
     </View>}

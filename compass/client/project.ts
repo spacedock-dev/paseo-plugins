@@ -1,5 +1,5 @@
 import type { PanelEvent, Panel } from "../shared/compass";
-import { policyProblem, problem } from "./problems";
+import { eligibilityStep, policyProblem, problem } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
 export type Snapshot = Extract<PanelEvent, { state: "panel" }>;
@@ -147,11 +147,11 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     !s.annotation_goal && !p.draft ? undefined :
     !route?.disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
-      next: "Wait for the agent to finish a turn." } : undefined);
+      next: eligibilityStep(s.reading_eligibility.reason) ?? "Check the session on the Compass board." } : undefined);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
   const step = check.kind === "job" || superseded && !d.stale ? undefined : p.next_step ?? undefined;
   if (blocked && policy === "model-calls-paused" && step && (step.control === "resume-ai" || check.kind === "stopped")) {
-    blocked.next = step.sentence;
+    if (step.control !== "goal-editor" && step.control !== "check-progress") blocked.next = step.sentence;
   }
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,

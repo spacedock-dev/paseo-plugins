@@ -4,6 +4,7 @@ import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from 
 import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import contribute from "../index.client";
+import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
 import type { Panel } from "../shared/compass";
 
@@ -697,7 +698,7 @@ it("The reader sees why a retry stopped and knows that checking again saves the 
     invoke.mockResolvedValueOnce(reply);
     await press(reply.state === "failed" ? "Check progress" : "Check progress again");
     emit(p);
-    expect(text()).toContain(reply.state === "failed" ? "finish a turn" :
+    expect(text()).toContain(reply.state === "failed" ? "while the session is working" :
       reply.state === "cancelled" ? "Check cancelled" : "daily limit");
     if (reply.state !== "daily-cap") expect(text()).toMatch(/Checking saves this draft.*Check progress again/);
   }
@@ -1064,8 +1065,13 @@ it.each(["home-missing", "no-board"])("The reader can identify their setup after
     act(() => push({ state }));
     expect(text()).toContain(reason + " Next step " + next);
     expect(text().match(/Next step/g)).toHaveLength(1);
-    expect(button(label).accessibilityState.expanded).toBe(true);
+    expect(text()).not.toMatch(/open Compass|Compass home defaults/);
+    expect(button(label).accessibilityState.selected).toBe(true);
+    expect(button(label).accessibilityState.expanded).toBeUndefined();
+    const icons = view.root.findAll(n => String(n.type) === "Icon").map(n => n.props.name);
+    expect(icons).toEqual(["Check"]);
     await press(label);
+    expect(button(label).accessibilityState.selected).toBe(false);
     expect(text()).not.toContain(reason);
   }
   await press("Paseo runs in Docker");
@@ -1095,6 +1101,7 @@ it.each([
   invoke.mockResolvedValueOnce({ state });
   await press("Check progress again");
   await press("Show technical details");
+  expect(view.root.findByType(RenderedPanel).props.data.actions.check).toBeUndefined();
   expect(text()).toContain(reason + " Next step " + step + " Last saved check On track");
   expect(text()).not.toMatch(/Refresh|Uses AI|Edit goal|Daily checks/);
   p.reading_reason = state;
@@ -1251,4 +1258,372 @@ it("The reader sees a new board policy immediately after a different press refus
   emit(p, "failed");
   expect(text()).toContain("AI use is paused. Next step Resume AI on the board when ready.");
   expect(text()).not.toMatch(/daily limit|Uses AI/);
+});
+
+function previousAttempt() {
+  const p = sample(14);
+  p.reading_reason = "";
+  p.next_step = { sentence: "Try again.", control: "check-progress" };
+  return p;
+}
+
+it.each(["idle", "reconnect"])("The reader sees a press refusal across a watch refresh on %s", async cause => {
+  render();
+  emit(ready());
+  const finish = deferReply();
+  await press("Check progress again");
+  if (cause === "idle") status = "idle";
+  else connection = "error";
+  render();
+  act(() => { vi.advanceTimersByTime(2000); });
+  expect(subscriptions).toHaveBeenCalledTimes(2);
+  await act(async () => finish({ state: "no-board" }));
+  expect(text()).toContain("No Compass board answered. Next step Start Compass");
+  expect(text()).not.toMatch(/Uses AI|On track|Check progress/);
+});
+
+it("The reader keeps settling guidance across an old failure until the board records another attempt", async () => {
+  render();
+  emit(previousAttempt(), "failed");
+  invoke.mockResolvedValueOnce({ state: "failed", reason: "settling" });
+  await press("Check progress again");
+  const p = previousAttempt();
+  emit(p, "failed");
+  expect(text()).toContain("Wait for the session to settle");
+  expect(text()).not.toContain("Nothing was sent or spent");
+  p.session.annotation_reading_withheld_at! += 10;
+  emit(p, "failed");
+  expect(text()).toContain("Nothing was sent or spent");
+  expect(text()).not.toContain("Wait for the session");
+});
+
+it.each(["in-flight", "revision-changed"])("The reader keeps the non-spending action for %s when a failure arrives", async state => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state });
+  await press("Check progress again");
+  emit({ ...previousAttempt(), checked_at: ready().checked_at }, "failed");
+  expect(text()).toContain(state === "in-flight" ? "Refresh" : "Reload goal");
+  expect(text()).not.toMatch(/Nothing was sent|Uses AI/);
+});
+
+it("The reader sees a limit on retry without the prior attempt's failure", async () => {
+  render();
+  emit(previousAttempt(), "failed");
+  invoke.mockResolvedValueOnce({ state: "daily-cap" });
+  await press("Check progress again");
+  expect(text()).toContain("daily limit");
+  expect(text()).not.toMatch(/Nothing was sent|Uses AI/);
+  emit(previousAttempt(), "failed");
+  expect(text()).not.toMatch(/Nothing was sent|Uses AI/);
+});
+
+it("The reader keeps the saved result when a pause replaces a busy message", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "in-flight" });
+  await press("Check progress again");
+  emit({ ...ready(), reading_reason: "model-calls-paused" });
+  expect(text()).toMatch(/AI use is paused.*Last saved check On track/);
+  expect(text()).not.toMatch(/busy|Refresh|Uses AI/);
+});
+
+it.each(["before", "after"])("The reader sees a newer saved check published %s a failed RPC returns", async order => {
+  render();
+  emit(ready());
+  const finish = deferReply();
+  await press("Check progress again");
+  const p = ready();
+  p.checked_at! += 60;
+  p.drift_view.pill!.level = "high";
+  p.drift_view.analysis!.level = "high";
+  if (order === "before") emit(p);
+  await act(async () => finish({ state: "failed" }));
+  if (order === "after") emit(p);
+  expect(text()).toContain("Off course");
+  expect(text()).not.toContain("couldn't start");
+});
+
+it.each(["job", "binding", "resume"])("The reader leaves a busy refusal behind on a change of %s", async change => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "in-flight" });
+  await press("Check progress again");
+  const panel = change === "job" ? sample() : ready();
+  if (change === "resume") panel.session.resume_id = "replacement";
+  act(() => push({ state: "panel", port: 8102, binding: change === "binding" ? "b".repeat(64) : binding, panel }));
+  expect(text()).not.toMatch(/busy|Refresh/);
+  expect(button(change === "job" ? "Cancel" : "Check progress again").disabled).toBe(false);
+});
+
+it.each(["press", "watch"])("The reader cannot reuse a check button disabled by a %s policy", async source => {
+  render();
+  emit(ready());
+  const retained = button("Check progress again").onPress;
+  if (source === "press") {
+    invoke.mockResolvedValueOnce({ state: "model-calls-paused" });
+    await press("Check progress again");
+  } else emit({ ...ready(), reading_reason: "daily-cap" });
+  expect(text()).not.toContain("Uses AI");
+  await act(async () => retained());
+  expect(invoke).toHaveBeenCalledTimes(source === "press" ? 1 : 0);
+});
+
+it.each(["binding", "port", "resume"])("The reader must reopen technical details after a change of %s with the same short ID", async change => {
+  render();
+  emit(ready());
+  await press("Show technical details");
+  const panel = ready();
+  if (change === "resume") panel.session.resume_id = "replacement";
+  act(() => push({ state: "panel", port: change === "port" ? 8103 : 8102, binding: change === "binding" ? "b".repeat(64) : binding, panel }));
+  expect(button("Show technical details").accessibilityState.expanded).toBe(false);
+  expect(text()).not.toContain("Provider session");
+});
+
+it.each([
+  ["settling", "Wait for the session to settle"],
+  ["stop-settling", "Wait a few seconds"],
+  ["turn-stop", "Check progress while the session is working, or after it ends."],
+  ["idle-unknown", "Check progress while the session is working, or after it ends."],
+  ["unobservable", "Check progress while the session is working."],
+  ["revision-after-end", "Resume the session and let it do some work"],
+])("The reader gets the same guidance on press and poll for %s", async (reason, next) => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "failed", reason });
+  await press("Check progress again");
+  expect(text()).toContain(next);
+  const p = ready();
+  if (reason === "settling") p.session.state = "ended";
+  p.session.reading_eligibility = { ok: false, until: null, reason, sentence: "Published reason." };
+  emit(p);
+  expect(text()).toContain("Published reason. Next step " + next);
+  expect(text()).not.toMatch(/finish a turn|Uses AI/);
+});
+
+it.each(["goal-editor", "check-progress"])("The reader gets no instruction to use the hidden %s control while paused", control => {
+  render();
+  emit({ ...sample(14), next_step: { control, sentence: "Use the hidden control." } }, "failed");
+  expect(text()).toContain("Resume AI use on the Compass board.");
+  expect(text()).not.toMatch(/hidden control|Edit goal|Uses AI/);
+});
+
+it("The reader gets an explanation and one step for an unknown refusal", () => {
+  render();
+  act(() => push({ state: "unknown-reason" }));
+  expect(text()).toContain("Compass couldn't read this session. Next step Check the Compass board.");
+});
+
+it("The reader sees no line advice from a prior result after a failed retry", async () => {
+  render();
+  const p = sample(12);
+  p.next_step = { sentence: "Try the check.", control: "check-progress" };
+  emit(p);
+  expect(text()).toContain("Check progress again.");
+  invoke.mockResolvedValueOnce({ state: "failed" });
+  await press("Check progress again");
+  expect(text()).not.toContain("Check progress again.");
+});
+
+it("The reader cannot check a draft that has no route", () => {
+  render();
+  emit({ ...sample(2), reading_route: null });
+  expect(text()).toContain("No check model");
+  expect(text()).not.toContain("Uses AI");
+});
+
+it("The reader sees a new job they started without an existing-job label after a poll", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
+  await press("Check progress again");
+  emit(sample());
+  expect(text()).toContain("Preparing what is sent");
+  expect(text()).not.toContain("already running");
+});
+
+it("The reader sees only Reload goal for a refused draft during a pause", async () => {
+  render();
+  emit(sample(2));
+  invoke.mockResolvedValueOnce({ state: "adoption-refused" });
+  await press("Check progress");
+  emit({ ...sample(2), reading_reason: "model-calls-paused" });
+  expect(button("Reload goal").disabled).toBe(false);
+  expect(text()).not.toMatch(/Is it on track|Resume AI|Uses AI/);
+});
+
+it("The reader gets the board's resume instruction with a saved result and no failure", () => {
+  render();
+  emit({ ...ready(), reading_reason: "model-calls-paused", next_step: { control: "resume-ai", sentence: "Resume on this board." } });
+  expect(text()).toContain("Next step Resume on this board. Last saved check On track");
+});
+
+it("The reader sees the published daily limit immediately after a pause refusal", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "model-calls-paused" });
+  await press("Check progress again");
+  emit({ ...ready(), reading_reason: "daily-cap", checks_left: 0 });
+  expect(text()).toContain("daily limit");
+  expect(text()).not.toMatch(/Resume AI|Uses AI/);
+});
+
+it("The reader keeps a policy refusal free of an old failure even after the policy is confirmed", async () => {
+  render();
+  emit(previousAttempt(), "failed");
+  invoke.mockResolvedValueOnce({ state: "daily-cap" });
+  await press("Check progress again");
+  const p = { ...previousAttempt(), reading_reason: "daily-cap" };
+  emit(p, "failed");
+  expect(text()).not.toContain("Nothing was sent");
+  p.session.annotation_reading_withheld_at! += 30;
+  emit(p, "failed");
+  expect(text()).toMatch(/daily limit.*Nothing was sent/);
+});
+
+it("The reader keeps a new result when the first stored check arrives during a delayed draft refusal", async () => {
+  render();
+  emit(sample(2));
+  const finish = deferReply();
+  await press("Check progress");
+  const p = sample(2);
+  p.checked_at = 100;
+  emit(p);
+  await act(async () => finish({ state: "adoption-refused" }));
+  expect(text()).not.toContain("draft changed");
+});
+
+it("The reader keeps the current refusal when an old failure disappears without a new check", async () => {
+  render();
+  emit(previousAttempt(), "failed");
+  invoke.mockResolvedValueOnce({ state: "failed", reason: "settling" });
+  await press("Check progress again");
+  emit({ ...ready(), checked_at: previousAttempt().checked_at });
+  expect(text()).toContain("Wait for the session to settle");
+});
+
+it("The reader keeps a published pause if a late press returns a generic error", async () => {
+  render();
+  emit(ready());
+  const finish = deferReply();
+  await press("Check progress again");
+  emit({ ...ready(), reading_reason: "model-calls-paused" });
+  await act(async () => finish({ state: "failed" }));
+  expect(text()).toMatch(/paused.*Last saved check On track/);
+  expect(text()).not.toContain("couldn't start");
+});
+
+it("The reader keeps the last saved check when a delayed busy reply follows a board limit", async () => {
+  render();
+  emit(ready());
+  const finish = deferReply();
+  await press("Check progress again");
+  emit({ ...ready(), reading_reason: "daily-cap" });
+  await act(async () => finish({ state: "in-flight" }));
+  expect(text()).toMatch(/daily limit.*Last saved check On track/);
+  expect(text()).not.toContain("busy");
+});
+
+it("The reader sees only the policy when a settling attempt is followed by the same old failure and a pause", async () => {
+  render();
+  emit(previousAttempt(), "failed");
+  invoke.mockResolvedValueOnce({ state: "failed", reason: "settling" });
+  await press("Check progress again");
+  emit({ ...previousAttempt(), reading_reason: "model-calls-paused" }, "failed");
+  expect(text()).toContain("AI use is paused");
+  expect(text()).not.toMatch(/Nothing was sent|settle/);
+});
+
+it("The reader sees a newer recorded cancellation even when a late press reports settling", async () => {
+  render();
+  emit(previousAttempt(), "failed");
+  const finish = deferReply();
+  await press("Check progress again");
+  const p = previousAttempt();
+  p.session.annotation_reading_withheld_at! += 15;
+  emit(p, "cancelled");
+  await act(async () => finish({ state: "failed", reason: "settling" }));
+  expect(text()).toContain("Check cancelled.");
+  expect(text()).not.toContain("settle");
+});
+
+it("The reader keeps Out of date without a previous failure when a retry hits the limit", async () => {
+  render();
+  const p = previousAttempt();
+  p.drift_view.stale = { kind: "work", before: 90 };
+  emit(p, "failed");
+  invoke.mockResolvedValueOnce({ state: "daily-cap" });
+  await press("Check progress again");
+  expect(text()).toMatch(/daily limit.*Out of date/);
+  expect(text()).not.toContain("Nothing was sent");
+});
+
+it("The reader cannot dispatch a retained press in the same update as a pause", async () => {
+  render();
+  emit(ready());
+  const retained = button("Check progress again").onPress;
+  await act(async () => {
+    push({ state: "panel", port: 8102, binding, panel: { ...ready(), reading_reason: "model-calls-paused" } });
+    await retained();
+  });
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("The reader sees the new job finish without keeping its already-running label or Cancel", async () => {
+  render();
+  emit(ready());
+  invoke.mockResolvedValueOnce({ state: "in-flight", job: sample().reading_job });
+  await press("Check progress again");
+  emit(sample());
+  emit(ready());
+  expect(text()).toContain("On track");
+  expect(text()).not.toMatch(/already running|Cancel/);
+});
+
+it("The reader keeps the saved result if a press disconnects after a pause arrives", async () => {
+  render();
+  emit(ready());
+  let reject!: () => void;
+  invoke.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  await press("Check progress again");
+  emit({ ...ready(), reading_reason: "model-calls-paused" });
+  await act(async () => reject());
+  expect(text()).toMatch(/paused.*Last saved check On track/);
+  expect(text()).not.toContain("couldn't confirm");
+});
+
+it("The reader can finish saving when another check completes without changing the goal", async () => {
+  render();
+  emit(ready());
+  await press("Edit goal");
+  const finish = deferReply();
+  await press("Save goal");
+  const p = ready();
+  p.checked_at! += 45;
+  emit(p);
+  expect(button("Save goal").disabled).toBe(true);
+  await act(async () => finish({ state: "save-refused" }));
+  expect(text()).toContain("couldn't save");
+});
+
+it("The reader cannot reuse a removed press even after checking becomes available again", async () => {
+  render();
+  emit(ready());
+  const retained = button("Check progress again").onPress;
+  emit({ ...ready(), reading_reason: "daily-cap" });
+  emit(ready());
+  await act(async () => retained());
+  expect(invoke).not.toHaveBeenCalled();
+  expect(button("Check progress again").disabled).toBe(false);
+});
+
+it("The reader sees the first timestamped result replace a refusal even at time zero", async () => {
+  render();
+  emit({ ...ready(), checked_at: null });
+  invoke.mockResolvedValueOnce({ state: "failed" });
+  await press("Check progress again");
+  expect(text()).toContain("couldn't start");
+  emit({ ...ready(), checked_at: 0 });
+  expect(text()).toContain("On track");
+  expect(text()).not.toContain("couldn't start");
 });

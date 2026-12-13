@@ -15,7 +15,7 @@ type Follow = {
   title: string;
   state?: "Working" | "Quiet" | "Waiting on you" | "Ended";
 };
-export type Problem = { reason: string; next: string; setup?: "home-missing" | "no-board" };
+export type Problem = { reason: string; next: string; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
 type Revision = { text: string; source: string; time: string };
 export type Goal =
   | { kind: "none" | "refused"; bindingWhy?: string }
@@ -55,7 +55,7 @@ export type Session = {
   checksLeft?: number;
   step?: { sentence: string; control: string | null };
   lines?: { clause: string; sentence: string }[];
-  board: { port: number; newestOfTwo?: boolean };
+  board: { port: number };
   goal: Goal;
   check: Check;
   route: { signIn?: string; destination: string; model: string; disclosure: string };

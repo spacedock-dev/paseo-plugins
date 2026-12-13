@@ -23,7 +23,7 @@ Compass". The panel never installs or starts Compass.
 If the daemon cannot find Compass home or no board answers, choose the
 setup that applies to you. The panel has separate instructions for a
 missing installation, Docker and a board on another computer. These
-choices only change the help you see. The daemon cannot tell those
+choices only change the help you see. A check mark shows your selection. The daemon cannot tell those
 setups apart from a missing folder or an unanswered request.
 
 Set `PASEO_COMPASS_HOME` in the daemon's environment to override its
@@ -73,6 +73,13 @@ check shows the board's advice when available. Only you can start
 another check. If a check is already running, you can follow it and
 press Cancel. If Compass is busy but gives no job to follow, Refresh
 reads the board again.
+
+A watch reconnect leaves a pending press alone. If the board repeats
+an old failure, the panel keeps the explanation for your latest press.
+A newer saved check, a new job or a change of session replaces it.
+Technical details close when you switch boards or sessions. If a turn
+has stopped, Compass can check while the session works or after it ends.
+A record that is still settling needs a few seconds.
 
 ## 3. Architecture
 
@@ -134,7 +141,8 @@ The server never sends a message to an agent.
 ## 4. Design per version
 
 The [approved design](https://github.com/spacedock-dev/compass/tree/main/docs/plans/paseo-plugin)
-covers 49 states. The [capture harness](design/capture/) opens them in Paseo
+covers 49 states. The [capture harness](design/capture/) opens those states
+and a missing installation example in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
 desktop, narrow and phone layouts in both themes. A second command captures
 the workspace badge. Both commands write only inside their own output folder
