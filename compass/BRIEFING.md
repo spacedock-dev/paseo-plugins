@@ -6,6 +6,16 @@
 
 ## At a glance
 
+Open Compass in Explorer beside a Claude Code or Codex session. The panel
+follows the focused agent and keeps it when you open a file or terminal.
+Each quote shows its entry number and local time when available. Paseo
+doesn't yet offer a jump to an entry.
+
+A workspace row in the sidebar shows Off course, Out of date or On track
+for the worst stored check among its sessions.
+
+### Before the live panel
+
 Open Compass in Explorer to see "Compass is not connected yet."
 
 ## 1. What it is and for whom
@@ -15,10 +25,57 @@ their goal while they read the conversation in Paseo.
 
 ## 2. What works today
 
+Check progress uses AI. Open What is sent to read the selected route's
+disclosure. The first check also shows it while the job runs. Only a press
+starts a check. Cancel names that job. Closing Explorer leaves it running.
+Checking a draft saves it as the goal. If another reader saves first, compare
+the new goal with your edit and reload before saving again.
+Reload goal keeps your words beside the newly saved goal for comparison.
+While a save is pending, the editor disables typing and Cancel. A different
+board or session cannot inherit those words or the previous check's Cancel.
+
+A cited departure stays visible even when Compass gives no level. The
+panel distinguishes “Too early to tell”, “Can't tell” and “Goal too vague
+to check”. If a check fails after the goal or work changes, the panel
+shows the reason alongside “Out of date”.
+
+The panel shows the board's next step. Edit goal opens the editor. Follow
+directions about AI use, prompt size or outcome lines on the Compass board.
+Technical details show the port, model, sign-in, session and workspace IDs,
+and daily checks left when available. A count of numbered entries cannot
+tell you which entries went into a prompt. The panel marks the selection
+unavailable until Compass publishes it.
+
+Each workspace row can show a Compass badge. Off course covers Slightly,
+Off course and Way off course. It comes before Out of date, then On track.
+A row with no stored check has no badge.
+Can't tell and Codex sessions add nothing. The badge never starts a check.
+While Compass cannot answer, every badge is hidden. Turn the badge off
+with Compass in the sidebar's Show menu.
+
+### Original placeholder
+
 The panel uses Paseo's theme. It shows the same message in every workspace.
 It does not read the conversation, check a goal or contact a service.
 
 ## 3. Architecture
+
+The [live panel](client/data.tsx) reads the focused tab's agent ID and keeps
+only the workspace and agent IDs in tab state. It watches while Explorer
+is visible and Compass is active. A new watch reads immediately on return,
+after a disconnect and shortly after a running agent goes idle. The
+[view mapping](client/project.ts) uses Compass's session words and joins
+citations by fact ID. A later entry adds to the count. A changed goal or a
+stale or withdrawn check hides the level. Codex never shows a level.
+
+[`index.client.tsx`](index.client.tsx) registers the Explorer panel and the workspace row badge.
+The [workspace row badge](client/Badge.tsx) shares one read for every row
+on a host. The [badge order and shared read](client/badges.ts) start when
+the first row appears. They read again 30 seconds after the last read ends
+and stop when no row is shown. After plugin cleanup, a read that was already
+running changes no badge and schedules no further read.
+
+### Original view and bridge split before the live panel
 
 [`index.client.tsx`](index.client.tsx) registers the Explorer panel.
 The [client entry for panel data](client/data.tsx) returns the disconnected
@@ -34,6 +91,8 @@ session facts, technical details and what a check sends. They share
 [`index.server.ts`](index.server.ts) registers the [shared calls](shared/compass.ts).
 Startup makes no connection. A paired Paseo app can ask the daemon to read
 a session or request an action. The shipped panel does neither yet.
+
+### Current board connection
 
 [Discovery](server/board.ts) looks in the daemon's `PASEO_COMPASS_HOME`,
 then `COMPASS_HOME`, then `~/.compass`, using the first configured location.
@@ -62,7 +121,9 @@ The server never sends a message to an agent.
 The [approved design](https://github.com/spacedock-dev/compass/tree/main/docs/plans/paseo-plugin)
 covers 49 states. The [capture harness](design/capture/) opens them in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
-desktop, narrow and phone layouts in both themes. The package excludes the
+desktop, narrow and phone layouts in both themes. A second command captures
+the workspace badge. Both commands write only inside their own output folder
+and replace images only after every capture succeeds. The package excludes the
 examples and the harness.
 
 In the examples, you can edit a goal locally, cancel the edit, open goal
@@ -70,6 +131,14 @@ history and expand both disclosures. Save, check, copy and composer actions
 are disabled. Paseo handles closing Explorer on phones.
 
 ## 5. Open decisions
+
+For each action the daemon requests reuse with `X-Compass-Client: paseo`
+and `Connection: keep-alive` on both health checks, the read and the write.
+A board that closes the verified connection can still serve reads. The
+daemon refuses the write. The panel awaits board data for the activity
+tiles. Steer back controls remain in the examples.
+
+### Compatibility notes from the original bridge
 
 The board must keep the verified HTTP connection open through the action.
 The current HTTP/1.0 board closes it after each reply. Reads still work.
@@ -88,11 +157,17 @@ Show What happened only if the board can supply the events without a model call.
 
 ## 6. What's next
 
+The panel subscription and the shared badge read below have both landed.
+
+### Original integration plan
+
 Connect the panel and badges to the shared calls. Subscribe only while the
 panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Added the workspace row badge for the worst stored check across a workspace's sessions.
+- Connected the Explorer panel to the focused agent, checks and goal edits.
 - Bound writes to the verified board connection and separated Cancel from transcript reads.
 - Added the local board connection and server calls.
 - Added the panel views and captures for all 49 examples.

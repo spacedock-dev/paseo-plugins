@@ -152,6 +152,21 @@ const decision = z.object({
   at: z.string().nullable(),
 });
 
+/** The most images one review carries, as the Review service limits them. */
+export const MAX_REVIEW_IMAGES = 8;
+
+/** A PNG or JPEG uploaded with the review; `uri` is the path the document writes it at. */
+const reviewImage = z.object({
+  uri: z.string(),
+  mediaType: z.enum(["image/png", "image/jpeg"]),
+  /** Stored size in pixels. */
+  width: z.number(),
+  height: z.number(),
+  /** The file, base64. */
+  bytes: z.string(),
+});
+export type ReviewImage = z.output<typeof reviewImage>;
+
 export const reviewSnapshot = z.object({
   shareUrl: z.string(),
   briefingId: z.string(),
@@ -163,6 +178,8 @@ export const reviewSnapshot = z.object({
   documentName: z.string(),
   mediaType: z.string(),
   document: z.string(),
+  /** The images uploaded with the document, at most MAX_REVIEW_IMAGES. Absent means none. */
+  images: z.array(reviewImage).max(MAX_REVIEW_IMAGES).optional(),
   reviewerName: z.string(),
   /** True when this daemon's paired device published the Briefing and can list every comment. */
   publisherAccess: z.boolean(),

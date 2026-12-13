@@ -1,7 +1,7 @@
 {
   "id": "compass",
   "name": "Compass",
-  "description": "See the Compass connection status in Paseo's Explorer panel.",
+  "description": "Follow a Claude Code or Codex session in Explorer, edit its goal and check progress.",
   "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.20.2"
