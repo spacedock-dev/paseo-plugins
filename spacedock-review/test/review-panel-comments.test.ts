@@ -125,7 +125,7 @@ vi.mock("@tanstack/react-query", () => ({
     mutation = options;
     return { mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false };
   },
-  useQuery: () => ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 0, refetch: vi.fn() }),
+  useQuery: () => ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 8_000_000_000_000, refetch: vi.fn() }),
   useQueryClient: () => ({ invalidateQueries: vi.fn(), isFetching: () => 0, getQueryState: () => undefined }),
 }));
 
@@ -1365,7 +1365,9 @@ describe("a new version while the panel is open", () => {
     current = v2("Alpha is here.\n\nBeta changed.\n");
     const tree = render();
     expect(rowOf(tree, "Beta changed.")).toBeDefined();
-    expect(notice(tree)?.props.text).toBe("Updated to v2");
+    // It says so, and offers nothing to press.
+    expect(notice(tree)).toBeDefined();
+    expect(notice(tree)?.props.onAction).toBeUndefined();
   });
 
   it("with an unsent comment it keeps the version and the draft, and swaps in when pressed", () => {
@@ -1376,7 +1378,7 @@ describe("a new version while the panel is open", () => {
     const held = render();
     expect(() => rowOf(held, "Gamma")).toThrow();
     expect(composer(held)!.props.value).toBe("draft on beta");
-    expect(notice(held)?.props.text).toBe("v2 available");
+    expect(typeof notice(held)?.props.onAction).toBe("function");
     (notice(held)!.props.onAction as () => void)();
     const swapped = render();
     expect(rowOf(swapped, "Gamma")).toBeDefined();

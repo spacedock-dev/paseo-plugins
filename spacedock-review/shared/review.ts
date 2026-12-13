@@ -113,12 +113,15 @@ const LINK_REFUSALS: Array<[string, LinkRefusal]> = [
  */
 export function linkRefusalIn(status: number, body: string): LinkRefusal | null {
   if (status >= 500) return null;
-  let error: unknown;
+  let fields: { error?: unknown; code?: unknown } | null;
   try {
-    error = (JSON.parse(body) as { error?: unknown } | null)?.error;
+    fields = JSON.parse(body) as { error?: unknown; code?: unknown } | null;
   } catch {
     return null;
   }
+  // The service's documented code names an expired link, whatever its wording.
+  if (fields?.code === "ROOM_EXPIRED") return EXPIRED;
+  const error = fields?.error;
   if (typeof error !== "string") return null;
   return LINK_REFUSALS.find(([wording]) => wording === error)?.[1] ?? null;
 }
@@ -195,6 +198,8 @@ export const reviewSnapshot = z.object({
    * another shape), so its comments and decision may be missing a part. Absent or false otherwise.
    */
   publisherIncomplete: z.boolean().optional(),
+  /** True when a part of this read failed (a listed result, the peers' comments): it may show less than the last complete read did. Never stored. */
+  partial: z.boolean().optional(),
   /**
    * The owner's decision link, `<shareUrl>#decide`, which opens Review Web's Finish step. Set only when this
    * computer's rr device published the review and the share link's origin is the session's origin; null for a

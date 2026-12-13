@@ -16,6 +16,7 @@ import {
   isBlankQuote,
   openReviewRpc,
   QUOTE_TOO_LONG,
+  type LinkRefusal,
   refusalOfMessage,
   type ReviewComment,
   type ReviewSnapshot,
@@ -320,6 +321,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const shareUrl = tabState.history.at(-1) ?? HOME;
   const canGoBack = tabState.history.length > 1;
   const workspaceLayout = useWorkspaceLayout(workspaceId);
+  // Only a tab that is shown looks for news; a tab kept open underneath another does not.
+  const visible = useWorkspaceLayout(workspaceId, (state) => state.focusedTabId === paseoTab.id);
   const look = useMemo(() => lookOf(theme), [theme]);
   const c = theme.colors;
   const pad = gutterFor(layout.compact);
@@ -347,7 +350,11 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     queryKey: ["spacedock-review-stored", shareUrl],
     queryFn: () => readStored({ shareUrl }),
     enabled: shareUrl.length > 0,
-    staleTime: Infinity,
+    // Read again on every open: who may see the stored copy can change between two opens.
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     gcTime: 0,
     retry: false,
   });
@@ -359,11 +366,21 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     enabled: shareUrl.length > 0,
     staleTime: 0,
     refetchOnMount: "always",
-    refetchInterval: REFRESH_MS,
+    refetchInterval: visible ? REFRESH_MS : false,
   });
   // What this panel shows: the stored snapshot, then each fresh one, a new version held back while the
   // person has something unsent. The panel keeps its own, so two panels on a link can differ.
   const [swap, setSwap] = useState<Swap>(EMPTY_SWAP);
+  // Whatever this client's cache holds from before this panel opened the link, or from before a refusal, may
+  // belong to another account or session: only what arrived since counts.
+  const viewStart = useMemo(() => (shareUrl ? Date.now() : 0), [shareUrl]);
+  const [refusedState, setRefusedState] = useState<{ at: number; refusal: LinkRefusal } | null>(null);
+  const floor = Math.max(viewStart, refusedState?.at ?? 0);
+  const storedData = stored.data && stored.dataUpdatedAt >= floor ? stored.data : undefined;
+  const freshData = query.data && query.dataUpdatedAt >= floor ? query.data : undefined;
+  // What the person had written, kept when the passage it was on is gone from a new version.
+  const [anchorSource, setAnchorSource] = useState<string | null>(null);
+  const [draftKept, setDraftKept] = useState(false);
   // The focus as of now, for a send that finishes after the reader moved to another passage.
   const focusNow = useRef<Focus>(null);
   useEffect(() => {
@@ -393,15 +410,17 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // read never waits a frame; the effect keeps it for the next render. Receiving the same read twice changes nothing.
   const folded = useMemo(() => {
     let next = swap;
-    if (stored.data?.snapshot) next = receive(next, stored.data.snapshot, unsent);
-    if (query.data) next = receive(next, query.data, unsent);
+    if (storedData?.snapshot) next = receive(next, storedData.snapshot, unsent);
+    if (freshData) next = receive(next, freshData, unsent);
     // What was unsent is sent or dropped: a version that waited shows now.
     return settle(next, unsent);
-  }, [swap, stored.data?.snapshot, query.data, unsent]);
+  }, [swap, storedData?.snapshot, freshData, unsent]);
   useEffect(() => setSwap(folded), [folded]);
   const snapshot = folded.shown?.shareUrl === shareUrl ? folded.shown : null;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
-  const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
+  // The passage a draft is on is found by its text: a new version that put another passage at the same
+  // position does not select it.
+  const selected = focus ? (blocks.find((b) => b.key === focus.key && b.source === anchorSource) ?? null) : null;
   // Worked out once per document and comment list, not on every keystroke in the composer.
   const listed = useMemo(() => commentsByBlock(blocks, snapshot?.comments ?? []), [blocks, snapshot?.comments]);
   const openCount = selected ? (listed.get(selected.key)?.length ?? 0) : 0;
@@ -455,8 +474,25 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     const timer = setTimeout(() => setSwap(dismissUpdated), UPDATED_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [folded.updatedTo]);
-  // Coming back to the app looks again.
+  // A document with another passage where the selected one was: follow the passage if it moved, else keep
+  // what was written and let the person pick where it goes.
+  useEffect(() => {
+    if (!focus || anchorSource === null || selected) return;
+    const moved = blocks.filter((b) => b.source === anchorSource);
+    if (moved.length === 1) {
+      setFocus({ key: moved[0].key, composing: focus.composing });
+      return;
+    }
+    setFocus(null);
+    if (body.trim() !== "") setDraftKept(true);
+  }, [focus, anchorSource, selected, blocks, body]);
+  // Coming back to a shown tab, or to the app, looks again.
   const { refetch } = query;
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    if (visible && !wasVisible.current && shareUrl) void refetch();
+    wasVisible.current = visible;
+  }, [visible, refetch, shareUrl]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active" && shareUrl) void refetch();
@@ -464,13 +500,20 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
     return () => sub.remove();
   }, [refetch, shareUrl]);
   // A refusal that cannot pass ends what was stored and what this panel shows.
-  const refusal = query.isError ? refusalOfMessage(String(query.error?.message ?? "")) : null;
+  const current = query.isError ? refusalOfMessage(String(query.error?.message ?? "")) : null;
+  // It stays until a read newer than it arrives: a later failed refresh does not bring the document back.
+  const refusal = current?.stop ? current : (refusedState?.refusal ?? null);
   const refused = Boolean(refusal?.stop);
   useEffect(() => {
-    if (!refused) return;
+    if (!current?.stop) return;
+    setRefusedState((now) => now ?? { at: Date.now(), refusal: current });
     setSwap(EMPTY_SWAP);
     queryClient.removeQueries({ queryKey: ["spacedock-review-stored", shareUrl] });
-  }, [refused, queryClient, shareUrl]);
+  }, [current, queryClient, shareUrl]);
+  // A newer read than the refusal ends it.
+  useEffect(() => {
+    if (refusedState && freshData && !current?.stop) setRefusedState(null);
+  }, [refusedState, freshData, current]);
 
   const go = (url: string) => {
     setFocus(null);
@@ -567,6 +610,8 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const tap = (block: DocBlock) => {
     const next = tapBubble(focus, block.key);
     if (next) {
+      setAnchorSource(block.source);
+      setDraftKept(false);
       // A table comment is on one row, the first under the header until another is picked.
       if (block.kind === "table") pickRow(block, Math.min(1, tableRows(block).length - 1));
       else setQuote(defaultQuote(block));
@@ -611,6 +656,14 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         <NoticeBar look={look} text={`v${folded.waiting.version} available`} action="Show" onAction={() => setSwap(takeWaiting)} />
       ) : folded.updatedTo !== null ? (
         <NoticeBar look={look} text={`Updated to v${folded.updatedTo}`} />
+      ) : null}
+      {draftKept && !focus && body.trim() !== "" ? (
+        <NoticeBar
+          look={look}
+          text="Your draft is kept; its passage is not in this version. Tap a passage to continue it."
+          action="Copy draft"
+          onAction={() => void copyText(body)}
+        />
       ) : null}
       {query.isError ? (
         <NoticeBar

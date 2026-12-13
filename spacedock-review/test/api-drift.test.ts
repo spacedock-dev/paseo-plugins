@@ -430,7 +430,7 @@ describe("a changed document fails the typecheck where the plugin uses what chan
         expect(JSON.stringify(json(spec, "/r/{s}", "post", "200").schema.anyOf.filter((shape: Spec) => !shape.$ref))).toContain('"briefingId"');
       },
       file: "server/relay.ts",
-      line: /publisherRead\(origin, answer\.briefingId!\)/,
+      line: /publisherRead\(origin, answer\.briefingId!, room\)/,
     },
     {
       name: "guard by field: a field no shape of the reply names cannot be asked for (the 409 revise reply renames latest)",

@@ -33,6 +33,8 @@ export function receive(state: Swap, incoming: ReviewSnapshot, unsent: boolean):
     return { shown: incoming, waiting: null, updatedTo: incoming.version };
   }
   if (incoming.version < shown.version || incoming.fetchedAt <= shown.fetchedAt) return state;
+  // A read with a part missing never replaces the comments already shown for its version.
+  if (incoming.partial) return state;
   // The same version: comments and the decision change in place, with no notice.
   return { ...state, shown: incoming };
 }

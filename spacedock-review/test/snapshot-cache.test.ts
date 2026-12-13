@@ -223,15 +223,14 @@ describe("whose snapshot it is", () => {
 
 describe("limits and order", () => {
   it("does not let an older read replace a newer stored one", async () => {
+    mockFetch(() => room());
+    const base = await (await boot()).open();
     const { storeSnapshot, readSnapshot, beginRead } = await import("../server/snapshot-cache");
-    const base = (await (async () => {
-      mockFetch(() => room());
-      return (await boot()).open();
-    })()) as ReviewSnapshot;
     const newer = { ...base, version: 3, fetchedAt: "2026-12-13T10:00:02.000Z" };
     const older = { ...base, version: 2, fetchedAt: "2026-12-13T10:00:01.000Z" };
-    await storeSnapshot(newer, beginRead());
-    await storeSnapshot(older, beginRead());
+    const owner = (await (await import("../server/relay")).identityOf(SHARE)).owner;
+    await storeSnapshot(newer, beginRead(), owner);
+    await storeSnapshot(older, beginRead(), owner);
     expect((await readSnapshot(SHARE))?.version).toBe(3);
   });
 
@@ -242,13 +241,13 @@ describe("limits and order", () => {
     await mkdir(dirOf(), { recursive: true });
     for (let i = 0; i < CACHE_MAX_ENTRIES + 1; i += 1) {
       const link = `${ORIGIN}/r/link_${i}`;
-      await storeSnapshot({ ...base, shareUrl: link }, beginRead());
+      await storeSnapshot({ ...base, shareUrl: link }, beginRead(), "owner");
       await new Promise((r) => setTimeout(r, 5));
     }
     const files = (await readdir(dirOf())).filter((n) => n.endsWith(".json"));
     expect(files).toHaveLength(CACHE_MAX_ENTRIES);
-    expect(await readSnapshot(`${ORIGIN}/r/link_0`)).toBeNull();
-    expect(await readSnapshot(`${ORIGIN}/r/link_${CACHE_MAX_ENTRIES}`)).not.toBeNull();
+    expect(await readSnapshot(`${ORIGIN}/r/link_0`, "owner")).toBeNull();
+    expect(await readSnapshot(`${ORIGIN}/r/link_${CACHE_MAX_ENTRIES}`, "owner")).not.toBeNull();
   });
 });
 

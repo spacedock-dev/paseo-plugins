@@ -6,7 +6,7 @@ import { pairSessions } from "./server/pair";
 import { flushPairCards, pairTool } from "./server/pair-tool";
 import { publishMarkdown } from "./server/publish";
 import { watchOrigins } from "./server/origins";
-import { COMMENT_LEAD, countsNow, failureText, openReview, pairedOrigins, postComment, ReviewError } from "./server/relay";
+import { COMMENT_LEAD, countsNow, failureText, openReviewOwned, pairedOrigins, postComment, ReviewError } from "./server/relay";
 import { beginRead, clearSnapshot, readSnapshot, storeSnapshot } from "./server/snapshot-cache";
 import {
   pairAgainRpc,
@@ -34,16 +34,16 @@ export default function contribute(server: PluginServerContext) {
   server.handle(openReviewRpc, async ({ shareUrl }) => {
     // Opening fails with the same fixed texts spacedock_review_read gives.
     const began = beginRead();
-    const snapshot = await shown(
+    const { snapshot, owner } = await shown(
       () =>
-        openReview(shareUrl).catch(async (error: unknown) => {
+        openReviewOwned(shareUrl).catch(async (error: unknown) => {
           // A refusal that cannot pass (expired, withdrawn, closed, not found) ends the stored copy too.
           if (error instanceof ReviewError && error.refusal?.stop) await clearSnapshot(shareUrl.trim().replace(/#.*$/, ""));
           throw error;
         }),
       READ_LEAD,
     );
-    await storeSnapshot(snapshot, began).catch(() => {});
+    await storeSnapshot(snapshot, began, owner).catch(() => {});
     // Home lists reviews opened here; failing to remember one must not fail the open.
     await recordOpened(snapshot).catch(() => {});
     return snapshot;

@@ -3,10 +3,10 @@
 // CSRF token, device secret, a sign-in handoff or a draft scope. One file per link, mode 0600, written by
 // rename. A file that cannot be read back as exactly what this module writes is ignored and removed.
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hasShareShape, type ReviewSnapshot, reviewSnapshot } from "../shared/review";
-import { deviceCredential, stateDir } from "./relay";
+import { identityOf, stateDir } from "./relay";
 
 const FORMAT = 1;
 /** At most this many links are kept; the least recently written go first. */
@@ -14,18 +14,18 @@ export const CACHE_MAX_ENTRIES = 40;
 /** At most this many bytes in all (images included); one entry larger than a quarter of it is not kept. */
 export const CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
+/** One store at a time per link, so the check against what is stored and the rename cannot interleave. */
+const chains = new Map<string, Promise<unknown>>();
+function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (chains.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
+  chains.set(key, run);
+  void run.finally(() => chains.get(key) === run && chains.delete(key)).catch(() => undefined);
+  return run;
+}
+
 const cacheDir = () => join(stateDir(), "snapshots");
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const fileOf = (link: string) => join(cacheDir(), `${sha(link)}.json`);
-
-/**
- * Whose snapshot this is: the device credential bound at the link's origin now, as a digest of its id
- * (never the secret), or "guest" when none. After unpairing, or pairing another account, it differs.
- */
-async function ownerOf(link: string): Promise<string> {
-  const credential = await deviceCredential(new URL(link).origin);
-  return credential ? `device:${sha(credential.deviceId)}` : "guest";
-}
 
 /** The projection that is stored: the fields the panel draws, and an owner's decide link and read errors left out. */
 export function projection(snapshot: ReviewSnapshot): ReviewSnapshot {
@@ -63,14 +63,25 @@ export function beginRead(): number {
   return counter;
 }
 
+/**
+ * Removes the file whose bytes were judged bad, never a replacement renamed in meanwhile: the file is moved
+ * aside first (one step), and what was moved is removed only if it is those bytes; anything else goes back
+ * unless something newer already took its place.
+ */
 async function removeIf(file: string, raw: string): Promise<void> {
-  // Only the bytes that were judged bad are removed, never a replacement written meanwhile.
-  const now = await readFile(file, "utf8").catch(() => null);
-  if (now === raw) await rm(file, { force: true }).catch(() => undefined);
+  const aside = `${file}.${randomBytes(4).toString("hex")}.bad`;
+  try {
+    await rename(file, aside);
+  } catch {
+    return;
+  }
+  const moved = await readFile(aside, "utf8").catch(() => null);
+  if (moved !== raw) await link(aside, file).catch(() => undefined);
+  await rm(aside, { force: true }).catch(() => undefined);
 }
 
 /** The stored snapshot for `link` if it is usable by whoever holds the credentials now, else null. */
-export async function readSnapshot(link: string): Promise<ReviewSnapshot | null> {
+export async function readSnapshot(link: string, as?: string | null): Promise<ReviewSnapshot | null> {
   if (!hasShareShape(link)) return null;
   const file = fileOf(link);
   let raw: string;
@@ -89,7 +100,7 @@ export async function readSnapshot(link: string): Promise<ReviewSnapshot | null>
     }
     if (snapshot.data.shareUrl !== link) throw new Error("unusable");
     // Another account's (or a guest's) snapshot is a miss, and is left for its own owner to be replaced.
-    if (parsed.owner !== (await ownerOf(link))) return null;
+    if (parsed.owner !== (as === undefined ? (await identityOf(link)).owner : as)) return null;
     return snapshot.data;
   } catch {
     await removeIf(file, raw);
@@ -127,12 +138,22 @@ async function prune(): Promise<void> {
  * Stores a fresh read. Dropped when the link was cleared after the read began, or when an equal or newer
  * read is already stored (replies can arrive out of order). `began` comes from `beginRead`.
  */
-export async function storeSnapshot(snapshot: ReviewSnapshot, began: number): Promise<void> {
+export function storeSnapshot(snapshot: ReviewSnapshot, began: number, owner: string | null): Promise<void> {
+  return exclusive(snapshot.shareUrl, () => store(snapshot, began, owner));
+}
+
+async function store(snapshot: ReviewSnapshot, began: number, owner: string | null): Promise<void> {
   const link = snapshot.shareUrl;
-  if (!hasShareShape(link) || (cleared.get(link) ?? 0) > began) return;
-  const owner = await ownerOf(link);
-  const existing = await readSnapshot(link);
-  if (existing && existing.fetchedAt >= snapshot.fetchedAt) return;
+  // `owner` is who the read started as; with no session there is no one to keep it for.
+  if (!hasShareShape(link) || owner === null || (cleared.get(link) ?? 0) > began) return;
+  const existing = await readSnapshot(link, owner);
+  if (existing) {
+    // A later version is never replaced by an earlier one, nor a read by an older one of its version.
+    if (existing.version > snapshot.version) return;
+    if (existing.version === snapshot.version && existing.fetchedAt >= snapshot.fetchedAt) return;
+    // A read with a part missing does not replace the complete one of the same version.
+    if (existing.version === snapshot.version && snapshot.partial) return;
+  }
   const text = JSON.stringify({ format: FORMAT, link, owner, snapshot: projection(snapshot) });
   if (Buffer.byteLength(text) > CACHE_MAX_BYTES / 4) return;
   await mkdir(cacheDir(), { recursive: true, mode: 0o700 });
