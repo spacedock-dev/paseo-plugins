@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { writeFileSync } from "node:fs";
+import { linkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
@@ -18,7 +18,13 @@ export async function startBoard(home) {
   await once(board, "listening");
   // Discovery uses the filename alone. A real board's file contains a secret.
   try {
-    writeFileSync(join(home, `compass-${board.address().port}.json`), "{}");
+    const marker = join(home, "empty-marker");
+    writeFileSync(marker, "", { flag: "wx" });
+    try {
+      linkSync(marker, join(home, `compass-${board.address().port}.json`));
+    } finally {
+      unlinkSync(marker);
+    }
     return board;
   } catch (error) {
     board.close();

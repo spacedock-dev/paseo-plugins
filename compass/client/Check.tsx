@@ -147,7 +147,7 @@ function Steps({ data, edit }: Props) {
       <Text style={s.small}>{step.sentence}</Text>
       {step.control === "goal-editor" && <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View>}
     </Next>}
-    {lines?.map((line, index) => <View key={index} style={s.rule}>
+    {!blocked && lines?.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>
       <Text style={s.small}>{line.sentence}</Text>
     </View>)}
@@ -181,7 +181,9 @@ function Body({ data, edit }: Props) {
       return <>
         <Text style={s.why}>{check.reason}</Text>
         {steps}
-        {check.action === "retry" ? <CheckButton data={data} /> : <View style={s.actions}><Button label={check.action} onPress={data.actions?.refresh} /></View>}
+        {check.action === "retry" ?
+          (!data.session.step || data.session.step.control === "check-progress") && <CheckButton data={data} /> :
+          <View style={s.actions}><Button label={check.action} onPress={data.actions?.refresh} /></View>}
       </>;
     case "unchecked":
       return <>

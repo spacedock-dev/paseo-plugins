@@ -2,6 +2,7 @@ import { ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { CheckCard } from "./Check";
+import { Setup } from "./Setup";
 import { Activity, Details } from "./Details";
 import type { PanelData, Reading } from "./types";
 import { Appearance, Button, Next, styles, useStyles, type Theme } from "./ui";
@@ -34,10 +35,13 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
       <View style={s.card}>
         <Text style={s.body}>{empty ? "No goal yet" : "The draft changed. Compass didn't start a check."}</Text>
         {warning}
-        {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
-        <View style={s.actions}>
-          {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> : <Button label="Reload goal" onPress={data.actions?.refresh} />}
-        </View>
+        {!(empty && blocked) && <>
+          {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
+          <View style={s.actions}>
+            {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> :
+              <Button label="Reload goal" onPress={data.actions?.refresh} />}
+          </View>
+        </>}
       </View>
     );
   }
@@ -67,7 +71,7 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
 
 function SessionBody({ data }: { data: Reading }) {
   const s = useStyles();
-  const { goal, liveOn } = data.session;
+  const { goal, liveOn, check, blocked } = data.session;
   const saved = "text" in goal ? goal.text : "";
   const [local, setDraft] = useState(data.edit?.text);
   const draft = data.actions ? data.edit?.text : local;
@@ -104,7 +108,7 @@ function SessionBody({ data }: { data: Reading }) {
   return <>
     <GoalCard data={data} edit={edit} />
     {liveOn && <Text style={s.label}>Live monitor is on. Compass checks progress while you view this session.</Text>}
-    {("text" in goal || data.session.check.kind === "job") && <CheckCard data={data} edit={edit} />}
+    {("text" in goal || check.kind === "job" || (goal.kind === "none" && blocked)) && <CheckCard data={data} edit={edit} />}
     <Activity session={data.session} />
     <Details data={data} />
   </>;
@@ -118,10 +122,7 @@ export function Panel({ theme, compact, data }: { theme: Theme; compact: boolean
         contentContainerStyle={{ paddingLeft: compact ? 16 : 17, paddingRight: 16, paddingTop: compact ? 14 : 22, paddingBottom: 28, gap: 14 }}>
         <Follow data={data} />
         {"problem" in data ?
-          <View style={s.card}>
-            <Text style={s.question}>{data.problem.reason}</Text>
-            <Next>{data.problem.next}</Next>
-          </View> :
+          <Setup key={data.problem.reason} problem={data.problem} /> :
           <SessionBody key={data.provider + ":" + data.session.sid} data={data} />}
       </ScrollView>
     </Appearance.Provider>

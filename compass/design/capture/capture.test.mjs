@@ -18,7 +18,7 @@ test("The reader discovers only the demo board and sees its own port and version
   assert.equal(address, "127.0.0.1");
   assert.deepEqual(readdirSync(home), [`compass-${port}.json`]);
   const origin = `http://127.0.0.1:${port}`;
-  assert.deepEqual(await (await request(origin + "/api/health")).json(), { port, version: "0.0.0-demo" });
+  assert.deepEqual((await request(origin + "/api/health")).body, { port, version: "0.0.0-demo" });
   assert.equal((await request(origin + "/api/sessions")).status, 404);
 });
 
@@ -270,7 +270,7 @@ test("The reader's default daemon stays untouched even if the OS selects port 67
 test("The reader can capture each approved state alone or in one complete set", async () => {
   const { captures } = await import("./shots.mjs");
   const all = captures("all");
-  assert.equal(new Set(all.map(shot => shot.file)).size, 49 * 6);
+  assert.equal(new Set(all.map(shot => shot.file)).size, 50 * 6);
   for (const id of new Set(all.map(shot => shot.state))) {
     assert.deepEqual(captures(id), all.filter(shot => shot.state === id));
     assert.equal(captures(id).length, 6);
@@ -295,6 +295,7 @@ test("The reader sees synthetic sessions only in the temporary plugin copy", asy
   assert.match(live, /useSubscription/);
   assert.doesNotMatch(live, /from "\.\/states"|Build the address form/);
   assert.equal(existsSync(join(client, "states.ts")), false);
+  assert.deepEqual(readFileSync(join(copy, "shared/compass.ts")), readFileSync(join(import.meta.dirname, "../../shared/compass.ts")));
 });
 
 test("The reader sees a 392 pixel Explorer for the approved desktop panel", async () => {
