@@ -1,11 +1,13 @@
 // The card the `spacedock_review_show` agent tool puts in a chat.
-import { openExternalUrl, type PluginTimelineItemProps, useAgent } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginTimelineItemProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { z } from "zod";
 import type { reviewCardSchema } from "../shared/review";
+import { respondedMessage } from "../shared/responded";
 import { copyShareLink } from "./copy-link";
+import { createResponder, RESPOND_LABELS, respondButton, respondRow } from "./responded";
 import { useOpenReview } from "./review-card";
 import { Button, lookOf, Mark, Pill, SPACE } from "./ui";
 
@@ -18,6 +20,8 @@ const DECISION_LABEL: Record<string, string> = {
 export function ReviewCard({
   agentId,
   item,
+  timestamp,
+  host,
   theme,
   layout,
 }: PluginTimelineItemProps<z.output<typeof reviewCardSchema>>) {
@@ -25,6 +29,20 @@ export function ReviewCard({
   const open = useOpenReview(workspaceId);
   const look = useMemo(() => lookOf(theme), [theme]);
   const toast = useToast();
+  const paseo = usePaseo();
+  // Keyed by this card's row id, not by share link: two cards for one review keep their own state, and an
+  // unacknowledged send outlives a remount, so a retry reuses its message id. The responder holds the
+  // button's state (a remount may find a send still running); each change re-renders the card.
+  const [, setChanges] = useState(0);
+  const [responder] = useState(() =>
+    createResponder({
+      send: (text, options) => paseo.agents.ref(agentId).send(text, options),
+      onState: () => setChanges((n) => n + 1),
+      onError: (message) => toast.error(message),
+      row: respondRow(host?.id ?? "", agentId, timestamp, item.data.shareUrl, item.data.rowId),
+    }),
+  );
+  const respond = respondButton(responder.state());
   const c = theme.colors;
   const d = item.data;
   const title = d.title ?? d.question ?? d.documentName ?? "Spacedock Review";
@@ -84,7 +102,7 @@ export function ReviewCard({
           {facts.join(" · ")}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", gap: SPACE.sm, flexWrap: "wrap", marginTop: SPACE.xs }}>
+      <View style={{ flexDirection: "row", gap: SPACE.sm, rowGap: SPACE.sm, flexWrap: "wrap", marginTop: SPACE.xs }}>
         <Button look={look} label="Open in panel" icon="PanelRightOpen" primary onPress={() => open(d.shareUrl)} />
         <Button
           look={look}
@@ -93,6 +111,14 @@ export function ReviewCard({
           onPress={() => void openExternalUrl(d.shareUrl)}
         />
         <Button look={look} label="Copy link" icon="Link" onPress={() => void copyShareLink(d.shareUrl, copyText, toast)} />
+        <Button
+          look={look}
+          label={respond.label}
+          icon={respond.icon}
+          disabled={respond.disabled}
+          sizeLabels={RESPOND_LABELS}
+          onPress={() => void responder.press(respondedMessage(title, d.shareUrl, d.version))}
+        />
       </View>
     </View>
   );

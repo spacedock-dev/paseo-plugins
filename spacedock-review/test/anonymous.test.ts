@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DECIDING, PAIRING } from "../shared/features";
 import { MOCK_ORIGIN as DEMO_ORIGIN, MockReview } from "./mock-review";
 import { enterAnswer, json, mockFetch, roomCookie, tempState, writeCredential } from "./helpers";
+import { READ_FAILURES } from "../server/card-tool";
 
 // ------------------------------------------------------------------ host stand-ins
 // Components are called as plain functions; hooks answer from what each test sets here.
@@ -295,12 +296,12 @@ type ServerModule = typeof import("../index.server");
 const PAIR_NAMES = ["pair.start", "pair.watch", "pair.overview", "pair.cancel", "pair.check", "pair.again"];
 
 describe("case 3: with pairing off, agents get no pairing tool, and direct pair calls start nothing", () => {
-  it("fresh, reopened and reloaded agents get spacedock_review_show and nothing about pairing", async () => {
+  it("fresh, reopened and reloaded agents get spacedock_review_show and spacedock_review_read and nothing about pairing", async () => {
     for (let reload = 0; reload < 2; reload += 1) {
       const { default: contribute } = await withSwitch<ServerModule>(false, "../index.server");
       const daemon = fakeServer();
       const dispose = contribute(daemon.server as never);
-      for (let open = 0; open < 3; open += 1) expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show"]);
+      for (let open = 0; open < 3; open += 1) expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show", "spacedock_review_read"]);
       dispose();
     }
   });
@@ -309,7 +310,7 @@ describe("case 3: with pairing off, agents get no pairing tool, and direct pair 
     const { default: contribute } = await withSwitch<ServerModule>(true, "../index.server");
     const daemon = fakeServer();
     const dispose = contribute(daemon.server as never);
-    expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show", "spacedock_review_pair"]);
+    expect(await daemon.toolsOnOpen()).toEqual(["spacedock_review_show", "spacedock_review_read", "spacedock_review_pair"]);
     expect(PAIR_NAMES.every((name) => daemon.handlers.has(name))).toBe(true);
     dispose();
   });
@@ -459,6 +460,8 @@ const CUSTOM_SHARE = `${CUSTOM}/r/abc123`;
 const REFUSAL_OF = (host: string) =>
   `${host} is not a Spacedock Review service this computer knows. ` +
   "Only review.spacedock.md links, or links on a server this computer is paired with, open in Paseo.";
+/** What the panel's review.open says for such a link: the fixed unknown-server text, as spacedock_review_read does. */
+const PANEL_REFUSAL = READ_FAILURES["unknown-server"];
 const LOOKALIKES = ["https://review.spacedock.md.evil.example/r/abc123", "https://www.reddit.com/r/programming"];
 const entered = (overrides?: Record<string, unknown>, cookie = "cookie-1") =>
   json(enterAnswer(overrides), { cookies: [roomCookie(cookie)] });
@@ -480,7 +483,7 @@ describe("case 6: reading, commenting and publishing work as before, with the sw
     // Before the credential: refused before any request.
     const before = calls.length;
     expect(await d.call("review.origins", {})).toEqual({ paired: [] });
-    await expect(d.call("review.open", { shareUrl: CUSTOM_SHARE })).rejects.toThrow(REFUSAL_OF("relay.example.test"));
+    await expect(d.call("review.open", { shareUrl: CUSTOM_SHARE })).rejects.toThrow(PANEL_REFUSAL);
     expect(calls).toHaveLength(before);
     // After rr here pairs with it (in a terminal): it opens.
     await writeCredential(state.dir, CUSTOM);
@@ -488,7 +491,7 @@ describe("case 6: reading, commenting and publishing work as before, with the sw
     await expect(d.call("review.open", { shareUrl: CUSTOM_SHARE })).resolves.toMatchObject({ shareUrl: CUSTOM_SHARE });
     // After the credential goes: refused again.
     await rm(join(state.dir, "subspace", "relay", `${encodeURIComponent(CUSTOM)}.json`));
-    await expect(d.call("review.open", { shareUrl: CUSTOM_SHARE })).rejects.toThrow(REFUSAL_OF("relay.example.test"));
+    await expect(d.call("review.open", { shareUrl: CUSTOM_SHARE })).rejects.toThrow(PANEL_REFUSAL);
     d.dispose();
   });
 
@@ -514,7 +517,7 @@ describe("case 6: reading, commenting and publishing work as before, with the sw
         }),
       ).rejects.toThrow(REFUSAL_OF(new URL(link).host));
       expect(open).not.toHaveBeenCalled();
-      await expect(d.call("review.open", { shareUrl: link })).rejects.toThrow(REFUSAL_OF(new URL(link).host));
+      await expect(d.call("review.open", { shareUrl: link })).rejects.toThrow(PANEL_REFUSAL);
     }
     expect(calls).toHaveLength(0);
     // A public link still gets its card in chat.
