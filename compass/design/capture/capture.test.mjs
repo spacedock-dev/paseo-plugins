@@ -286,9 +286,15 @@ test("The reader sees synthetic sessions only in the temporary plugin copy", asy
   t.after(() => rmSync(work, { recursive: true }));
   const copy = stagePlugin(work);
   assert.equal(copy, join(work, "compass"));
-  assert.match(readFileSync(join(copy, "client/data.tsx"), "utf8"), /states/);
+  const design = join(import.meta.dirname, "..");
+  const client = join(import.meta.dirname, "../../client");
+  assert.equal(readFileSync(join(copy, "client/data.tsx"), "utf8"), readFileSync(join(design, "data.tsx"), "utf8"));
   assert.match(readFileSync(join(copy, "client/states.ts"), "utf8"), /Build the address form/);
-  assert.match(readFileSync(join(import.meta.dirname, "../../client/data.tsx"), "utf8"), /Compass is not connected yet/);
+  // The real plugin keeps its live panel and never gains the synthetic sessions.
+  const live = readFileSync(join(client, "data.tsx"), "utf8");
+  assert.match(live, /useSubscription/);
+  assert.doesNotMatch(live, /from "\.\/states"|Build the address form/);
+  assert.equal(existsSync(join(client, "states.ts")), false);
 });
 
 test("The reader sees a 392 pixel Explorer for the approved desktop panel", async () => {
