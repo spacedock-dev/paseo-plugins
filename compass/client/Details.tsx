@@ -52,12 +52,20 @@ function Facts({ data }: { data: Reading }) {
     ["Board", `Port ${board.port}${board.newestOfTwo ? " · newest of two boards that answered" : ""}`],
     ["Check model", route.model],
   ];
+  const { agentId, resumeId, numbered, checksLeft } = data.session;
+  if (route.signIn) rows.push(["Sign-in", route.signIn]);
+  if (numbered != null) rows.push(["Numbered entries", String(numbered)]);
   if (check.kind === "result") {
+    if (!check.entriesRead && agentId && !check.estimate) rows.push(["Entries read", data.session.selected?.toString() ?? "Selection unavailable"]);
+    if (check.revisionRead != null && agentId) rows.push(["Goal revision checked", String(check.revisionRead)]);
     if (check.entriesRead) rows.push(["Entries read", check.entriesRead.map(n => "#" + n).join(", ")]);
     if (check.capacity) rows.push(["Prompt size", `${check.capacity.promptKB} KB of ${check.capacity.maximumKB} KB`]);
   }
   if ("bindingWhy" in goal && goal.bindingWhy) rows.push(["Goal", goal.bindingWhy]);
   rows.push(["Agent", `${data.provider} · ${sid}`], ["Workspace", workspace]);
+  if (agentId) rows.push(["Paseo agent", agentId]);
+  if (resumeId) rows.push(["Provider session", resumeId]);
+  if (checksLeft != null) rows.push(["Daily checks", checksLeft + " left"]);
   if (reading && Number.isSafeInteger(reading.limit) && reading.limit > 0 &&
       Number.isSafeInteger(reading.used) && reading.used >= 0) {
     rows.push(["Daily checks", `${Math.max(0, reading.limit - reading.used)} of ${reading.limit} left`]);
@@ -87,12 +95,12 @@ export function Details({ data }: { data: Reading }) {
           icon={technical ? "ChevronDown" : "ChevronRight"} onPress={() => setTechnical(!technical)} />
         {technical && <Facts data={data} />}
       </View>
-      <View style={{ gap: 6 }}>
-        <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination}.</Text>
+      {route.disclosure && <View style={{ gap: 6 }}>
+        <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination || "the selected AI provider"}.</Text>
         <Button kind="privacy" label="What is sent" expanded={privacy}
           icon={privacy ? "ChevronDown" : "ChevronRight"} onPress={() => setPrivacy(!privacy)} />
         {privacy && <Text style={s.notice}>{route.disclosure}</Text>}
-      </View>
+      </View>}
     </>
   );
 }

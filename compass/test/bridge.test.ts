@@ -11,7 +11,7 @@ import type { ZodType } from "zod";
 import contribute from "../index.server";
 import { board, type Reply } from "./board";
 
-// spacedock-dev/compass be4a48eb14e5fcf169450676e07501ced67a1042
+// spacedock-dev/compass 3e844edfb780c6c6c76cfeee7160f00d79e12280
 const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url));
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
@@ -105,9 +105,9 @@ afterEach(async () => {
   }
 });
 
-it("The reader gets the ten pinned board answers, including the two forbidden query refusals", async () => {
-  expect(createHash("sha256").update(source).digest("hex")).toBe("454406961822670e28952fa98cd61cb70d0bbd539bc952199529ae9bffcd756b");
-  expect(examples).toHaveLength(10);
+it("The reader gets the 15 pinned board answers, including the two forbidden query refusals", async () => {
+  expect(createHash("sha256").update(source).digest("hex")).toBe("d0f483960880260998c9481bc3317320776b6275bbc8eb18b9af6afba4b7a387");
+  expect(examples).toHaveLength(15);
   for (const example of examples) {
     read = example;
     const query = new URL(example.path, fake.url).searchParams;
@@ -1056,4 +1056,43 @@ it("The reader cannot reuse a binding for a different workspace or agent with th
     expect(await call("press", who)).toEqual({ state: "changed" });
   }
   expect(posts()).toEqual([]);
+});
+
+it("The reader reserves one connection only for the four requests of an action", async () => {
+  const input = await bound();
+  const reads = fake.requests.splice(0);
+  expect(reads).toHaveLength(2);
+  for (const req of reads) expect(req.headers.join(" ")).not.toMatch(/x-compass-client/i);
+  expect((await call("press", input)).state).toBe("running");
+  expect(fake.requests.map(r => r.path)).toEqual(["/api/health", examples[1].path, "/api/health", "/api/reading"]);
+  for (const { headers } of fake.requests) {
+    const values = (key: string) => headers.flatMap((name, i) =>
+      i % 2 === 0 && name.toLowerCase() === key ? [headers[i + 1]] : []);
+    expect(values("x-compass-client")).toEqual(["paseo"]);
+    expect(values("connection")).toEqual(["keep-alive"]);
+    expect(values("user-agent")).toEqual([]);
+  }
+});
+
+it("The reader still sees a quote when its transcript identity is unknown", async () => {
+  read = { status: 200, body: { ...claude, citations: [{ ...claude.citations[0], uuid: null }] } };
+  expect(await call()).toMatchObject({ state: "panel", panel: { citations: [{ uuid: null }] } });
+});
+
+it("The reader gets the optional selection count without unrelated diagnostic fields", async () => {
+  read = { status: 200, body: { ...claude, selection: { selected_entries: 5, unrelated: "ignored" } } };
+  const result = await call();
+  expect(result).toMatchObject({ panel: { selection: { selected_entries: 5 } } });
+  expect(JSON.stringify(result)).not.toContain("ignored");
+});
+
+it.each(["next_step", "line_steps"])("The reader is asked to update an old board missing %s", async key => {
+  read = structuredClone(examples[1]);
+  delete (read.body as Record<string, unknown>)[key];
+  expect(await call()).toMatchObject({ state: "update-compass" });
+});
+
+it("The reader receives the board's unavailable view without losing its state", async () => {
+  read = { ...examples[1], body: { ...claude, drift_view: { ...claude.drift_view, state: "unavailable" } } };
+  expect(await call()).toMatchObject({ state: "panel", panel: { drift_view: { state: "unavailable" } } });
 });

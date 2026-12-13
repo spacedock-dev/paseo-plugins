@@ -143,3 +143,7 @@ describe("the Compass package check", { timeout: 60_000 }, () => {
       `shared/a.ts:2 references ../server/request.ts: ${boundary}`, "client/a.ts:1 calls import() with a path");
   });
 });
+
+it("The reader sees the live goal and progress features in the plugin description", async () => {
+  expect(JSON.parse(await readFile(join(root, manifest), "utf8")).description).toMatch(/goal.*check progress/i);
+});
