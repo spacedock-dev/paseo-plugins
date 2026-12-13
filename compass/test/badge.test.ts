@@ -20,7 +20,8 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon", ProviderIcon: "Prov
 // The pinned board answer for a stored Claude check. Every item below keeps its shape.
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
 const stored = examples[3].body.checks[0];
-const departureOnly = examples[3].body.checks[1];
+// A checked Codex session whose only finding is departures: no level, nothing missing but the level.
+const departureOnly = { ...examples[3].body.checks[1], checked: true, checked_at: stored.checked_at, absence: "departure-only" };
 type Item = Record<string, unknown>;
 const level = (value: string): Item => ({ ...stored, level: value });
 const absent = (absence: string, extra: Item = {}): Item => ({ ...stored, level: null, absence, ...extra });
@@ -165,24 +166,26 @@ it("The reader sees Off course on a workspace with one off-course and one on-tra
 });
 
 it.each([
-  ["Slightly off course outranks out of date", [level("medium"), outOfDate()], "Off course (danger)"],
-  ["Way off course outranks on track", [level("extreme"), level("none_or_low")], "Off course (danger)"],
-  ["out of date outranks on track", [level("none_or_low"), outOfDate("intent")], "Out of date (warning)"],
-  ["a withdrawn check is out of date", [outOfDate("withdrawn"), unchecked], "Out of date (warning)"],
-  ["a stale level is out of date, not a level", [{ ...level("high"), absence: "work", out_of_date: true }], "Out of date (warning)"],
-  ["on track alone", [level("none_or_low"), absent("cant-tell")], "On track (success)"],
-  ["no stored check", [unchecked, unchecked], "nothing"],
-  ["Can't tell", [absent("cant-tell")], "nothing"],
-  ["a departure-only Codex session", [departureOnly], "nothing"],
-  ["a withheld check, even with a level beside it", [absent("withheld"), { ...level("high"), absence: "withheld" }], "nothing"],
-  ["Too early to tell or an unknown level", [level("not_enough"), level("someday")], "nothing"],
-  ["an unchecked session the board calls out of date", [{ ...unchecked, out_of_date: true }], "nothing"],
-  ["sessions Compass cannot match", [{ session: "x", status: "ambiguous" }, { session: "y", status: "unavailable" }], "nothing"],
-])("The reader sees the ruled badge when %s", async (_case, items, expected) => {
+  ["The reader sees Off course when Slightly off course meets out of date", [level("medium"), outOfDate()], "Off course (danger)"],
+  ["The reader sees Off course when Way off course meets on track", [level("extreme"), level("none_or_low")], "Off course (danger)"],
+  ["The reader sees Out of date when out of date meets on track", [level("none_or_low"), outOfDate("intent")], "Out of date (warning)"],
+  ["The reader sees Out of date for a withdrawn check", [outOfDate("withdrawn"), unchecked], "Out of date (warning)"],
+  ["The reader sees Out of date, not a level, for a stale check", [{ ...level("high"), absence: "work", out_of_date: true }], "Out of date (warning)"],
+  ["The reader sees On track when the only level is on track", [level("none_or_low"), absent("cant-tell")], "On track (success)"],
+  ["The reader sees no badge for a workspace with no stored check", [unchecked, unchecked], "nothing"],
+  ["The reader sees no badge for a check that can't tell", [absent("cant-tell")], "nothing"],
+  ["The reader sees no badge for a Codex session with departures only", [departureOnly], "nothing"],
+  ["The reader sees no badge for a withheld check, even with a level beside it", [absent("withheld"), { ...level("high"), absence: "withheld" }], "nothing"],
+  ["The reader sees no badge for Too early to tell or an unknown level", [level("not_enough"), level("someday")], "nothing"],
+  ["The reader sees no badge for an unchecked session the board calls out of date", [{ ...unchecked, out_of_date: true }], "nothing"],
+  ["The reader sees no badge for sessions Compass cannot match", [{ session: "x", status: "ambiguous" }, { session: "y", status: "unavailable" }], "nothing"],
+])("%s", async (_case, items, expected) => {
   workspace("w", ...(items as Item[]));
-  const view = mount("w");
-  await vi.waitFor(() => expect(stored_reads()).toHaveLength(1));
-  await settle(view, ["w"], { w: expected });
+  // A drawn badge on a second row from the same reply rules out an empty first render.
+  workspace("ref", level("high"));
+  const view = mount("w", "ref");
+  await settle(view, ["w", "ref"], { w: expected, ref: "Off course (danger)" });
+  expect(stored_reads()).toHaveLength(1);
 });
 
 it("The reader's ten workspace rows share one stored read every 30 seconds and never a check", async () => {
@@ -273,4 +276,87 @@ it("The reader sees no badge when the plugin call itself fails", async () => {
   handlers.set("badges", handler);
   await vi.advanceTimersByTimeAsync(30000);
   await settle(view, ["w"], { w: "Off course (danger)" });
+});
+
+// Hold every badge read until the test lets it finish.
+function hold() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const handler = handlers.get("badges")!;
+  handlers.set("badges", async (input, context) => {
+    await gate;
+    return handler(input, context);
+  });
+  return release;
+}
+
+it("The reader's row opened during a read shares that read and its poll", async () => {
+  const release = hold();
+  workspace("a", level("high"));
+  workspace("b", level("none_or_low"));
+  const a = mount("a");
+  await vi.advanceTimersByTimeAsync(1);
+  const b = mount("b");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rpcCalls).toHaveLength(1);
+  release();
+  await settle(a, ["a"], { a: "Off course (danger)" });
+  await settle(b, ["b"], { b: "On track (success)" });
+  await vi.advanceTimersByTimeAsync(30000);
+  await vi.waitFor(() => expect(settles).toHaveLength(2));
+  expect(rpcCalls).toHaveLength(2);
+});
+
+it("The reader who hides the last row during a read starts no further poll", async () => {
+  const release = hold();
+  workspace("a", level("high"));
+  const a = mount("a");
+  await vi.advanceTimersByTimeAsync(1);
+  act(() => a.unmount());
+  views = [];
+  release();
+  await vi.waitFor(() => expect(settles).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(90000);
+  expect(rpcCalls).toHaveLength(1);
+});
+
+it("The reader still gets updates on one row after closing another", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  workspace("a", level("high"));
+  workspace("b", level("none_or_low"));
+  const a = mount("a");
+  const b = mount("b");
+  await settle(b, ["b"], { b: "On track (success)" });
+  act(() => a.unmount());
+  views = [b];
+  answers.set("claude:b-0", { ...answers.get("claude:b-0"), level: "high" });
+  await vi.advanceTimersByTimeAsync(30000);
+  await settle(b, ["b"], { b: "Off course (danger)" });
+  expect(rpcCalls).toHaveLength(2);
+});
+
+it("The reader sees no late answer and no further poll after cleanup during a read", async () => {
+  const release = hold();
+  workspace("a", level("high"));
+  const a = mount("a");
+  await vi.advanceTimersByTimeAsync(1);
+  unloadClient();
+  unloadClient = () => {};
+  release();
+  await vi.waitFor(() => expect(settles).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(90000);
+  expect(badges(a, ["a"])).toEqual({ a: "nothing" });
+  expect(rpcCalls).toHaveLength(1);
+});
+
+it("The reader's row shown after cleanup makes no read", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  workspace("a", level("high"));
+  unloadClient();
+  unloadClient = () => {};
+  const a = mount("a");
+  await vi.advanceTimersByTimeAsync(90000);
+  expect(badges(a, ["a"])).toEqual({ a: "nothing" });
+  expect(rpcCalls).toHaveLength(0);
 });

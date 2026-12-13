@@ -84,10 +84,11 @@ export function sharedBadges(read: () => Promise<Reply>) {
       };
     },
     snapshot: () => checks,
+    // Rows still shown after cleanup keep their subscription, but a stopped
+    // store never notifies them or schedules another read.
     stop() {
       stopped = true;
       clearTimeout(timer);
-      listeners.clear();
     },
   };
 }

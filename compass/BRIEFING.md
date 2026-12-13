@@ -68,10 +68,12 @@ after a disconnect and shortly after a running agent goes idle. The
 citations by fact ID. A later entry adds to the count. A changed goal or a
 stale or withdrawn check hides the level. Codex never shows a level.
 
+[`index.client.tsx`](index.client.tsx) registers the Explorer panel and the workspace row badge.
 The [workspace row badge](client/Badge.tsx) shares one read for every row
 on a host. The [badge order and shared read](client/badges.ts) start when
 the first row appears. They read again 30 seconds after the last read ends
-and stop when no row is shown.
+and stop when no row is shown. After plugin cleanup, a read that was already
+running changes no badge and schedules no further read.
 
 ### Original view and bridge split before the live panel
 
@@ -119,7 +121,9 @@ The server never sends a message to an agent.
 The [approved design](https://github.com/spacedock-dev/compass/tree/main/docs/plans/paseo-plugin)
 covers 49 states. The [capture harness](design/capture/) opens them in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
-desktop, narrow and phone layouts in both themes. The package excludes the
+desktop, narrow and phone layouts in both themes. A second command captures
+the workspace badge. Both commands write only inside their own output folder
+and replace images only after every capture succeeds. The package excludes the
 examples and the harness.
 
 In the examples, you can edit a goal locally, cancel the edit, open goal

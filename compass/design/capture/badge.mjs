@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { openApp } from "./app.mjs";
 import { environment, withDaemon } from "./daemon.mjs";
+import { checkOutput, publish } from "./publish.mjs";
 
 const plugin = fileURLToPath(new URL("../../", import.meta.url));
 const cli = fileURLToPath(new URL("./node_modules/.bin/paseo", import.meta.url));
@@ -65,9 +66,12 @@ function stage(work) {
   return copy;
 }
 
+const files = ["badge-dark.png", "badge-light.png"];
+
 async function main() {
-  const work = mkdtempSync(join(tmpdir(), "compass-badge-"));
   const out = fileURLToPath(new URL("./shots", import.meta.url));
+  checkOutput(out, files);
+  const work = mkdtempSync(join(tmpdir(), "compass-badge-"));
   const controller = new globalThis.AbortController();
   const { signal } = controller;
   process.on("SIGINT", () => controller.abort());
@@ -102,8 +106,8 @@ async function main() {
         await browser.close();
       }
     }, source);
-    mkdirSync(out, { recursive: true });
-    for (const theme of ["dark", "light"]) renameSync(join(work, `badge-${theme}.png`), join(out, `badge-${theme}.png`));
+    signal.throwIfAborted();
+    publish(files, work, out);
     console.log("Saved the badge captures in", out);
   } finally {
     rmSync(work, { recursive: true, force: true });
