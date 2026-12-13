@@ -1,9 +1,15 @@
 {
   "id": "compass",
   "name": "Compass",
-  "description": "Follow a Claude Code or Codex session in Explorer, edit its goal and check progress.",
+  "description": "Follow a Claude Code or Codex session in Explorer, edit its goal, check progress and see the worst check on each workspace row as a badge.",
   "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.20.2"
-  }
+  },
+  "media": [
+    "assets/media/panel-off-course-desktop-dark.png",
+    "assets/media/panel-on-track-desktop-light.png",
+    "assets/media/setup-not-installed-desktop-dark.png",
+    "assets/media/workspace-badges-dark.png"
+  ]
 }

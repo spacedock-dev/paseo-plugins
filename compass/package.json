@@ -17,6 +17,7 @@
     "shared/",
     "OVERVIEW.md",
     "assets/icon.png",
+    "assets/media/",
     "media/"
   ],
   "scripts": {
