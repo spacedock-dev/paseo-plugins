@@ -76,6 +76,8 @@ export type PanelData = Follow & (
       session: Session;
       edit?: { text: string; conflict?: boolean; changed?: boolean; compare?: boolean; pending?: boolean; awaiting?: boolean; error?: string };
       actions?: {
+        put?: () => void;
+        copy?: () => void;
         edit: () => void;
         change: (text: string) => void;
         discard: () => void;

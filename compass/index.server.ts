@@ -7,7 +7,7 @@ import { badges, resolvePanel, respond, type Context } from "./server/session";
 import { Refusal } from "./server/board";
 
 type Target = RpcInput<typeof panelRpc>;
-type Action = Target & { binding: string; revision?: number };
+type Action = Target & { binding: string; revision?: number; checked_at?: number | null };
 
 export default function contribute(server: PluginServerContext) {
   const lifetime = new AbortController();
@@ -40,6 +40,7 @@ export default function contribute(server: PluginServerContext) {
       if (input.revision !== undefined && input.revision !== (panel.session.annotation_revision ?? 0)) {
         return { state: "revision-changed" as const, revision: panel.session.annotation_revision ?? 0 };
       }
+      if (input.checked_at !== undefined && input.checked_at !== panel.checked_at) throw new Refusal("changed");
       if (input.binding !== binding) throw new Refusal("changed");
       return run(input, current);
     });

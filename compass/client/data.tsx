@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { z } from "zod";
 import { Text, View } from "react-native";
 import { cancelRpc, pressRpc, saveRpc, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
-import { Panel } from "./Panel";
+import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
 import type { Check, Problem, Reading } from "./types";
@@ -284,7 +284,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   }, [actions]);
   return <>
     <Watch key={generation} target={target} receive={receive} retry={refresh} />
-    {displayed ? <Panel key={event?.state === "panel" ? identity(event).scope : undefined}
+    {displayed ? <LivePanel target={target} snapshot={event?.state === "panel" ? event : undefined}
+      key={event?.state === "panel" ? identity(event).scope : undefined}
       theme={theme} compact={layout.compact} data={displayed} /> :
       <Message theme={theme} layout={layout}>Reading Compass…</Message>}
   </>;

@@ -154,15 +154,17 @@ export const correction = z.object({
   parts: z.array(z.union([z.string(), z.object({ entry: z.string() })])).min(1),
   starter: z.string().optional(),
 });
+export const correctionLimit = 9700;
+const displayed = bound.extend({ revision: revision.optional(), checked_at: time.optional() });
 export const correctionRpc = defineRpc({
-  name: "correction", input: bound.extend({
+  name: "correction", input: displayed.extend({
     time_zone: z.string().max(128), utc_offset_minutes: z.int().min(-960).max(960),
   }),
   output: z.union([failure, correction.extend({ state: z.literal("correction") })]),
 });
 export const registerRpc = defineRpc({
-  name: "register", input: bound.extend({
-    text: z.string().min(1).refine(s => Array.from(s).length <= 9700).optional(),
+  name: "register", input: displayed.extend({
+    text: z.string().min(1).refine(s => Array.from(s).length <= correctionLimit).optional(),
   }),
   output: z.union([failure, z.object({ state: z.literal("registered") })]),
 });

@@ -51,6 +51,13 @@ panel distinguishes “Too early to tell”, “Can't tell” and “Goal too va
 to check”. If a check fails after the goal or work changes, the panel
 shows the reason alongside “Out of date”.
 
+When a check shows a departure, Steer back can suggest a message. Choose
+Copy or Put in composer. The draft goes into that agent's composer on
+this device, even if a file covers the conversation. On a wide screen
+Paseo focuses the composer. On a phone, close Explorer to edit the draft.
+Only you can send it. “Sent” means the agent's next user message appeared
+in Paseo. Compass doesn't compare what you sent with the draft.
+
 The panel shows the board's next step. Edit goal opens the editor. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
@@ -135,8 +142,19 @@ the job running. Only the reader's [check action](server/actions.ts) starts
 a job. Cancel verifies the session against the stored checks and names
 the job, even when the transcript is changing. Goal edits carry the
 displayed revision.
-Steer back uses the reader's clock. Codex copy receipts stay on the daemon.
-The server never sends a message to an agent.
+
+[Steer back](client/SteerBack.tsx) requests the suggestion with the reader's
+clock. Each press registers the displayed words for Claude Code or the
+daemon's receipt for Codex. Registration opens the Codex hold on later
+user messages until the next successful stored check. The daemon verifies
+the board, agent, goal revision and check time. Both providers must return
+HTTP 200 with `ok: true` and `registered: true` before the app changes
+the clipboard or composer. Refresh after a refusal never repeats the press.
+
+After insertion the panel looks for a later user message every two seconds
+while visible. It keeps timeline positions for up to 100 checks in memory
+so it can catch up when Explorer reopens. If Paseo can't supply the initial
+position, the panel leaves the draft note in place.
 
 ## 4. Design per version
 
@@ -159,18 +177,7 @@ For each action the daemon requests reuse with `X-Compass-Client: paseo`
 and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
 daemon refuses the write. The panel awaits board data for the activity
-tiles. Steer back controls remain in the examples.
-
-### Compatibility notes from the original bridge
-
-The board must keep the verified HTTP connection open through the action.
-The current HTTP/1.0 board closes it after each reply. Reads still work.
-The server refuses writes until Compass supports connection reuse.
-
-Copy and Put in composer require explicit confirmation from Compass for
-both providers. Today's Claude route returns only `ok`, even on a refusal.
-The plugin refuses Claude copies and inserts until Compass returns both
-`ok: true` and `registered: true`.
+tiles.
 
 The last release before the board routes was 3.7.1. The server requires
 a newer stable release with the version 1 replies. Pin the minimum when
@@ -189,6 +196,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Added Copy and Put in composer for Steer back in Claude Code and Codex.
 - Added setup help and kept the saved check visible when Compass declines a new one.
 - Added the workspace row badge for the worst stored check across a workspace's sessions.
 - Connected the Explorer panel to the focused agent, checks and goal edits.
