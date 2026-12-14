@@ -30,12 +30,12 @@ const sentences = prose.split(/(?<=\.) /);
 const headings = [...overview.matchAll(/^#{1,6} (.+)$/gm)].map(([, text]) => text);
 const sentence = (pattern: RegExp) => sentences.filter(text => pattern.test(text));
 
-// The first Compass release with the Paseo routes. Compass tagged v3.7.1 and then v3.8.0,
-// nothing in between, so this is pinned here and not read from the overview.
-const FIRST_COMPASS = "3.8.0";
-const LAST_INCOMPATIBLE_COMPASS = "3.7.1";
+// The first Compass release the plugin accepts: 3.9.0 tells a repeated Copy apart from a
+// refused one. Pinned here, not read from the overview.
+const FIRST_COMPASS = "3.9.0";
+const LAST_INCOMPATIBLE_COMPASS = "3.8.1";
 
-// Every destination Compass 3.8.0's resolver can name for a check
+// Every destination Compass 3.9.0's resolver can name for a check
 // (compass_runtime/reading_route.py: VENDORS and _CLAUDE_CLOUDS; SECURITY.md, reading).
 // A configured ANTHROPIC_BASE_URL is named by its host, and anything else is unnamed.
 const NAMED_DESTINATIONS = ["Anthropic", "OpenAI", "Amazon Bedrock", "Google Vertex AI"];

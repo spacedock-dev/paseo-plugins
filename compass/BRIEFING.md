@@ -37,12 +37,19 @@ their goal while they read the conversation in Paseo.
 
 ## 2. What works today
 
+At a glance shows how long the session has run and how many distinct
+workspace files its tools reported writing. The panel shows “Unavailable”
+for either value the board omits or withholds. A count of zero means
+the board found no writes.
+
 Check progress uses AI. Open What is sent to read the selected route's
 disclosure. The first check also shows it while the job runs. Only a press
 starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
 Reload goal keeps your words beside the newly saved goal for comparison.
+If a check starts while you edit, the panel keeps your draft and disables
+typing and Save goal until the check ends.
 While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
@@ -58,12 +65,18 @@ Paseo focuses the composer. On a phone, close Explorer to edit the draft.
 Only you can send it. “Sent” means the agent's next user message appeared
 in Paseo. Compass doesn't compare what you sent with the draft.
 
-The panel shows the board's next step. Edit goal opens the editor. Follow
+The panel shows the board's next step. If AI use is paused or you've
+reached the daily limit, follow that step even when a saved check says
+“Can't tell” or “Too early to tell”. When checks are available, you can
+choose Edit goal on the goal card after either result. If the next step
+offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
-and daily checks left when available. A count of numbered entries cannot
-tell you which entries went into a prompt. The panel marks the selection
-unavailable until Compass publishes it.
+and daily checks left when available. For Claude Code, this section also
+explains how Compass uses the short session ID to match the goal.
+
+A count of numbered entries cannot tell you which entries went into a
+prompt. The panel marks the selection unavailable until Compass publishes it.
 
 Each workspace row can show a Compass badge. Off course covers Slightly,
 Off course and Way off course. It comes before Out of date, then On track.
@@ -153,9 +166,15 @@ If the result is stale, the panel reads the board again. New entries alone
 leave the suggestion available. A second app can request a Codex preview
 while the first app uses its receipt for that check.
 
-Both providers must return
-HTTP 200 with `ok: true` and `registered: true` before the app changes
-the clipboard or composer. Refresh after a refusal never repeats the press.
+Each press requires HTTP 200 with `ok: true` and `registered: true`.
+For Claude Code, Compass can also confirm that the exact words are still
+pending with `registered: false` and `unchanged: true`. A refusal never
+carries `unchanged`, so any other `registered: false` is a refusal.
+Codex must confirm the receipt with `registered: true` on every press.
+
+You can copy the suggestion again or put it in the composer after copying.
+Copy stays available beside the draft note while the suggestion is open.
+After a refusal, Refresh reads the board again without repeating the press.
 
 After insertion the panel looks for a later user message every two seconds
 while visible. It keeps timeline positions for up to 100 checks in memory
@@ -164,7 +183,7 @@ position, the panel leaves the draft note in place.
 
 ## 4. Design per version
 
-The [approved design](https://github.com/spacedock-dev/compass/tree/main/docs/plans/paseo-plugin)
+The [approved design](design/README.md)
 covers 49 states. The [capture harness](design/capture/) opens those states
 and a missing installation example in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
@@ -182,12 +201,12 @@ are disabled. Paseo handles closing Explorer on phones.
 For each action the daemon requests reuse with `X-Compass-Client: paseo`
 and `Connection: keep-alive` on both health checks, the read and the write.
 A board that closes the verified connection can still serve reads. The
-daemon refuses the write. The panel awaits board data for the activity
-tiles.
+daemon refuses the write.
 
-The last release before the board routes was 3.7.1. The server requires
-a newer stable release with the version 1 replies. Pin the minimum when
-Compass publishes its first release with these routes.
+The server requires Compass 3.9.0 or newer, with the version 1 replies.
+3.8.0 was the first release with the board routes, but on a long Claude Code
+history it answered every new session as ambiguous; 3.8.1 fixed that. 3.9.0
+is the first that tells a repeated Copy apart from a refused one.
 
 Show What happened only if the board can supply the events without a model call.
 
@@ -202,6 +221,8 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Kept the Claude Code short ID note in technical details and removed it from the goal card.
+- Connected Running for and Files changed to the board's session data.
 - Added Copy and Put in composer for Steer back in Claude Code and Codex.
 - Added setup help and kept the saved check visible when Compass declines a new one.
 - Added the workspace row badge for the worst stored check across a workspace's sessions.

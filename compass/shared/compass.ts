@@ -55,7 +55,7 @@ const drift = z.object({
   departures: strings, cited: strings,
   priors: z.array(z.object({ key: text, read_at: time, answer: text, cites: strings,
     numbers: strings, clause: text, detail: text }).partial()),
-  live_on: flag, revision: count, so_far: flag, latest_check_withheld: flag,
+  live_on: flag, revision: count, so_far: flag, latest_check_withheld: flag, failed_check: flag,
   analysis: z.object({ level: text, reasons: strings, withheld: flag }).nullable(),
   estimate: z.object({ level: text, source: text, save: flag }).partial().nullable(),
   pill: z.object({ level: text, source: text, so_far: flag }).nullable(),

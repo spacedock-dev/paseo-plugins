@@ -10,7 +10,7 @@ type PanelView = typeof Panel;
 type Props = ComponentProps<PanelView>;
 type Schedule = typeof setTimeout;
 type Cursor = { epoch: string; seq: number };
-type Draft = { cursor?: Cursor; sent: boolean };
+type Draft = { cursor?: Cursor; sent: boolean; retryCopy?: boolean };
 
 // The phone unmounts Explorer before the reader can send. Keep only a
 // timeline position per check, in memory on the device that inserted it.
@@ -79,7 +79,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   const [draft, setDraft] = useState(() => drafts.get(paseo)?.get(scope));
   const sent = useSent(paseo, agentId, draft);
   const [suggestion, setSuggestion] = useState("");
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState<Reading["steerRefusal"]>();
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const active = useRef(false);
@@ -89,16 +89,20 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   }, []);
 
   useEffect(() => {
-    if (draft) return;
+    if (draft && !draft.retryCopy) return;
     async function preview() {
       const answer = await compose({ workspaceId, agentId, binding, revision, checked_at, ...clock() });
-      if (active.current && answer.state === "out-of-date") onStale?.();
+      if (!active.current) return;
+      if (answer.state === "out-of-date") onStale?.();
       if (answer.state !== "correction") return;
       // Entry objects identify evidence on the board. They are not draft text.
       const starter = answer.starter?.trim() ? answer.starter : undefined;
       const text = starter && Array.from(starter).length <= correctionLimit
         ? starter : answer.parts.filter(part => typeof part === "string").join("");
-      if (text.trim() && Array.from(text).length <= correctionLimit) setSuggestion(text);
+      if (text.trim() && Array.from(text).length <= correctionLimit) {
+        if (draft) draft.retryCopy = false;
+        setSuggestion(text);
+      }
     }
     // A missing preview leaves the rest of the check available.
     void preview().catch(() => {});
@@ -114,7 +118,10 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
       if (!active.current) return;
       if (answer?.state !== "registered") {
         if (answer?.state === "out-of-date") onStale?.();
-        setRefused(true);
+        // Refresh remounts this check. Fetch a new preview (and Codex
+        // receipt) for Copy without losing the inserted draft's cursor.
+        if (draft) draft.retryCopy = true;
+        setRefused(put ? "composer" : "copy");
         return;
       }
       if (!put) {
@@ -146,7 +153,8 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
 
   return <Panel {...props} data={{
     ...data, session: { ...data.session, check: { ...check, steer: suggestion } },
-    correction: refused ? "refused" : sent ? "sent" : draft ? "composer" : undefined,
+    steerRefusal: refused,
+    correction: sent ? "sent" : draft ? "composer" : undefined,
     actions: data.actions && { ...data.actions, put: composer && !pending ? () => apply(true) : undefined,
       copy: pending ? undefined : () => apply(false) },
   }} />;

@@ -245,11 +245,11 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       actions: {
         edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
         change: text => {
-          if (!busy.current) setEdit(old => old && { ...old, text, error: undefined });
+          if (!busy.current && !current.current?.jobId) setEdit(old => old && { ...old, text, error: undefined });
         },
         discard: () => { if (!busy.current) setEdit(undefined); },
         refresh: reload,
-        save: pending || !edit || changed || conflict ? undefined : () => once(issued,
+        save: pending || active || !edit || changed || conflict ? undefined : () => once(issued,
           () => save({ ...bound, revision: edit.revision, goal: edit.text }), result => {
             if (result.state === "saved") {
               current.current = { scope, revision: result.revision, jobId: undefined };

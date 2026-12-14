@@ -71,11 +71,13 @@ function Evidence({ departures, showTitle }: { departures: Departure[]; showTitl
   );
 }
 
-function Steer({ data: { correction, actions }, suggestion }: { data: Reading; suggestion?: string }) {
+function Steer({ data: { correction, steerRefusal, actions }, suggestion }: { data: Reading; suggestion?: string }) {
   const s = useStyles();
-  if (correction === "refused") return (
+  if (steerRefusal) return (
     <Next heading={false}>
-      <Text style={s.small}>Compass could not record the copy. Your clipboard and composer are unchanged.</Text>
+      <Text style={s.small}>{steerRefusal === "copy" ?
+        "Compass could not record the copy. Your clipboard and composer are unchanged." :
+        "Compass could not put the message in the composer. Your clipboard and composer are unchanged."}</Text>
       <View style={s.actions}><Button label="Refresh" onPress={actions?.refresh} /></View>
     </Next>
   );
@@ -86,6 +88,7 @@ function Steer({ data: { correction, actions }, suggestion }: { data: Reading; s
         {correction === "sent" ? "Sent. Give the agent a turn, then check progress again." :
           "In the composer below. Edit it if you like, then send. Nothing is sent until you do."}
       </Text>
+      {correction === "composer" && !!suggestion && <Button label="Copy" icon="Copy" kind="ghost" onPress={actions?.copy} />}
     </View>
   );
   if (!suggestion) return null;
@@ -134,7 +137,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
       {!result.estimate && <Text style={[s.caption, { marginTop: 10 }]}>
         {result.checkedAgo ? `Checked ${result.checkedAgo}` : "Check time unavailable"}{since}
       </Text>}
-      {!blocked && data.correction !== "refused" && (result.answer === "stored" || data.session.step?.control === "check-progress") && <CheckButton data={data} again={!result.estimate} />}
+      {!blocked && !data.steerRefusal && (result.answer === "stored" || data.session.step?.control === "check-progress") && <CheckButton data={data} again={!result.estimate} />}
     </>
   );
 }

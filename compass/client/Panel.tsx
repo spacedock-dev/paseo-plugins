@@ -28,13 +28,11 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
   const s = useStyles();
   const [open, setOpen] = useState(data.historyOpen ?? false);
   const { goal, check, blocked } = data.session;
-  const warning = goal.bindingWhy && <Next heading={false}>Another session with the same short ID would share this goal. Check that the goal belongs to this session.</Next>;
   if (!("text" in goal)) {
     const empty = goal.kind === "none";
     return (
       <View style={s.card}>
         <Text style={s.body}>{empty ? "No goal yet" : "The draft changed. Compass didn't start a check."}</Text>
-        {warning}
         {!(empty && blocked) && <>
           {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
           <View style={s.actions}>
@@ -46,7 +44,7 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
     );
   }
   const locked = blocked || data.session.step?.control === "goal-editor" || check.kind === "job" || check.kind === "stopped" ||
-    data.correction === "refused" || (check.kind === "result" && check.answer === "absence");
+    data.steerRefusal || (check.kind === "result" && check.answer === "absence" && typeof check.next === "object");
   return (
     <View style={s.card}>
       <View style={[s.row, { marginBottom: 6, gap: 12, flexWrap: "wrap" }]}>
@@ -58,7 +56,6 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
       <Text style={s.font(s.base + 0.5, s.c.foreground, 1.5)}>{goal.text}</Text>
       <Text style={s.caption}>{goal.source} · {goal.time}</Text>
       {goal.historyUnavailable && <Text style={s.caption}>Goal history unavailable</Text>}
-      {warning}
       {open && goal.history.map((revision, index) => (
         <View key={index} style={s.rule}>
           <Text style={s.font(s.base - 1)}>{revision.text}</Text>
@@ -93,9 +90,11 @@ function SessionBody({ data }: { data: Reading }) {
           <Text style={[s.caption, { marginBottom: 12 }]}>Your edit is still here.</Text>
         </>}
         <Text style={[s.label, { marginBottom: 6 }]}>{label}</Text>
-        <TextInput accessibilityLabel={label} multiline value={draft} onChangeText={data.actions?.change ?? setDraft} editable={!data.actions || !!data.actions.save || conflict}
+        <TextInput accessibilityLabel={label} multiline value={draft} onChangeText={data.actions?.change ?? setDraft}
+          editable={check.kind !== "job" && (!data.actions || !!data.actions.save || !!conflict)}
           style={{ ...s.body, minHeight: 130, textAlignVertical: "top", backgroundColor: s.c.surface0,
             borderWidth: 1, borderColor: s.c.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10 }} />
+        {check.kind === "job" && <Text style={s.why}>A check is running. You can edit again when it finishes.</Text>}
         {data.edit?.error && <Text style={s.why}>{data.edit.error}</Text>}
         {conflict ? <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View> :
           <View style={[s.actions, { justifyContent: "flex-end", gap: 8 }]}>

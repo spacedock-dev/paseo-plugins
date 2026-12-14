@@ -66,7 +66,8 @@ export async function cancel(input: RpcInput<typeof cancelRpc>, context: Context
   throw new Refusal(status === 403 ? "forbidden" : "failed");
 }
 
-export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Current): Promise<RpcOutput<typeof saveRpc>> {
+export async function save(input: RpcInput<typeof saveRpc>, { board, key, result }: Current): Promise<RpcOutput<typeof saveRpc>> {
+  if (result.panel.reading_job) throw new Refusal("save-refused");
   const { status, body } = await board.post("/api/annotate", {
     ...key, goal: input.goal, expected_revision: input.revision,
   });
@@ -86,10 +87,10 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key }: Curr
 // It never crosses Paseo. Eviction or a reload requires composing again.
 export function corrections() {
   const receipts = new Map<string, string>();
-  const receiptKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
+  const checkKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
     JSON.stringify([binding, revision, checked_at]);
   async function compose(input: RpcInput<typeof correctionRpc>, { board, key }: Current): Promise<RpcOutput<typeof correctionRpc>> {
-    const scope = receiptKey(input);
+    const scope = checkKey(input);
     const { status, body } = await board.post("/api/correction", {
       ...key, time_zone: input.time_zone, utc_offset_minutes: input.utc_offset_minutes,
     });
@@ -113,15 +114,16 @@ export function corrections() {
   }
   async function register(input: RpcInput<typeof registerRpc>, { board, key }: Current): Promise<RpcOutput<typeof registerRpc>> {
     const codex = key.harness === "codex";
-    const receipt = receipts.get(receiptKey(input));
+    const receipt = codex ? receipts.get(checkKey(input)) : undefined;
     if (codex ? !receipt : !input.text?.trim()) throw new Refusal("registration-refused");
     const { status, body } = await board.post("/api/correction/copied", {
       ...key, ...(codex ? { receipt } : { text: input.text }),
     });
     const answer = object(body);
-    if (status !== 200 || answer.ok !== true || answer.registered !== true) {
-      throw new Refusal("registration-refused");
-    }
+    if (status !== 200 || answer.ok !== true) throw new Refusal("registration-refused");
+    // A refusal never carries unchanged; only a Claude copy still waiting does.
+    const unchanged = key.harness === "claude" && answer.registered === false && answer.unchanged === true;
+    if (answer.registered !== true && !unchanged) throw new Refusal("registration-refused");
     return { state: "registered" };
   }
   return { compose, register };

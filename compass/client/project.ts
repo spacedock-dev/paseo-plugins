@@ -25,13 +25,24 @@ function time(seconds?: number | null) {
   return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
 }
 
-function source(name?: string | null, draft = false) {
-  const verb = draft ? "Drafted" : "Saved";
+function duration(seconds?: number | null) {
+  if (seconds == null) return "Unavailable";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes === 0) return "under 1 min";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+function source(name?: string | null, draft = false, part = false) {
+  const from = (draft ? "Drafted" : "Saved") + (part ? " from part of " : " from ");
   switch (name) {
     case "typed": return "Edited by you";
-    case "first-prompt": return verb + " from your first message";
-    case "latest-prompt": return verb + " from your latest message";
-    default: return verb + " from the session";
+    case "first-prompt": return from + "your first message";
+    case "latest-prompt": return from + "your latest message";
+    case "session-goal": return from + (part ? "the session goal" : "the session");
+    default: return from + "the session";
   }
 }
 
@@ -42,7 +53,7 @@ function goal({ session: s, draft, goal_history }: Panel): Goal {
     kind: suggested ? "draft" : "saved", revision: s.annotation_revision ?? 0,
     text: suggested ? suggested.text : s.annotation_goal!,
     time: time(suggested ? suggested.at : s.annotation_goal_saved_at ?? s.annotation_at) ?? "Time unavailable",
-    source: suggested ? (suggested.cut ? "Drafted from part of the session goal" : source(suggested.source, true)) :
+    source: suggested ? source(suggested.source, true, suggested.cut === true) :
       source(s.annotation_goal_source),
     historyUnavailable: goal_history === null,
     bindingWhy: s.annotation_binding_why || undefined,
@@ -165,6 +176,6 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       destination: route?.words_destination || route?.destination || route?.vendor || "", disclosure: route?.disclosure || "" },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
-    runningFor: "Unavailable", files: { count: "Unavailable" },
+    runningFor: duration(p.running_for_seconds), files: { count: p.files_changed ?? "Unavailable" },
   } };
 }

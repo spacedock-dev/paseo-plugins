@@ -149,7 +149,7 @@ export const states = {
   "draft-refused": session({ kind: "unchecked" }, { ...draft, goal: { kind: "refused" } }),
   "goal-unavailable": problem("Saved goal unavailable", "Check that Compass can read its saved goals."),
   binding: session(off, { goal: { ...goal, bindingWhy: "Bound by an eight-character identity prefix, which is all this harness publishes as the session id. Another session sharing it would share these words." } }),
-  "copy-refused": { ...session(off), correction: "refused" },
+  "copy-refused": { ...session(off), steerRefusal: "copy" },
   "store-unavailable": blocked("Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."),
   "run-disabled": blocked("Checks are turned off for this run.", "Restart Compass with checks enabled."),
   unknown: session({ kind: "result", answer: "stored", level: "On track", why: on.why, departures: [] }, { ...early, reading: undefined }),

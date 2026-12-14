@@ -21,7 +21,8 @@ calls through the plugin's one request function. It must refuse redirects. ESLin
 - When plugin code changes, update its `BRIEFING.md` or put `Briefing: no change` in
   the PR body. After editing the body, rerun the `briefing` job.
 - Compass plugin issues live in spacedock-dev/compass. Use `Closes spacedock-dev/compass#N`.
-- Squash merge one PR at a time. Only `ci` is required on `main`. There is no merge
-  queue or up-to-date branch requirement. Recheck for conflicts after each merge.
+- Squash merge one PR at a time. Only `ci` is required on `main`, and a branch must be
+  up to date with `main` to merge. There is no merge queue, so after each merge run
+  `gh pr update-branch <n>` on the next PR and wait for `ci` again.
 - Never edit a version, `CHANGELOG.md` or `.release-please-manifest.json` by hand.
   Merging a Release Please PR is a release. Leave it to the owner and never enable auto-merge.

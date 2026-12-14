@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import contribute from "../index.client";
 import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
-import type { Panel } from "../shared/compass";
+import { type Panel, panel as panelSchema } from "../shared/compass";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
 const sample = (index = 1): Panel => structuredClone(examples[index].body);
@@ -146,6 +146,53 @@ it("The reader follows focus immediately, keeps the agent over a file and stops 
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("The reader sees the board's duration and file count without line totals", () => {
+  render();
+  emit();
+  expect(text()).toContain("At a glance Running for 59 min Files changed 0 Show technical details");
+  focus = "b";
+  render(true);
+  emit(sample(2));
+  expect(text()).toContain("Running for Unavailable Files changed Unavailable");
+  emit(sample(11));
+  expect(text()).toContain("Running for Unavailable Files changed 1 Show technical details");
+});
+
+it("The reader sees Unavailable for each field omitted by an older board", () => {
+  render();
+  const panel = ready();
+  delete panel.files_changed;
+  emit(panel);
+  expect(text()).toContain("Running for 59 min Files changed Unavailable");
+  delete panel.running_for_seconds;
+  emit(panel);
+  expect(text()).toContain("Running for Unavailable Files changed Unavailable");
+  emit({ ...panel, files_changed: 4 });
+  expect(text()).toContain("Running for Unavailable Files changed 4");
+});
+
+it("The reader sees Unavailable, not zero, when a decoded older board omits both fields", () => {
+  const older: Record<string, unknown> = { ...ready() };
+  delete older.running_for_seconds;
+  delete older.files_changed;
+  const decoded = panelSchema.parse(older);
+  expect(decoded.running_for_seconds).toBeUndefined();
+  expect(decoded.files_changed).toBeUndefined();
+  render();
+  emit(decoded);
+  expect(text()).toContain("Running for Unavailable Files changed Unavailable");
+});
+
+it.each([
+  [0, "under 1 min"], [59, "under 1 min"], [60, "1 min"], [779, "12 min"],
+  [3599, "59 min"], [3600, "1 h"], [3659, "1 h"], [3900, "1 h 5 min"],
+  [7199, "1 h 59 min"], [7501, "2 h 5 min"],
+])("The reader sees %i seconds as %s when the file count is withheld", (seconds, duration) => {
+  render();
+  emit({ ...ready(), running_for_seconds: seconds, files_changed: null });
+  expect(text()).toContain(`Running for ${duration} Files changed Unavailable`);
+});
+
 it("The reader gets a delayed passive read after a turn and a fresh watch after disconnect", () => {
   render();
   emit(ready());
@@ -236,7 +283,8 @@ it("The reader sees published card and line steps without a board-only control o
   emit(sample(11));
   expect(text()).toMatch(/Out of date.*work has changed.*Check progress again for a reading.*Run a check that shows/);
   emit(sample(12));
-  expect(text()).toMatch(/Can't tell.*Settle the direction on the Compass board.*Check progress again\./);
+  expect(text()).toMatch(/Can't tell.*Next step You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
+  expect(text()).not.toContain("Settle the direction");
   expect(text()).not.toMatch(/uncited|later-direction/);
   expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(0);
   emit(sample(14));
@@ -421,6 +469,22 @@ it("The reader cannot inherit a late press or an editor from another focused age
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
+it("The reader sees which message a clipped draft came from", async () => {
+  render();
+  const p = sample(2);
+  for (const [name, words] of [
+    ["first-prompt", "Drafted from part of your first message"],
+    ["latest-prompt", "Drafted from part of your latest message"],
+    ["session-goal", "Drafted from part of the session goal"],
+    ["sent-prompt", "Drafted from part of the session"],
+  ] as const) {
+    p.draft = { ...sample(2).draft!, source: name, cut: true };
+    emit(p);
+    expect(text()).toContain(words);
+    expect(text()).not.toMatch(name === "session-goal" ? /part of your/ : /part of the session goal/);
+  }
+});
+
 it("The reader sees the board's step for an empty goal, a clipped draft and unavailable history", async () => {
   render();
   const p = sample(2);
@@ -488,7 +552,7 @@ it("The reader sees the published advice once, including a board-only step durin
     emit(q);
     expect(text()).toContain("Check this on the Compass board.");
     expect(view.root.findAllByProps({ accessibilityRole: "button" }).map(b => b.props.accessibilityLabel))
-      .toEqual(["Show technical details", "What is sent"]);
+      .toEqual(["Edit goal", "Show technical details", "What is sent"]);
   }
 });
 
@@ -543,12 +607,35 @@ it("The reader keeps a refused edit and cannot save it to a replacement board", 
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
-it("The reader sees a binding warning with no goal and a cancelling job cannot be cancelled twice", async () => {
+it.each(["saved", "empty"])("The reader sees the Claude Code binding note only in technical details when the goal is %s", async kind => {
+  render();
+  const p = ready();
+  if (kind === "empty") p.session.annotation_goal = "";
+  const note = p.session.annotation_binding_why!;
+  emit(p);
+  expect(text()).not.toMatch(/same short ID|Check that the goal belongs to this session/);
+  expect(text()).not.toContain(note);
+  await press("Show technical details");
+  expect(text()).toContain(`Goal ${note}`);
+});
+
+it("The reader sees a Claude Code draft's binding note only in technical details", async () => {
+  render();
+  const p = sample(2);
+  const note = sample().session.annotation_binding_why!;
+  p.session = { ...p.session, harness: "claude", sid: sample().session.sid, annotation_binding_why: note };
+  emit(p);
+  expect(text()).toContain("Checking saves this draft");
+  expect(text()).not.toMatch(/same short ID|Check that the goal belongs to this session/);
+  expect(text()).not.toContain(note);
+  await press("Show technical details");
+  expect(text()).toContain(note);
+});
+
+it("The reader cannot cancel a cancelling job twice when there is no goal", () => {
   render();
   const p = ready();
   p.session.annotation_goal = "";
-  emit(p);
-  expect(text()).toContain("Another session with the same short ID");
   p.reading_job = { ...sample().reading_job!, cancelling: true };
   emit(p);
   expect(text()).toContain("Cancelling");
@@ -706,6 +793,39 @@ it("The reader sees why a retry stopped and knows that checking again saves the 
   expect(invoke).toHaveBeenCalledTimes(3);
   expect(invoke.mock.calls.every(([, args]) => args.adopt)).toBe(true);
 });
+
+it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
+  "The reader can edit the saved goal in one place after %s and keeps the draft while a check runs", async answer => {
+    render();
+    const p = sample(answer === "Goal too vague to check" ? 13 : 12);
+    if (answer === "Too early to tell") {
+      p.drift_view.analysis!.reasons = ["outcome-not-reached"];
+      p.next_step = { control: "check-progress", sentence: "Check after another turn." };
+    }
+    emit(p);
+    expect(text()).toContain(answer);
+    expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Edit goal" })).toHaveLength(1);
+    // A later message puts Edit goal on the next step; otherwise it sits beside the goal.
+    if (answer === "Can't tell") expect(text()).toMatch(/Next step You sent a later message.*Edit goal/);
+    if (answer === "Too early to tell") expect(text()).toContain("Goal Edit goal");
+    await press("Edit goal");
+    expect(input().value).toBe(p.session.annotation_goal);
+    typeGoal("Keep the payment API");
+    const save = button("Save goal");
+    const change = input().onChangeText;
+    expect(save.disabled).toBe(false);
+    emit({ ...p, reading_job: sample().reading_job });
+    expect(button("Save goal").disabled).toBe(true);
+    expect(input().editable).toBe(false);
+    expect(input().value).toBe("Keep the payment API");
+    expect(text()).toContain("A check is running");
+    await act(async () => { change("Late edit"); save.onPress(); });
+    expect(invoke).not.toHaveBeenCalled();
+    emit(p);
+    expect(input().value).toBe("Keep the payment API");
+    expect(input().editable).toBe(true);
+    expect(button("Save goal").disabled).toBe(false);
+  });
 
 it("The reader sees uncertainty and the next step before the time for either harness", () => {
   render();
