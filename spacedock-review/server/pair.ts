@@ -607,7 +607,7 @@ export class PairSessions {
         await this.wait(session, (notBefore - Date.now()) / 1000 / PAIR_TIMING.scale);
         continue;
       }
-      let reply: Reply<"POST", typeof PATHS.pairIntent> | null = null;
+      let reply: Reply<"POST", typeof PATHS.pairIntent> | null;
       try {
         reply = await apiCall(origin, "POST", PATHS.pairIntent, {
           credential,
@@ -833,7 +833,7 @@ export class PairSessions {
       return;
     }
     const account = t.account.email;
-    let bind: Reply<"POST", typeof PATHS.deviceBinding> | null = null;
+    let bind: Reply<"POST", typeof PATHS.deviceBinding> | null;
     try {
       bind = await apiCall({ discovered: metadata.binding }, "POST", PATHS.deviceBinding, { credential, body: form({ access_token: t.access_token }) });
     } catch {
@@ -898,7 +898,7 @@ export class PairSessions {
       this.update(session, { state: "cancelled" });
       return;
     }
-    let credential: DeviceCredential | null = null;
+    let credential: DeviceCredential | null;
     try {
       credential = await ensureCredential(session.origin);
     } catch {

@@ -863,13 +863,13 @@ describe("on a phone the composer sits right above the keyboard", () => {
     it("focusing the Quote, scrolled out of the composer's view above, scrolls back up to it", () => {
       openOnBeta("android", EDGE_PANEL, 24);
       fire("keyboardDidShow", ANDROID_KEYBOARD);
-      let tree = render(true);
+      render(true);
       const fieldsView = () => all(render(true)).filter((el) => el.type === "ScrollView")[1];
       const scrollTo = vi.fn();
       (fieldsView().props.ref as { current: unknown }).current = { scrollTo };
       const layout = (el: El, y: number, height: number) =>
         (el.props.onLayout as (e: unknown) => void)({ nativeEvent: { layout: { x: 0, y, width: 390, height } } });
-      tree = render(true);
+      const tree = render(true);
       layout(field(tree, "quote"), 20, 160);
       layout(fieldsView(), 0, 100);
       (fieldsView().props.onScroll as (e: unknown) => void)({ nativeEvent: { contentOffset: { y: 250 } } });

@@ -25,7 +25,7 @@ async function shown<T>(work: () => Promise<T>, lead: string): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    throw new Error(failureText(error, lead));
+    throw new Error(failureText(error, lead), { cause: error });
   }
 }
 

@@ -106,7 +106,7 @@ async function send(url: string, init: CallInit & { method: Method }): Promise<A
     const redirect = error instanceof Error && /redirect/i.test(error.message);
     throw new ApiError(redirect ? error.message : "Spacedock Review could not be reached.");
   }
-  let text = "";
+  let text;
   try {
     text = await response.text();
   } catch {
@@ -114,7 +114,7 @@ async function send(url: string, init: CallInit & { method: Method }): Promise<A
   } finally {
     clearTimeout(timer);
   }
-  let body: unknown = null;
+  let body: unknown;
   try {
     body = text ? parseStrict(text) : null;
   } catch {
