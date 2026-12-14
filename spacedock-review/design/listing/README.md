@@ -20,7 +20,7 @@ Headlines and subtitles are in the `SLIDES` object at the top of `slides.html`. 
 
 Change the hash and capture again for the next slide; the page re-renders on `hashchange`.
 
-The rendered slides are kept in `design/listing/out/` (`1-cover.png` to `5-phone.png`, 2000 × 1250). The manifest's `media` points at those files on `main`, so replacing a file there updates the listing without a release. A capture at a higher device scale can be resized to 2000 × 1250.
+The rendered slides are kept in `assets/media/` (`1-cover.png` to `5-phone.png`, 2000 × 1250). The images ship in the package, and the manifest's `media` lists them as package-relative paths, so a changed image reaches the listing with a release. A capture at a higher device scale can be resized to 2000 × 1250.
 
 If a shot file is missing, its place shows a striped box labelled with the expected file name, so the layout can be checked before the screenshots exist.
 
