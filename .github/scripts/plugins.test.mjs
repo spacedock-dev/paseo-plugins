@@ -20,7 +20,7 @@ const json = (path) => JSON.parse(read(path));
 
 // Plugins whose listing media are still remote links. Remove a plugin once its media move
 // into its folder; the last test fails while a plugin listed here no longer needs it.
-const REMOTE_MEDIA_PENDING = new Set(["spacedock-review"]);
+const REMOTE_MEDIA_PENDING = new Set([]);
 
 test("the repository has plugins", () => {
   assert.ok(plugins.length > 0);
