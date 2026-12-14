@@ -1,0 +1,6 @@
+# Who is asked to review a pull request, by path. The last matching line wins.
+# Every plugin needs a line here; .github/scripts/plugins.test.mjs checks it.
+
+*                   @iamcxa @gcko
+/compass/           @gcko
+/spacedock-review/  @iamcxa

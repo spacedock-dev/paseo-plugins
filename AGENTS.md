@@ -4,6 +4,9 @@ Keep one top-level folder per plugin, each with its own `package.json`. Route al
 calls through the plugin's one request function. It must refuse redirects. ESLint bans
 `fetch` elsewhere. Compass sends requests only to `127.0.0.1`.
 
+CONTRIBUTING.md is the human guide to the same process. Keep the two in step. Adding a
+plugin follows its "Adding a plugin" steps, which `.github/scripts/plugins.test.mjs` enforces.
+
 ## Checks
 
 - In the plugin folder, run `npm ci` and `npm run ci` (typecheck, lint without warnings,
@@ -11,8 +14,9 @@ calls through the plugin's one request function. It must refuse redirects. ESLin
 - From the root after committing, run `node .github/scripts/install-plugin.mjs <folder>`.
   It clones HEAD and starts a temporary loopback daemon at the minimum Paseo version.
   During a burndown, run it once under the suite lock before hand-back.
-- For changes under `.github/`, also run `node --test '.github/scripts/*.test.mjs'`
-  and `node .github/scripts/install-fixtures.mjs` from the root.
+- From the root, run `node --test '.github/scripts/*.test.mjs'`. CI runs it on every pull
+  request; it also checks each plugin's wiring and the registry rules a script can check.
+- For changes under `.github/`, also run `node .github/scripts/install-fixtures.mjs`.
 
 ## Pull requests and releases
 
@@ -24,5 +28,5 @@ calls through the plugin's one request function. It must refuse redirects. ESLin
 - Squash merge one PR at a time. Only `ci` is required on `main`, and a branch must be
   up to date with `main` to merge. There is no merge queue, so after each merge run
   `gh pr update-branch <n>` on the next PR and wait for `ci` again.
-- Never edit a version, `CHANGELOG.md` or `.release-please-manifest.json` by hand.
+- Never edit a version, a plugin's `CHANGELOG.md` or `.release-please-manifest.json` by hand.
   Merging a Release Please PR is a release. Leave it to the owner and never enable auto-merge.

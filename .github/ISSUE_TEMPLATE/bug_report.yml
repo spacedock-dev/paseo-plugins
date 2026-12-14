@@ -1,0 +1,73 @@
+name: Bug report
+description: A plugin does something wrong, shows something wrong, or does not load.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please do not report a security problem here: [SECURITY.md](https://github.com/spacedock-dev/paseo-plugins/blob/main/SECURITY.md) says how to report one privately.
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: Plugin
+      description: Which plugin is this about? The issue is labelled with it.
+      options:
+        - Compass (compass)
+        - Spacedock Review (spacedock-review)
+        - The repository itself (CI, docs or tooling)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a workspace with a Claude Code agent
+        2. Open the plugin's panel
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: The release you installed, such as `compass-v0.1.0`, or the commit if you installed from a branch.
+    validations:
+      required: true
+  - type: input
+    id: paseo-version
+    attributes:
+      label: Paseo version
+      description: The output of `paseo --version`, and the app's version if it differs.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did you see it?
+      multiple: true
+      options:
+        - Desktop app
+        - Web
+        - iOS
+        - Android
+        - The daemon or the CLI
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: The daemon's computer, and the device you saw it on if that is different.
+      placeholder: macOS 15.5 daemon, iPhone app
+  - type: textarea
+    id: logs
+    attributes:
+      label: Plugin logs
+      description: The relevant lines from `paseo plugin logs <id>` or Settings > Plugins > Logs. Remove anything private first, such as file paths, prompts, session text and tokens.
+      render: text
