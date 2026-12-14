@@ -545,6 +545,55 @@ it("The reader sees both Steer back buttons dim only while Copy is pending", asy
   await act(async () => finish());
   for (const label of labels) expect(opacity(label)).toBe(1);
 });
+it("The reader can close Explorer and retry Copy without a stale timeout", async () => {
+  clipboard.mockReturnValueOnce(new Promise<void>(() => {}));
+  await open();
+  vi.useFakeTimers();
+  const timers = vi.getTimerCount();
+  await press("Copy");
+  expect(clipboard).toHaveBeenCalledOnce();
+  visible = false;
+  await display();
+  expect(vi.getTimerCount()).toBe(timers);
+  visible = true;
+  await display();
+  await press("Copy");
+  expect(toast.show).toHaveBeenCalledWith("Copied the suggested message");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it.each(["succeeds", "fails"])("The reader sees no toast when Copy %s after closing Explorer", async outcome => {
+  let finish!: () => void;
+  clipboard.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+    finish = outcome === "succeeds" ? resolve : () => reject(new Error("denied"));
+  }));
+  await open();
+  await press("Copy");
+  visible = false;
+  await display();
+  await act(async () => finish());
+  expect(toast.show).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("The reader can copy after registration takes more than three seconds", async () => {
+  const register = rpc.get("register")!;
+  let release!: () => void;
+  rpc.set("register", async input => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return register(input);
+  });
+  await open("codex");
+  vi.useFakeTimers();
+  await press("Copy");
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(clipboard).not.toHaveBeenCalled();
+  await act(async () => release());
+  await settle();
+  expect(clipboard).toHaveBeenCalledWith(starter);
+  expect(toast.show).toHaveBeenCalledWith("Copied the suggested message");
+  expect(toast.error).not.toHaveBeenCalled();
+});
 it("The reader can retry after three seconds without a late copy confirmation", async () => {
   let finish!: () => void;
   clipboard.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
@@ -557,7 +606,9 @@ it("The reader can retry after three seconds without a late copy confirmation", 
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(toast.error).toHaveBeenCalledWith("Paseo couldn't copy the suggested message.");
   expect(button("Put in composer").disabled).toBe(false);
+  const timers = vi.getTimerCount();
   await press("Copy");
+  expect(vi.getTimerCount()).toBe(timers);
   expect(posts()).toHaveLength(2);
   expect(toast.show).toHaveBeenCalledWith("Copied the suggested message");
   await act(async () => finish());
