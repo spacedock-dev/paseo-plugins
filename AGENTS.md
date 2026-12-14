@@ -11,6 +11,7 @@ plugin follows its "Adding a plugin" steps, which `.github/scripts/plugins.test.
 
 - In the plugin folder, run `npm ci` and `npm run ci` (typecheck, lint without warnings,
   Vitest, package check and any API check). `npm run gen:api --if-present` must leave the tree clean.
+  Compass CI also runs the offline capture tests. Screenshots stay manual.
 - From the root after committing, run `node .github/scripts/install-plugin.mjs <folder>`.
   It clones HEAD and starts a temporary loopback daemon at the minimum Paseo version.
   During a burndown, run it once under the suite lock before hand-back.

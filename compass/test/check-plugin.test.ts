@@ -13,6 +13,11 @@ const server = "index.server.ts";
 const manifest = "paseo-plugin.json";
 const boundary = "shared and client code may not import from server/, types included";
 
+it("The reader gets the offline capture tests on every Compass CI run", async () => {
+  const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  expect(scripts.ci.split(" && ")).toContain("node --test design/capture/capture.test.mjs");
+});
+
 describe("the Compass package check", { timeout: 60_000 }, () => {
   let dir: string;
   let copy: string;

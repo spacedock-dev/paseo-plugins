@@ -1,6 +1,11 @@
 # Capture the Compass panel
 
-Use Node 24.2 or newer and npm. From the repository root, install the capture tools once.
+On 2026-12-14 we decided to run the offline capture tests in Compass CI and keep
+screenshots manual. Run `node --test compass/design/capture/capture.test.mjs` from
+the repository root with the Node version in `.nvmrc`. The tests check the demo
+board, browser routing and filenames without installing the capture tools.
+
+For screenshots, use Node 24.2 or newer and npm. From the repository root, install the capture tools once.
 
 ```sh
 npm install --prefix compass/design/capture --no-save --no-package-lock @getpaseo/cli@0.21.1 playwright@1.66.0
@@ -41,9 +46,6 @@ Only the temporary daemon is reachable from the app. It cannot connect to
 localhost port 6767. No real `~/.paseo`, `~/.compass`, board, browser profile or
 session text is used. The harness stops both servers and removes the temporary
 homes when the run finishes.
-
-Run `node --test compass/design/capture/capture.test.mjs` to check the demo board,
-browser routing and filenames without starting Paseo.
 
 ## Capture the workspace badge
 
