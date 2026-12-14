@@ -106,12 +106,12 @@ export const states = {
       ] },
     }), title: "Polish checkout copy", state: "Quiet",
   },
-  stale: session({ kind: "stale", stale: "intent" }, {
+  stale: session({ kind: "stale", checkedAgo: "6 min ago", stale: "intent" }, {
     goal: { ...goal, revision: 4, text: "Add country, region and postcode fields. Leave all payment files alone.",
       source: "Edited by you", time: "just now", history: [goal, ...goal.history] },
   }),
-  "work-stale": session({ kind: "stale", stale: "work" }),
-  withdrawn: session({ kind: "stale", stale: "withdrawn" }),
+  "work-stale": session({ kind: "stale", checkedAgo: "6 min ago", stale: "work" }),
+  withdrawn: session({ kind: "stale", checkedAgo: "6 min ago", stale: "withdrawn" }),
   codex: { ...session({ ...off, level: undefined }, { route: routes.codex }), provider: "codex" },
   "codex-clear": { ...session({ ...on, level: undefined }, { ...early, route: routes.codex }), provider: "codex" },
   unsupported: { ...problem("Compass can't check this kind of session yet.", "Open a Claude Code or Codex session."), provider: "gemini" },

@@ -108,6 +108,10 @@ function Steer({ data: { correction, steerRefusal, actions }, suggestion }: { da
 
 type Props = { data: Reading; edit: () => void };
 
+function checkTime(checkedAgo?: string) {
+  return checkedAgo ? `Checked ${checkedAgo}` : "Check time unavailable";
+}
+
 function Answer({ data, edit, result }: Props & { result: Result }) {
   const s = useStyles();
   const { blocked } = data.session;
@@ -136,7 +140,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
       </>}
       <Steps data={data} edit={edit} />
       {!result.estimate && <Text style={[s.caption, { marginTop: 10 }]}>
-        {result.checkedAgo ? `Checked ${result.checkedAgo}` : "Check time unavailable"}{since}
+        {checkTime(result.checkedAgo)}{since}
       </Text>}
       {!blocked && !data.steerRefusal && (result.answer === "stored" || data.session.step?.control === "check-progress") && <CheckButton data={data} again={!result.estimate} />}
     </>
@@ -162,13 +166,12 @@ function Body({ data, edit }: Props) {
   const s = useStyles();
   const { check, blocked } = data.session;
   const steps = <Steps data={data} edit={edit} />;
-  if (blocked && check.kind !== "job" && check.kind !== "result") return <>
+  const guidance = blocked && <>
     <Text style={s.why}>{blocked.reason}</Text>
     <Next>{blocked.next}</Next>
-    {check.kind === "stale" && <>
-      <Headline title="Out of date" />
-      {check.reason && <Text style={s.why}>{check.reason}</Text>}
-    </>}
+  </>;
+  if (blocked && check.kind !== "job" && check.kind !== "result" && check.kind !== "stale") return <>
+    {guidance}
     {check.kind === "stopped" && <Text style={s.why}>{check.reason}</Text>}
   </>;
   switch (check.kind) {
@@ -197,11 +200,14 @@ function Body({ data, edit }: Props) {
       </>;
     case "stale":
       return <>
+        {!blocked?.paused && guidance}
+        <Text style={s.caption}>Last saved check</Text>
         <Headline title="Out of date" />
         <Text style={s.why}>{staleReasons[check.stale]}</Text>
         {check.reason && <Text style={s.why}>{check.reason}</Text>}
-        {steps}
-        <CheckButton data={data} />
+        <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>
+        {blocked?.paused && guidance}
+        {!blocked && <>{steps}<CheckButton data={data} /></>}
       </>;
     case "result":
       return <Answer data={data} edit={edit} result={check} />;

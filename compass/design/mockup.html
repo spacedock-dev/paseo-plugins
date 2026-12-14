@@ -700,8 +700,9 @@ function checkCard(s){
   }
   if(st==='unchecked') return card(`<p class="why">Not checked yet.</p>${mode==='draft'?'<p class="why">Checking saves this draft as your goal.</p>':''}${checkButton(false)}`);
   if(Object.hasOwn(outdated,st)){
-    return card(`<div class="lvl"><span class="word" style="color:var(--warn)">Out of date</span></div>
-      <p class="why">${outdated[st]}</p>${checkButton(true)}`);
+    return card(`<div class="when">Last saved check</div>
+      <div class="lvl"><span class="word" style="color:var(--warn)">Out of date</span></div>
+      <p class="why">${outdated[st]}</p><div class="when">Checked ${s.checkedAgo}</div>${checkButton(true)}`);
   }
 
   const codex=s.provider==='codex', absent=st==='canttell';

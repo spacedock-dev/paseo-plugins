@@ -29,7 +29,7 @@ export function problem(state: string): Problem {
 
 export function policyProblem(reason: string | null) {
   switch (reason) {
-    case "model-calls-paused":
+    case "model-calls-paused": return { ...problem(reason), paused: true };
     case "daily-cap":
     case "store-unavailable":
     case "run-disabled":
