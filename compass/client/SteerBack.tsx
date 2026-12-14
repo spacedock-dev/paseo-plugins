@@ -16,6 +16,23 @@ type Draft = { cursor?: Cursor; sent: boolean; retryCopy?: boolean };
 // timeline position per check, in memory on the device that inserted it.
 const drafts = new WeakMap<PluginPaseoApi, Map<string, Draft>>();
 
+const copyTimeoutMs = 3000;
+
+async function copySuggestion(text: string) {
+  // The host can't cancel a clipboard write. Only the race reports its outcome.
+  let timer: ReturnType<Schedule> | undefined;
+  try {
+    await Promise.race([
+      copyText(text),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Copy timed out")), copyTimeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function clock() {
   let time_zone = "";
   try {
@@ -128,7 +145,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
         return;
       }
       if (!put) {
-        await copyText(suggestion);
+        await copySuggestion(suggestion);
         toast.show("Copied the suggested message");
         return;
       }

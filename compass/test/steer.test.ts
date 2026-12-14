@@ -530,10 +530,49 @@ it("The reader knows insertion succeeded even if the host cannot focus the tab",
   expect(toast.error).not.toHaveBeenCalled();
   expect(posts()).toHaveLength(1);
 });
+it("The reader sees both Steer back buttons dim only while Copy is pending", async () => {
+  let finish!: () => void;
+  clipboard.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  await open();
+  const labels = ["Copy", "Put in composer"];
+  const opacity = (label: string) => Object.assign({}, ...button(label).style).opacity ?? 1;
+  await press("Copy");
+  for (const label of labels) {
+    expect(button(label).disabled).toBe(true);
+    expect(opacity(label)).toBeLessThan(1);
+    expect(opacity(label)).toBeGreaterThan(0);
+  }
+  await act(async () => finish());
+  for (const label of labels) expect(opacity(label)).toBe(1);
+});
+it("The reader can retry after three seconds without a late copy confirmation", async () => {
+  let finish!: () => void;
+  clipboard.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  await open("codex");
+  vi.useFakeTimers();
+  await press("Copy");
+  expect(clipboard).toHaveBeenCalledWith(starter);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2999); });
+  expect(toast.error).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(toast.error).toHaveBeenCalledWith("Paseo couldn't copy the suggested message.");
+  expect(button("Put in composer").disabled).toBe(false);
+  await press("Copy");
+  expect(posts()).toHaveLength(2);
+  expect(toast.show).toHaveBeenCalledWith("Copied the suggested message");
+  await act(async () => finish());
+  expect(toast.show).toHaveBeenCalledOnce();
+  expect(toast.error).toHaveBeenCalledOnce();
+});
 it("The reader sees a clipboard failure without a false copy confirmation", async () => {
   clipboard.mockRejectedValue(new Error("denied"));
   await open();
+  vi.useFakeTimers();
+  const timers = vi.getTimerCount();
   await press("Copy");
+  expect(vi.getTimerCount()).toBe(timers);
+  expect(button("Copy").disabled).toBe(false);
+  expect(button("Put in composer").disabled).toBe(false);
   expect(toast.show).not.toHaveBeenCalled();
   expect(toast.error).toHaveBeenCalledWith("Paseo couldn't copy the suggested message.");
   expect(posts()).toHaveLength(1);
