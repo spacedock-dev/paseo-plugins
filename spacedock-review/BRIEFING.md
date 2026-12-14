@@ -2,7 +2,7 @@
 
 > **Question for reviewers:** Is this the right next step for the Spacedock Review plugin?
 >
-> This is a living briefing. It describes the plugin as it is today and is revised at this same address after every merged change, so earlier comments stay with the version they were written on. Source: `spacedock-review/BRIEFING.md` in [spacedock-dev/paseo-plugins](https://github.com/spacedock-dev/paseo-plugins). Screenshots live in [`spacedock-review/design/`](https://github.com/spacedock-dev/paseo-plugins/tree/main/spacedock-review/design); Review Web does not load images yet and shows each one as a labelled box.
+> This is a living briefing. It describes the plugin as it is today and is revised at this same address after every merged change, so earlier comments stay with the version they were written on. Source: `spacedock-review/BRIEFING.md` in [spacedock-dev/paseo-plugins](https://github.com/spacedock-dev/paseo-plugins). Screenshots live in [`spacedock-review/assets/media/`](https://github.com/spacedock-dev/paseo-plugins/tree/main/spacedock-review/assets/media); Review Web does not load images yet and shows each one as a labelled box.
 
 ## At a glance
 

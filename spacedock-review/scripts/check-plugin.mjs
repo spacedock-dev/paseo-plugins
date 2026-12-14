@@ -3,7 +3,9 @@
 // resolve (bundled with esbuild, host-provided modules left external), and the client bundle pulls
 // in only modules the Paseo app provides, never Node built-ins or server code.
 import { Buffer } from "node:buffer";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -15,6 +17,23 @@ const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.u
 const problems = [];
 const fail = (message) => problems.push(message);
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+let packlist;
+/** The paths npm would ship, from one `npm pack --dry-run --json` (cache under the OS temp folder). */
+const packed = () => {
+  if (packlist) return packlist;
+  const cache = mkdtempSync(join(tmpdir(), "check-plugin-npm-"));
+  try {
+    const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts", "--cache", cache], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    packlist = new Set(JSON.parse(out)[0].files.map((f) => f.path));
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
+  return packlist;
+};
 const readJson = (file) => JSON.parse(readFileSync(join(root, file), "utf8"));
 
 // ------------------------------------------------------------------ manifest
@@ -62,8 +81,8 @@ if (!Array.isArray(manifest.media) || manifest.media.length === 0) {
       fail(`paseo-plugin.json: media entry must be a path inside the package, not a link: ${JSON.stringify(entry)}`);
     } else if (!existsSync(join(root, entry))) {
       fail(`paseo-plugin.json: media ${entry} does not exist`);
-    } else if (!(pkg.files ?? []).some((f) => entry === f || entry.startsWith(`${f}/`))) {
-      fail(`package.json: files must include ${entry}`);
+    } else if (!packed().has(entry)) {
+      fail(`paseo-plugin.json: media ${entry} is not in the npm package (a link, a directory, or excluded by files or .npmignore)`);
     }
   }
 }

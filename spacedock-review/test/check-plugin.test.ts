@@ -68,6 +68,32 @@ describe("check-plugin ties the bundle to lint's fetch ban", () => {
     expect(code).toBe(1);
   }, 60_000);
 
+  describe("a media entry must be in the npm packlist", () => {
+    async function checkMedia(media: string) {
+      const file = join(copy, "paseo-plugin.json");
+      const manifest = JSON.parse(await readFile(file, "utf8"));
+      manifest.media = [media];
+      await writeFile(file, JSON.stringify(manifest));
+      return checkPlugin();
+    }
+
+    it("fails on a symlink to a file outside the package", async () => {
+      await symlink(join(root, "assets/media/1-cover.png"), join(copy, "assets/media/symlink.png"));
+      expect((await checkMedia("assets/media/symlink.png")).code).toBe(1);
+    }, 60_000);
+
+    it("fails on a directory named like an image", async () => {
+      await mkdir(join(copy, "assets/media/directory.png"));
+      expect((await checkMedia("assets/media/directory.png")).code).toBe(1);
+    }, 60_000);
+
+    it("fails on a file excluded by .npmignore", async () => {
+      await cp(join(root, "assets/media/1-cover.png"), join(copy, "assets/ignored.png"));
+      await writeFile(join(copy, "assets/.npmignore"), "ignored.png\n");
+      expect((await checkMedia("assets/ignored.png")).code).toBe(1);
+    }, 60_000);
+  });
+
   it("fails when an entry bundles a module under test/", async () => {
     await shipFromServer("test/probe.ts", "./test/probe");
     const { code, output } = await checkPlugin();
