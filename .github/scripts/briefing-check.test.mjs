@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { optedOut, staleBriefings } from "./briefing-check.mjs";
@@ -35,4 +36,9 @@ test("the opt-out line", () => {
   assert.equal(optedOut("The briefing: no change needed? maybe"), false);
   assert.equal(optedOut(""), false);
   assert.equal(optedOut(undefined), false);
+});
+
+test("the pull request template does not opt out of the check", () => {
+  const template = readFileSync(new URL("../PULL_REQUEST_TEMPLATE.md", import.meta.url), "utf8");
+  assert.equal(optedOut(template), false);
 });

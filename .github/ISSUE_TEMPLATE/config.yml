@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/spacedock-dev/paseo-plugins/security/advisories/new
+    about: Report it privately, as SECURITY.md describes. Please do not open a public issue.
+  - name: A problem with Paseo itself
+    url: https://github.com/getpaseo/paseo/issues
+    about: The Paseo app, the daemon, the CLI or the plugin API.
+  - name: A problem with the Compass dashboard
+    url: https://github.com/spacedock-dev/compass/issues/new/choose
+    about: The dashboard the Compass plugin reads from is in its own repository.
