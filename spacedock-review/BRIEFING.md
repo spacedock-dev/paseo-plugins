@@ -119,7 +119,7 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 2. **Reading parity with Review Web.** A file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
 4. **Comment as your account's agent.** Planned with Spacedock Review, not built yet: a paired computer will comment with its device credential, shown as your account's agent, never as you in person, and it never decides. The plugin builds this once the service publishes that request. Until then comments go in as a guest reviewer through the Room session, and pairing does not change that. The owner's **Decide on the page** button is built and ships switched off (`DECIDING` in `shared/features.ts`).
-5. **Decide as yourself.** Publishing already goes to your account once this computer is paired. Today **Decide on the page** only opens the owner's signed-in page in the browser; the plugin itself never decides.
+5. **Decide as yourself.** Publishing already goes to your account once this computer is paired. The **Decide on the page** button ships switched off; if it is turned on, it only opens Review Web, where the owner signs in and decides. The plugin itself never decides.
 6. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
 
 ## 7. Changelog
