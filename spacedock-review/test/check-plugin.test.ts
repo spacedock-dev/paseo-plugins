@@ -2,7 +2,7 @@
 // request cannot ship from a test module or an ignored folder. Runs the script on a temp copy of the package.
 // It also holds the import boundary (scripts/import-boundary.mjs): shared and client code never reach server/.
 import { execFile } from "node:child_process";
-import { appendFile, cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,6 +48,24 @@ describe("check-plugin ties the bundle to lint's fetch ban", () => {
     const { code, output } = await checkPlugin();
     expect(output).toContain("check-plugin: spacedock-review ok");
     expect(code).toBe(0);
+  }, 60_000);
+
+  it("fails when a media entry is a link instead of a package path", async () => {
+    const file = join(copy, "paseo-plugin.json");
+    const manifest = JSON.parse(await readFile(file, "utf8"));
+    manifest.media = ["https://example.com/shot.png"];
+    await writeFile(file, JSON.stringify(manifest));
+    const { code } = await checkPlugin();
+    expect(code).toBe(1);
+  }, 60_000);
+
+  it("fails when a media entry names a file the package does not hold", async () => {
+    const file = join(copy, "paseo-plugin.json");
+    const manifest = JSON.parse(await readFile(file, "utf8"));
+    manifest.media = ["assets/media/missing.png"];
+    await writeFile(file, JSON.stringify(manifest));
+    const { code } = await checkPlugin();
+    expect(code).toBe(1);
   }, 60_000);
 
   it("fails when an entry bundles a module under test/", async () => {

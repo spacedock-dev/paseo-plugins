@@ -38,7 +38,8 @@ if (!rangeMatch) {
   if (cmp < 0) fail(`paseo-plugin.json: requirements.paseo ${range} is newer than @getpaseo/plugin ${sdk.join(".")}`);
 }
 // Listing data the registry grades: a one-sentence description, a PNG icon in the package, and
-// screenshots as https image URLs (the registry accepts png, jpg, jpeg, webp, gif, mp4 and webm, not SVG).
+// screenshots as package-relative paths that ship in the package (the registry accepts png, jpg, jpeg,
+// webp, gif, mp4 and webm, not SVG, and pins them to the reviewed tag).
 if (typeof manifest.description !== "string" || !/\p{L}/u.test(manifest.description)) {
   fail("paseo-plugin.json: description must be a sentence with at least one letter");
 }
@@ -54,9 +55,15 @@ if (typeof manifest.icon !== "string" || !/\.png$/i.test(manifest.icon)) {
 if (!Array.isArray(manifest.media) || manifest.media.length === 0) {
   fail("paseo-plugin.json: media must list at least one screenshot");
 } else {
-  for (const url of manifest.media) {
-    if (typeof url !== "string" || !/^https:\/\/\S+\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(url)) {
-      fail(`paseo-plugin.json: media entry is not an https image or video URL: ${JSON.stringify(url)}`);
+  for (const entry of manifest.media) {
+    if (typeof entry !== "string" || !/\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(entry)) {
+      fail(`paseo-plugin.json: media entry is not an image or video path: ${JSON.stringify(entry)}`);
+    } else if (/^[a-z][a-z0-9+.-]*:|^\/|(^|\/)\.\.(\/|$)/i.test(entry)) {
+      fail(`paseo-plugin.json: media entry must be a path inside the package, not a link: ${JSON.stringify(entry)}`);
+    } else if (!existsSync(join(root, entry))) {
+      fail(`paseo-plugin.json: media ${entry} does not exist`);
+    } else if (!(pkg.files ?? []).some((f) => entry === f || entry.startsWith(`${f}/`))) {
+      fail(`package.json: files must include ${entry}`);
     }
   }
 }
