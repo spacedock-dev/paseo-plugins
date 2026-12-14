@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import {
-  cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc,
+  cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc, sessionBinding,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
 import { resolveCancel, type resolvePanel, type Context } from "./session";
@@ -13,6 +13,7 @@ const policy = (reason: unknown) => {
 };
 
 export async function press(input: Input, { result, board, key }: Current): Promise<RpcOutput<typeof pressRpc>> {
+  if (input.binding !== result.binding) throw new Refusal("changed");
   const { reading_route: route, draft, session } = result.panel;
   policy(result.panel.reading_reason);
   if (!result.panel.annotate || result.panel.annotate_unreadable || session.annotation_goal_unreadable ||
@@ -88,7 +89,7 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key, result
 export function corrections() {
   const receipts = new Map<string, string>();
   const checkKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
-    JSON.stringify([binding, revision, checked_at]);
+    JSON.stringify([sessionBinding(binding), revision, checked_at]);
   async function compose(input: RpcInput<typeof correctionRpc>, { board, key }: Current): Promise<RpcOutput<typeof correctionRpc>> {
     const scope = checkKey(input);
     const { status, body } = await board.post("/api/correction", {

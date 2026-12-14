@@ -8,6 +8,13 @@ const id = z.string().min(1).max(256);
 const who = z.strictObject({ agentId: id, workspaceId: id });
 const binding = z.string().regex(/^[a-f0-9]{64}$/);
 const bound = who.extend({ binding });
+
+// The first half binds the press to what the reader saw. Only the second
+// half identifies the session on this board across changes to check settings.
+export function sessionBinding(binding: string) {
+  return binding.slice(32);
+}
+
 // Parse the board at the daemon boundary. Zod objects ignore additions without
 // forwarding arbitrary board fields, including in nested lists.
 const text = z.string();

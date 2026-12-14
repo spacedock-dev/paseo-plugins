@@ -43,11 +43,14 @@ for either value the board omits or withholds. A count of zero means
 the board found no writes.
 
 Check progress uses AI. Open What is sent to see what Compass shares and
-with whom. The first check also shows this while the job runs. If the
-disclosure or check settings change before you press, Compass won't start
-the check. This includes changes to whether Compass reads CI results or
-includes tool output. When the panel reloads, review What is sent and
-press Check progress again.
+with whom. The first check keeps its original notice while it runs, even
+if you change whether future checks read CI results or include tool output.
+
+When the panel detects a change, it flags it beside Check progress and
+updates What is sent in place. If What is sent is closed, the first press
+opens it without starting a check. If Compass detects the change only
+when you press, it asks you to wait for the panel to reload. Review What
+is sent and press Check progress again.
 
 Only a press starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare

@@ -86,7 +86,8 @@ function Facts({ data }: { data: Reading }) {
 export function Details({ data }: { data: Reading }) {
   const s = useStyles();
   const [technical, setTechnical] = useState(data.technicalOpen ?? false);
-  const [privacy, setPrivacy] = useState(data.privacyOpen ?? false);
+  const [localPrivacy, setLocalPrivacy] = useState(data.privacyOpen ?? false);
+  const privacy = data.actions?.togglePrivacy ? data.privacyOpen : localPrivacy;
   const { route } = data.session;
   return (
     <>
@@ -98,7 +99,7 @@ export function Details({ data }: { data: Reading }) {
       {route.disclosure && <View style={{ gap: 6 }}>
         <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination || "the selected AI provider"}.</Text>
         <Button kind="privacy" label="What is sent" expanded={privacy}
-          icon={privacy ? "ChevronDown" : "ChevronRight"} onPress={() => setPrivacy(!privacy)} />
+          icon={privacy ? "ChevronDown" : "ChevronRight"} onPress={data.actions?.togglePrivacy ?? (() => setLocalPrivacy(!privacy))} />
         {privacy && <Text style={s.notice}>{route.disclosure}</Text>}
       </View>}
     </>

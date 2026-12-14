@@ -78,6 +78,7 @@ export type PanelData = Follow & (
       actions?: {
         put?: () => void;
         copy?: () => void;
+        togglePrivacy?: () => void;
         edit: () => void;
         change: (text: string) => void;
         discard: () => void;
@@ -89,6 +90,7 @@ export type PanelData = Follow & (
       historyOpen?: boolean;
       technicalOpen?: boolean;
       privacyOpen?: boolean;
+      privacyChanged?: boolean;
       correction?: "composer" | "sent";
       steerRefusal?: "copy" | "composer";
     }
