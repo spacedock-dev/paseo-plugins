@@ -183,7 +183,7 @@ position, the panel leaves the draft note in place.
 
 ## 4. Design per version
 
-The [approved design](https://github.com/spacedock-dev/compass/tree/main/docs/plans/paseo-plugin)
+The [approved design](design/README.md)
 covers 49 states. The [capture harness](design/capture/) opens those states
 and a missing installation example in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
