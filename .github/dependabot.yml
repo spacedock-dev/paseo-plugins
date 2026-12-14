@@ -6,6 +6,10 @@ version: 2
 # are ignored: they follow the plugin's minimum Paseo version (`requirements.paseo`), and a
 # newer type package would let code use an API the oldest supported Paseo lacks. Raise them
 # by hand together with that minimum.
+#
+# Majors come in a pull request of their own, so one that needs code changes does not hold
+# back the rest. Two majors are held: `@types/node` follows the Node major in .nvmrc, and
+# TypeScript 7 waits until openapi-typescript's peer range accepts it.
 updates:
   - package-ecosystem: npm
     directory: /compass
@@ -18,7 +22,15 @@ updates:
     groups:
       tooling:
         patterns: ["*"]
+        update-types: [minor, patch]
+      tooling-major:
+        patterns: ["*"]
+        update-types: [major]
     ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
       - dependency-name: "@getpaseo/*"
       - dependency-name: "@tanstack/react-query"
       - dependency-name: "@types/react"
@@ -38,7 +50,15 @@ updates:
     groups:
       tooling:
         patterns: ["*"]
+        update-types: [minor, patch]
+      tooling-major:
+        patterns: ["*"]
+        update-types: [major]
     ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
       - dependency-name: "@getpaseo/*"
       - dependency-name: "@tanstack/react-query"
       - dependency-name: "@types/react"
