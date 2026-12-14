@@ -1,0 +1,60 @@
+version: 2
+# Each plugin has its own entry, so its pull requests are scoped to its folder, as Release
+# Please and AGENTS.md expect. .github/scripts/plugins.test.mjs fails when a plugin has none.
+#
+# Updates wait fourteen days after a release. The packages the Paseo app provides at runtime
+# are ignored: they follow the plugin's minimum Paseo version (`requirements.paseo`), and a
+# newer type package would let code use an API the oldest supported Paseo lacks. Raise them
+# by hand together with that minimum.
+updates:
+  - package-ecosystem: npm
+    directory: /compass
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: chore(compass)
+    groups:
+      tooling:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "@getpaseo/*"
+      - dependency-name: "@tanstack/react-query"
+      - dependency-name: "@types/react"
+      - dependency-name: "@types/react-test-renderer"
+      - dependency-name: react
+      - dependency-name: react-native
+      - dependency-name: react-test-renderer
+      - dependency-name: zod
+  - package-ecosystem: npm
+    directory: /spacedock-review
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: chore(spacedock-review)
+    groups:
+      tooling:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "@getpaseo/*"
+      - dependency-name: "@tanstack/react-query"
+      - dependency-name: "@types/react"
+      - dependency-name: "@types/react-test-renderer"
+      - dependency-name: react
+      - dependency-name: react-native
+      - dependency-name: react-test-renderer
+      - dependency-name: zod
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

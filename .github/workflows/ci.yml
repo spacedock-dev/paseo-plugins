@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Lists the plugin folders to test: on a pull request, the ones it changes (every plugin when
   # .github/ changes); on a push to main, every plugin. A plugin is any top-level folder with a
@@ -19,17 +24,18 @@ jobs:
       plugins: ${{ steps.list.outputs.plugins }}
       github: ${{ steps.github.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - run: node --test '.github/scripts/*.test.mjs'
       - id: list
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-        run: node .github/scripts/changed-plugins.mjs $BASE_SHA
+        run: node .github/scripts/changed-plugins.mjs ${BASE_SHA:+"$BASE_SHA"}
       # Whether a pull request changes .github/, so the install test's own fixtures run.
       - id: github
         env:
@@ -54,13 +60,16 @@ jobs:
       run:
         working-directory: ${{ matrix.plugin }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ${{ matrix.plugin }}/package-lock.json
-      - run: npm ci
+      # Dependencies' install scripts never run; nothing here needs one.
+      - run: npm ci --ignore-scripts
       # A plugin with generated API types: regenerate them from its pinned OpenAPI document. Any difference
       # from what is committed fails, a generated file that was never committed included.
       - name: generated API types are current
@@ -90,10 +99,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
       - run: node .github/scripts/install-fixtures.mjs
 
   # A pull request that changes a plugin's code must update its BRIEFING.md, or say
@@ -107,18 +118,21 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          export PR_BODY="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          # Assigned apart from the export, so a failed read fails the step.
+          PR_BODY="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          export PR_BODY
           node .github/scripts/briefing-check.mjs "$BASE_SHA"
 
   # One stable check for branch protection and auto-merge to require, whatever plugins run.
