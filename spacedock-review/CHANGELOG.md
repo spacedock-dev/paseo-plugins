@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.1](https://github.com/spacedock-dev/paseo-plugins/compare/spacedock-review-v0.1.0...spacedock-review-v0.1.1) (2026-12-14)
+
+
+### Features
+
+* **spacedock-review:** an I've responded button on the chat card ([#47](https://github.com/spacedock-dev/paseo-plugins/issues/47)) ([36ed30d](https://github.com/spacedock-dev/paseo-plugins/commit/36ed30d0c0b1e493aab77ef18d4add66bab629d4))
+* **spacedock-review:** an uploaded GIF is drawn in the panel ([#60](https://github.com/spacedock-dev/paseo-plugins/issues/60)) ([9c87901](https://github.com/spacedock-dev/paseo-plugins/commit/9c8790193d54fa7721041fb6cade62ed5fd0cc91))
+* **spacedock-review:** device credential shared with rr, by the service's rules ([#34](https://github.com/spacedock-dev/paseo-plugins/issues/34)) ([4ea89b8](https://github.com/spacedock-dev/paseo-plugins/commit/4ea89b803db7c53811ef6fc0a509f3729951f141))
+* **spacedock-review:** draw a review's images in the panel ([#44](https://github.com/spacedock-dev/paseo-plugins/issues/44)) ([94d9654](https://github.com/spacedock-dev/paseo-plugins/commit/94d9654a7b327ad5811ac146ebec691980f2c75d))
+* **spacedock-review:** pair this computer over the service's API, without rr ([#35](https://github.com/spacedock-dev/paseo-plugins/issues/35)) ([3e6500f](https://github.com/spacedock-dev/paseo-plugins/commit/3e6500f602570baf481805ba8aa8acd99de3f8e3))
+* **spacedock-review:** publish and revise over the service's API, without rr ([#36](https://github.com/spacedock-dev/paseo-plugins/issues/36)) ([5a3852e](https://github.com/spacedock-dev/paseo-plugins/commit/5a3852eb1ae6a818ce935317c0d65e415304719f))
+* **spacedock-review:** tell agents to card any share link ([#54](https://github.com/spacedock-dev/paseo-plugins/issues/54)) ([36649c8](https://github.com/spacedock-dev/paseo-plugins/commit/36649c8c7c4d7b6b6a559e13c31bddec069e970e))
+
+
+### Bug Fixes
+
+* **spacedock-review:** check-api reads Review paths from the syntax tree ([#41](https://github.com/spacedock-dev/paseo-plugins/issues/41)) ([ef1d9ae](https://github.com/spacedock-dev/paseo-plugins/commit/ef1d9aeed4d0a2d41ea0c679497df4e4c8aaa133))
+* **spacedock-review:** decide the import boundary on resolved module paths ([#40](https://github.com/spacedock-dev/paseo-plugins/issues/40)) ([0b0b621](https://github.com/spacedock-dev/paseo-plugins/commit/0b0b6212c43003645b57ab44b0bacfa19867b505))
+* **spacedock-review:** don't repeat a quote that is the whole passage above it ([#37](https://github.com/spacedock-dev/paseo-plugins/issues/37)) ([e20ec35](https://github.com/spacedock-dev/paseo-plugins/commit/e20ec35a687123b33acd61f06c7c1ca058fcf1b8))
+* **spacedock-review:** keep the comment composer above the phone keyboard ([#48](https://github.com/spacedock-dev/paseo-plugins/issues/48)) ([226cb34](https://github.com/spacedock-dev/paseo-plugins/commit/226cb34cabb002feea7428728cd964e1bda14a52))
+* **spacedock-review:** no quote in a comment card under its passage ([#50](https://github.com/spacedock-dev/paseo-plugins/issues/50)) ([2aeb431](https://github.com/spacedock-dev/paseo-plugins/commit/2aeb431fdc579956db3671d38ac9739a63c680e8))
+* **spacedock-review:** ship listing images in the package ([#68](https://github.com/spacedock-dev/paseo-plugins/issues/68)) ([4fd56f3](https://github.com/spacedock-dev/paseo-plugins/commit/4fd56f39a5bb8b67abe3465da038cdda94203bbf))
+
 ## 0.1.0 (2026-12-08)
 
 
