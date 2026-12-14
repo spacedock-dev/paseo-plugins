@@ -162,6 +162,124 @@ async function press(label: string) {
   await settle();
 }
 
+// Deliver the daemon's actual binding on each watch update.
+async function pollPanel() {
+  snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+  expect(snapshot.state).toBe("panel");
+  act(() => push(snapshot));
+  await settle();
+}
+
+function disableCi() {
+  const route = panel.reading_route!;
+  route.ci_read = "off";
+  route.disclosure_parts = route.disclosure_parts!.filter(part => !part.startsWith("GitHub or GitLab:"));
+  route.disclosure = route.disclosure_parts.join(" ");
+}
+
+it("The reader keeps the running check's notice when CI reading changes", async () => {
+  await open("claude", false, false);
+  panel.reading_job = structuredClone(examples[1].body.reading_job);
+  await pollPanel();
+  expect(text()).toContain("GitHub or GitLab:");
+  disableCi();
+  panel.reading_job!.phase = "waiting";
+  await pollPanel();
+  expect(text()).toContain("Waiting for Claude");
+  expect(text()).toContain("GitHub or GitLab:");
+  expect(text()).not.toContain(panel.reading_route!.disclosure);
+});
+
+it.each(["before", "after"])("The reader can save an edit %s a watch reports a CI reading change", async when => {
+  await open("claude", false, false);
+  const fallback = fake.answer;
+  fake.answer = path => path === "/api/annotate"
+    ? { status: 200, body: { ok: true, persisted: true, outcome: "stored", saved_revision: 2 } } : fallback(path);
+  await press("Edit goal");
+  const editor = () => view.root.findByProps({ multiline: true }).props;
+  act(() => editor().onChangeText("Keep this goal"));
+  disableCi();
+  if (when === "after") await pollPanel();
+  expect(text()).not.toContain("The session or board changed.");
+  expect(editor().value).toBe("Keep this goal");
+  await press("Save goal");
+  expect(posts("/api/annotate")).toMatchObject([{ goal: "Keep this goal", expected_revision: 1 }]);
+});
+
+it.each(["open", "closed", "closing"])("The reader sees a CI reading change before sending with What is sent %s", async state => {
+  await open("claude", false, false);
+  const fallback = fake.answer;
+  fake.answer = path => path === "/api/reading"
+    ? { status: 202, body: { ok: true, job: examples[1].body.reading_job } } : fallback(path);
+  disableCi();
+  await pollPanel();
+  if (state !== "closed") await press("What is sent");
+  expect(text()).not.toContain("GitHub or GitLab:");
+  panel.reading_route = structuredClone(examples[1].body.reading_route);
+  if (state === "closing") {
+    const close = button("What is sent").onPress;
+    snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+    act(() => { push(snapshot); close(); });
+  } else await pollPanel();
+  if (state !== "open") {
+    await press("Check progress again");
+    expect(posts("/api/reading")).toEqual([]);
+  }
+  expect(text()).toContain("GitHub or GitLab:");
+  expect(text()).toContain("Check settings changed. Review What is sent");
+  await press("Check progress again");
+  expect(posts("/api/reading")).toHaveLength(1);
+});
+
+it.each(["Copy", "Put in composer"])("The reader can use %s after CI reading changes before the next poll", async label => {
+  await open("codex");
+  disableCi();
+  await press(label);
+  expect(posts()).toMatchObject([{ receipt }]);
+  expect(label === "Copy" ? clipboard : composer.insertText).toHaveBeenCalledWith(starter);
+});
+
+it("The reader can copy the same Codex preview after a CI reading change", async () => {
+  await open("codex");
+  disableCi();
+  await pollPanel();
+  expect(posts("/api/correction")).toHaveLength(1);
+  await press("Copy");
+  expect(posts()).toMatchObject([{ receipt }]);
+  expect(clipboard).toHaveBeenCalledWith(starter);
+});
+
+it.each([note, sent])("The reader keeps the Steer back status after a CI reading change (%s)", async status => {
+  await open("codex");
+  if (status === sent) refetch.mockResolvedValueOnce(tail()).mockResolvedValueOnce({ ...tail(21), entries: [row("user_message", 21)] });
+  await press("Put in composer");
+  expect(text()).toContain(status);
+  disableCi();
+  await pollPanel();
+  expect(text()).toContain(status);
+  expect(text()).not.toContain("Put in composer");
+  expect(posts("/api/correction")).toHaveLength(1);
+  if (status === note) {
+    await press("Copy");
+    expect(clipboard).toHaveBeenCalledWith(starter);
+  }
+});
+
+it("The reader keeps a pending Cancel and its reply when CI reading changes", async () => {
+  let finish!: (result: object) => void;
+  rpc.set("cancel", () => new Promise(resolve => { finish = resolve; }));
+  await open("claude", false, false);
+  panel.reading_job = structuredClone(examples[1].body.reading_job);
+  await pollPanel();
+  await press("Cancel");
+  expect(button("Cancel").disabled).toBe(true);
+  disableCi();
+  await pollPanel();
+  expect(button("Cancel").disabled).toBe(true);
+  await act(async () => finish({ state: "cancelling" }));
+  expect(text()).toContain("Cancelling…");
+});
+
 it.each([
   { ok: true, registered: false }, { ...unchangedCopy, unchanged: false }, { ok: true }, { ok: true, unchanged: true },
 ])("The reader sees Copy refused after an earlier success when Claude replies %j", async body => {

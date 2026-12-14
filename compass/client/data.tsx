@@ -2,7 +2,7 @@ import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorks
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
-import { cancelRpc, pressRpc, saveRpc, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
+import { cancelRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
@@ -42,7 +42,7 @@ function newerCheck({ panel }: Snapshot, attempt: Attempt) {
 function identity({ panel, port, binding }: Snapshot): Identity {
   const { harness, sid, resume_id, annotation_revision } = panel.session;
   return {
-    scope: JSON.stringify([port, binding, harness, sid, resume_id]),
+    scope: JSON.stringify([port, sessionBinding(binding), harness, sid, resume_id]),
     revision: annotation_revision ?? 0,
     jobId: panel.reading_job?.id,
     policy: policyProblem(panel.reading_reason),
@@ -90,6 +90,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const refresh = useCallback(() => setGeneration(++stream.current), []);
   const current = useRef<Identity | undefined>(undefined);
   const [event, setEvent] = useState<PanelEvent>();
+  const [privacy, setPrivacy] = useState({ binding: "", open: false, changed: false });
   const [edit, setEdit] = useState<Edit>();
   const [override, setOverride] = useState<ActionMessage>();
   const [notice, setNotice] = useState<Extract<Check, { kind: "job" }>["notice"]>();
@@ -130,6 +131,10 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     if (revised || newJob) setPriorFailure(undefined);
     current.current = incoming;
     setEvent(next);
+    if (next.state === "panel") setPrivacy(old => {
+      if (!same) return { binding: next.binding, open: false, changed: false };
+      return old.binding === next.binding ? old : { ...old, binding: next.binding, changed: true };
+    });
     const watched = next.state === "panel" && next.panel.reading_job;
     setJob(old => !revised && !newJob && old?.already && watched ? { ...watched, already: true } : undefined);
     if (revised || (newJob && incoming?.jobId)) setOverride(undefined);
@@ -166,6 +171,12 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     if (issued.press) {
       if (livePress.current !== actions?.check || !livePress.current) return;
       livePress.current = undefined;
+      // A watch can deliver a new binding while What is sent is closed.
+      // Show the new disclosure on this press and wait for a fresh one.
+      if (privacy.changed) {
+        setPrivacy({ ...privacy, open: true, changed: !privacy.open });
+        if (!privacy.open) return;
+      }
       setPriorFailure(issued.failure);
     }
     const token = { ...issued };
@@ -242,7 +253,14 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         { ...session, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
           check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
+      privacyOpen: privacy.open,
+      privacyChanged: privacy.changed,
       actions: {
+        togglePrivacy: () => setPrivacy(old => ({
+          ...old, open: !privacy.open,
+          // Closing can acknowledge only the disclosure that was on screen.
+          changed: privacy.open && binding === old.binding ? false : old.changed,
+        })),
         edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
         change: text => {
           if (!busy.current && !current.current?.jobId) setEdit(old => old && { ...old, text, error: undefined });

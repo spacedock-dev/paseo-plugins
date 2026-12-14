@@ -11,7 +11,7 @@ const problems = new Map<string, [string, string]>([
   ["ambiguous", ["Compass found more than one possible session.", "Check the session on the Compass board."]],
   ["retry", ["The session changed while Compass was reading it.", "Compass will read the session again shortly."]],
   ["forbidden", ["The board refused access.", "Check access on the Compass board."]],
-  ["changed", ["The session or board changed.", "Compass will read the session again shortly."]],
+  ["changed", ["The session, board or check settings changed.", "When the panel reloads, review What is sent before pressing Check progress again."]],
   ["unavailable", ["Compass is unavailable.", "Compass will read the session again shortly."]],
   ["invalid-request", ["Compass couldn't identify this session.", "Check the session on the Compass board."]],
   ["goal", ["Saved goal unavailable", "Check that Compass can read its saved goals."]],

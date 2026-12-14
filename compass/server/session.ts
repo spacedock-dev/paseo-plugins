@@ -2,7 +2,7 @@ import { nodeSignal, PeerChanged, type Peer } from "./request";
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { badge, badgesRpc, harness, panel, panelRpc, sid, type Failure } from "../shared/compass";
+import { badge, badgesRpc, harness, panel, panelRpc, sessionBinding, sid, type Failure } from "../shared/compass";
 import { active, discover, object, Refusal, required } from "./board";
 
 type Who = RpcInput<typeof panelRpc>;
@@ -68,10 +68,9 @@ function digest(values: unknown[]) {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
 }
 
-// Bind the displayed route separately so Cancel can revalidate the identity
-// without reading the transcript or trusting any key supplied by the client.
-function bind(board: Board, who: Who, pair: Pair, key: string, routeDigest: string) {
-  return routeDigest + digest([board.instance, who.workspaceId, who.agentId, pair, key, routeDigest]);
+// Cancel can verify the same identity without reading the transcript.
+function sessionDigest(board: Board, who: Who, pair: Pair, key: string) {
+  return digest([board.instance, who.workspaceId, who.agentId, pair, key]);
 }
 
 async function recheck(who: Who, pair: Pair, context: Context) {
@@ -97,9 +96,12 @@ export async function resolvePanel(who: Who, context: Context) {
   // A focused board read can take seconds. Recheck the daemon mapping before
   // publishing the answer or using its short key for a write.
   await recheck(who, pair, context);
-  const binding = bind(board, who, pair, session.sid, digest([
-    route?.provider, route?.model, route?.destination, route?.words_destination, draft,
-  ]));
+  // Bind what the reader agreed to, independent of whether the notice is still due.
+  const pressDigest = digest([
+    route?.provider, route?.model, route?.destination, route?.words_destination,
+    route?.ci_read, route?.tool_output, route?.disclosure, route?.disclosure_parts, draft,
+  ]);
+  const binding = pressDigest + sessionDigest(board, who, pair, session.sid);
   const reason = session.annotation_reading_withheld_reason;
   const stopped: "cancelled" | "failed" = reason?.startsWith("cancelled") ? "cancelled" : "failed";
   const result = {
@@ -135,7 +137,7 @@ export async function resolveCancel(input: Who & { binding: string }, context: C
   const key = checkedKey(session, checks[0]);
   const { status } = required(badge, checks[0]);
   if (status !== "ok") throw new Refusal(status);
-  if (!key || input.binding !== bind(board, input, pair, key, input.binding.slice(0, 32))) {
+  if (!key || sessionBinding(input.binding) !== sessionDigest(board, input, pair, key)) {
     throw new Refusal("changed");
   }
   await recheck(input, pair, context);

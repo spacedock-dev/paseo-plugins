@@ -40,6 +40,7 @@ function CheckButton({ again = true, data }: { again?: boolean; data: Reading })
   const s = useStyles();
   return <>
     {data.session.goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
+    {data.privacyChanged && <Text style={s.why}>Check settings changed. Review What is sent before pressing Check progress again.</Text>}
     <View style={s.actions}>
       {again ? <Button label="Check progress again" icon="RotateCw" onPress={data.actions?.check} /> : <Button label="Check progress" kind="primary" onPress={data.actions?.check} />}
       <View style={[s.row, { gap: 5 }]}>

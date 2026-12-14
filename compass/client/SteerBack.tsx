@@ -1,7 +1,7 @@
 import { useComposers, usePaseo, useRpc, type PluginPaseoApi } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
-import { correctionLimit, correctionRpc, registerRpc } from "../shared/compass";
+import { correctionLimit, correctionRpc, registerRpc, sessionBinding } from "../shared/compass";
 import { Panel } from "./Panel";
 import type { Snapshot, Target } from "./project";
 import type { Reading, Result } from "./types";
@@ -77,6 +77,9 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   const toast = useToast();
   const [composer] = useComposers({ agentId });
   const [draft, setDraft] = useState(() => drafts.get(paseo)?.get(scope));
+  // This component is keyed by the stored check. A new press digest alone
+  // must not fetch another preview and invalidate its receipt.
+  const [previewBinding] = useState(binding);
   const sent = useSent(paseo, agentId, draft);
   const [suggestion, setSuggestion] = useState("");
   const [refused, setRefused] = useState<Reading["steerRefusal"]>();
@@ -91,7 +94,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   useEffect(() => {
     if (draft && !draft.retryCopy) return;
     async function preview() {
-      const answer = await compose({ workspaceId, agentId, binding, revision, checked_at, ...clock() });
+      const answer = await compose({ workspaceId, agentId, binding: previewBinding, revision, checked_at, ...clock() });
       if (!active.current) return;
       if (answer.state === "out-of-date") onStale?.();
       if (answer.state !== "correction") return;
@@ -106,7 +109,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
     }
     // A missing preview leaves the rest of the check available.
     void preview().catch(() => {});
-  }, [compose, workspaceId, agentId, binding, revision, checked_at, draft, onStale]);
+  }, [compose, workspaceId, agentId, previewBinding, revision, checked_at, draft, onStale]);
 
   async function apply(put: boolean) {
     if (!active.current || busy.current) return;
@@ -166,7 +169,7 @@ export function LivePanel({ data, snapshot, target, ...props }: Props & { snapsh
     if (check.kind === "result" && check.answer === "stored" && !check.estimate && check.departures.length) {
       const { binding, panel } = snapshot;
       const revision = goal.revision ?? 0;
-      const scope = JSON.stringify([binding, revision, panel.checked_at]);
+      const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at]);
       return <SteerBack key={scope} scope={scope} {...props} data={data} check={check}
         target={target} binding={binding} revision={revision} checked_at={panel.checked_at} />;
     }

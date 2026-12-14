@@ -42,9 +42,17 @@ workspace files its tools reported writing. The panel shows “Unavailable”
 for either value the board omits or withholds. A count of zero means
 the board found no writes.
 
-Check progress uses AI. Open What is sent to read the selected route's
-disclosure. The first check also shows it while the job runs. Only a press
-starts a check. Cancel names that job. Closing Explorer leaves it running.
+Check progress uses AI. Open What is sent to see what Compass shares and
+with whom. The first check keeps its original notice while it runs, even
+if you change whether future checks read CI results or include tool output.
+
+When the panel detects a change, it flags it beside Check progress and
+updates What is sent in place. If What is sent is closed, the first press
+opens it without starting a check. If Compass detects the change only
+when you press, it asks you to wait for the panel to reload. Review What
+is sent and press Check progress again.
+
+Only a press starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
 Reload goal keeps your words beside the newly saved goal for comparison.
