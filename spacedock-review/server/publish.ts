@@ -151,7 +151,7 @@ async function dropRecord(origin: string, path: string): Promise<void> {
 }
 
 async function pendingFor(origin: string, path: string): Promise<Transaction | null> {
-  let names: string[] = [];
+  let names: string[];
   try {
     names = (await readdir(txnDir())).filter((n) => n.endsWith(".json"));
   } catch {
@@ -365,7 +365,7 @@ async function send<R extends { status: number; retryAfter: number | null }>(
     const left = (txn.notBefore ?? 0) - Date.now();
     if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
     if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
-    let reply: R | null = null;
+    let reply: R | null;
     try {
       reply = await call({
         credential,

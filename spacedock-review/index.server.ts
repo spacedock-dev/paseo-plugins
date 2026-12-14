@@ -25,6 +25,8 @@ async function shown<T>(work: () => Promise<T>, lead: string): Promise<T> {
   try {
     return await work();
   } catch (error) {
+    // The panel shows this error, and a `cause` would carry the server text this function keeps from it.
+    // eslint-disable-next-line preserve-caught-error
     throw new Error(failureText(error, lead));
   }
 }

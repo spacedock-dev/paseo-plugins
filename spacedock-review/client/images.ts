@@ -91,7 +91,7 @@ const gap = (text: string, at: number) => {
 function linkTail({ text, close, depth, space }: Scan, open: number): { src: string; title: string | null; end: number } | null {
   if (text[open] !== "(") return null;
   let i = gap(text, open + 1);
-  let src = "";
+  let src: string;
   if (text[i] === "<") {
     // Closed by the first `>`, with no line break or `<` before it.
     let end = i + 1;
