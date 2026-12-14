@@ -111,7 +111,6 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 ## 5. Open decisions
 
 - **Account list rows.** When Spacedock Review offers paired devices an account list, whether its rows carry the share path (so a row opens directly) or only the title and time.
-- **Names on the pairing page.** The plugin sends `agent_name` "Paseo" and `controller` "user", the guide's defaults (the host's name; "user" when the person's name is not known). Whether to let the person enter their own name instead.
 - **A revision behind the service.** When the service has a newer version than this computer last sent (409 `STALE_BASE`), the plugin stops and says so. There is no way yet to send the file anyway, as a new link or on top of the latest.
 
 ## 6. What's next
@@ -119,8 +118,8 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 1. **Done:** Home, the shared tab, the agent card, the brand base, a roomier layout, the facts row (version, rev, sent time) beside the status pill, and CI (lint, 465 unit tests including a credential-leak test, a package check).
 2. **Reading parity with Review Web.** A file switcher for packages with several files, and expiry shown in the tab.
 3. **Commenting parity.** A draft list you can edit and remove from, an overall note, and one Submit that sends everything as one submission.
-4. **Sign in and comment as yourself.** Separate work that is not built yet. Comments still go in as a guest reviewer through the Room session, and pairing does not change that. Pairing is on and publishes as your account; the owner's **Decide on the page** button is built and ships switched off (`DECIDING` in `shared/features.ts`). Neither signs a comment in your name.
-5. **Decide as yourself.** Publishing already goes to your account once this computer is paired. Today **Decide on the page** only opens the owner's signed-in page in the browser; the plugin itself never decides.
+4. **Comment as your account's agent.** Planned with Spacedock Review, not built yet: a paired computer will comment with its device credential, shown as your account's agent, never as you in person, and it never decides. The plugin builds this once the service publishes that request. Until then comments go in as a guest reviewer through the Room session, and pairing does not change that. The owner's **Decide on the page** button is built and ships switched off (`DECIDING` in `shared/features.ts`).
+5. **Decide as yourself.** Publishing already goes to your account once this computer is paired. The **Decide on the page** button ships switched off; if it is turned on, it only opens Review Web, where the owner signs in and decides. The plugin itself never decides.
 6. **Account list, when Spacedock Review ships it.** Home switches to the paired account's reviews with no change to the screen.
 
 ## 7. Changelog
@@ -137,3 +136,4 @@ Each version's screens are kept in `design/<version>/` as `<screen>-<light|dark>
 - **2026-12-11** Images in the Review tab: uploaded PNG and JPEG files are drawn and enlarge on a press, an https image from another site loads only when pressed, and any other image is a labelled box.
 - **2026-12-13** An uploaded GIF is drawn in the document and in the enlarged view like a PNG or JPEG, and an uploaded image that fails to decode falls back to its labelled box; the pinned Review API is 2.34.2.
 - **2026-12-12** On a phone the comment composer rises above the keyboard instead of being covered by it; the desktop app and wide web are unchanged.
+- **2026-12-14** Settled: the pairing page shows the guide's default names ("Paseo", and "user" for the person), and nobody is asked for a name. Planned: comments from a paired computer as your account's agent.
