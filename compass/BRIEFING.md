@@ -187,6 +187,9 @@ carries `unchanged`, so any other `registered: false` is a refusal.
 Codex must confirm the receipt with `registered: true` on every press.
 
 You can copy the suggestion again or put it in the composer after copying.
+The buttons dim while you wait. If the clipboard takes longer than three
+seconds, Paseo reports a copy error and you can try again or use Put in
+composer. The original clipboard write may still finish later.
 Copy stays available beside the draft note while the suggestion is open.
 After a refusal, Refresh reads the board again without repeating the press.
 

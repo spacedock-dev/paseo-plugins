@@ -53,7 +53,8 @@ export function Button({ label, icon, kind = "secondary", onPress, expanded, sel
       accessibilityState={{ disabled: !onPress, expanded, selected }} onPress={onPress}
       style={[s.row, link ? { gap: 6 } : { minHeight: 32, paddingHorizontal: 14, borderRadius: 8 },
         kind === "primary" && { backgroundColor: c.foreground },
-        kind === "secondary" && { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.border }]}>
+        kind === "secondary" && { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.border },
+        !onPress && { opacity: 0.5 }]}>
       {icon && <Icon name={icon} color={color} size={link ? 14 : 16} />}
       <Text style={{ ...s.font(link ? s.sm : s.base - 0.5, color), fontWeight: link ? "400" : "500", flexShrink: 1 }}>
         {label}

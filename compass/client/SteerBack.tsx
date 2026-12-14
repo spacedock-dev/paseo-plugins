@@ -16,6 +16,8 @@ type Draft = { cursor?: Cursor; sent: boolean; retryCopy?: boolean };
 // timeline position per check, in memory on the device that inserted it.
 const drafts = new WeakMap<PluginPaseoApi, Map<string, Draft>>();
 
+const copyTimeoutMs = 3000;
+
 function clock() {
   let time_zone = "";
   try {
@@ -86,9 +88,13 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const active = useRef(false);
+  const copyTimer = useRef<ReturnType<Schedule> | undefined>(undefined);
   useLayoutEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+      clearTimeout(copyTimer.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -111,6 +117,21 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
     void preview().catch(() => {});
   }, [compose, workspaceId, agentId, previewBinding, revision, checked_at, draft, onStale]);
 
+  async function copySuggestion(text: string) {
+    // The host can't cancel a clipboard write. Only the race reports its outcome.
+    try {
+      await Promise.race([
+        copyText(text),
+        new Promise<never>((_, reject) => {
+          copyTimer.current = setTimeout(() => reject(new Error("Copy timed out")), copyTimeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    }
+  }
+
   async function apply(put: boolean) {
     if (!active.current || busy.current) return;
     busy.current = true;
@@ -128,7 +149,8 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
         return;
       }
       if (!put) {
-        await copyText(suggestion);
+        await copySuggestion(suggestion);
+        if (!active.current) return;
         toast.show("Copied the suggested message");
         return;
       }
@@ -147,6 +169,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
       setDraft(mark);
       if (!props.compact) void composer.focus().catch(() => {});
     } catch {
+      if (!active.current) return;
       toast.error(put ? "Paseo couldn't put the message in the composer." : "Paseo couldn't copy the suggested message.");
     } finally {
       busy.current = false;
