@@ -5,7 +5,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewComment, ReviewImage, ReviewSnapshot } from "../shared/review";
-import { CHART, EXTERNAL_HOST, EXTERNAL_URL, FIXTURES, PHOTO, TALL, UPLOADED } from "./fixtures/panel-images";
+import { ANIMATED, CHART, EXTERNAL_HOST, EXTERNAL_URL, FIXTURES, PHOTO, TALL, UPLOADED } from "./fixtures/panel-images";
 
 /** Hook state by component instance (its place in the tree) and hook order. */
 let slots = new Map<string, unknown>();
@@ -97,7 +97,7 @@ type El = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
 const isEl = (node: unknown): node is El => typeof node === "object" && node !== null && "props" in node;
 const named = (el: El, name: string) => typeof el.type === "function" && el.type.name === name;
 /** The components of the document's images, called so the tree shows what they draw. */
-const EXPANDED = ["ImageBlock", "DocImage", "ExternalImage", "Picture", "ImageBox", "ImageZoom", "Button"];
+const EXPANDED = ["ImageBlock", "DocImage", "UploadedImage", "ExternalImage", "Picture", "ImageBox", "ImageZoom", "Button"];
 
 /** Every element under `node`, depth first; the image components are called, each with its own state. */
 function all(node: ReactNode, path = "panel"): El[] {
@@ -250,6 +250,60 @@ describe("C4: pressing a drawn image enlarges it", () => {
     const enlarged = frames(render()).find((el) => el.props.accessibilityLabel === "Close the enlarged image")!;
     press(enlarged);
     expect(render().some((el) => named(el, "ImageZoom"))).toBe(false);
+  });
+});
+
+describe("C9: an uploaded GIF is drawn like any other image", () => {
+  it("draws it inline as an image from its bytes, not as a labelled box", () => {
+    open(FIXTURES.c9, [CHART, PHOTO, ANIMATED]);
+    const tree = render();
+    expect(pictures(tree).map(uriOf)).toEqual([
+      `data:image/png;base64,${CHART.bytes}`,
+      `data:image/jpeg;base64,${PHOTO.bytes}`,
+      `data:image/gif;base64,${ANIMATED.bytes}`,
+    ]);
+    expect(pictures(tree)[2].props).toMatchObject({ accessibilityLabel: "Red and blue", resizeMode: "contain" });
+    expect(frames(tree)[2].props.style).toEqual({ width: "100%", maxWidth: 32, aspectRatio: 2 });
+    expect(boxes(tree)).toEqual([]);
+    expect(getSize).not.toHaveBeenCalled();
+  });
+
+  it("draws it in the enlarged view as an image, and Close puts the document back", () => {
+    open("![Red and blue](images/two-frame.gif)\n", [ANIMATED]);
+    press(frames(render())[0]);
+    let tree = render();
+    const zoom = tree.find((el) => named(el, "ImageZoom"))!;
+    expect(zoom.props.image).toEqual({ uri: `data:image/gif;base64,${ANIMATED.bytes}`, alt: "Red and blue", ratio: 2 });
+    const large = pictures(tree).at(-1)!;
+    expect(uriOf(large)).toBe(`data:image/gif;base64,${ANIMATED.bytes}`);
+    expect(large.props).toMatchObject({ accessibilityLabel: "Red and blue" });
+    expect(large.props.style).toEqual({ width: "100%", aspectRatio: 2 });
+    expect(boxes(tree)).toEqual([]);
+    press(tree.find((el) => named(el, "Button") && el.props.label === "Close")!);
+    tree = render();
+    expect(tree.some((el) => named(el, "ImageZoom"))).toBe(false);
+    expect(pictures(tree)).toHaveLength(1);
+  });
+});
+
+describe("C10: an uploaded image that fails to decode falls back to its labelled box", () => {
+  it("shows the box in the document once the image reports an error, and leaves other images alone", () => {
+    open(FIXTURES.c9, [CHART, PHOTO, ANIMATED]);
+    const gif = pictures(render())[2];
+    (gif.props.onError as () => void)();
+    const tree = render();
+    expect(pictures(tree)).toHaveLength(2);
+    expect(boxes(tree)).toEqual(["image · Red and blue"]);
+  });
+
+  it("shows the box in the enlarged view too", () => {
+    open("![Red and blue](images/two-frame.gif)\n", [ANIMATED]);
+    press(frames(render())[0]);
+    const large = pictures(render()).at(-1)!;
+    (large.props.onError as () => void)();
+    const tree = render();
+    expect(boxes(tree)).toContain("image · Red and blue");
+    expect(pictures(tree)).toHaveLength(1);
   });
 });
 

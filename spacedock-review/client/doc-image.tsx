@@ -58,7 +58,17 @@ function ImageBox({ look, label, hint, onPress }: { look: Look; label: string; h
 }
 
 /** A drawn image: at its own size, never wider than the column, and enlarged when pressed. */
-function Picture({ shown, width, onZoom }: { shown: ShownImage; width?: number; onZoom(image: ShownImage): void }) {
+function Picture({
+  shown,
+  width,
+  onZoom,
+  onError,
+}: {
+  shown: ShownImage;
+  width?: number;
+  onZoom(image: ShownImage): void;
+  onError?(): void;
+}) {
   return (
     <Pressable
       accessibilityRole="imagebutton"
@@ -70,6 +80,7 @@ function Picture({ shown, width, onZoom }: { shown: ShownImage; width?: number; 
         source={{ uri: shown.uri }}
         accessibilityLabel={shown.alt}
         resizeMode="contain"
+        onError={onError}
         style={{ width: "100%", height: "100%" }}
       />
     </Pressable>
@@ -119,6 +130,21 @@ export function ExternalImage({
   );
 }
 
+/** An uploaded image. The service checks a file's structure, not that it decodes, so one that fails to draw becomes its labelled box. */
+function UploadedImage({ look, image, alt, onZoom }: { look: Look; image: ReviewImage; alt: string; onZoom(image: ShownImage): void }) {
+  const uri = dataUri(image);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (failed === uri) return <ImageBox look={look} label={imageLabel(alt)} />;
+  return (
+    <Picture
+      shown={{ uri, alt, ratio: image.width / image.height }}
+      width={image.width}
+      onZoom={onZoom}
+      onError={() => setFailed(uri)}
+    />
+  );
+}
+
 /** One written image, shown by where it comes from. */
 export function DocImage({
   look,
@@ -133,14 +159,7 @@ export function DocImage({
 }) {
   const from = resolveImage(part.src, images);
   if (from.kind === "uploaded") {
-    const { image } = from;
-    return (
-      <Picture
-        shown={{ uri: dataUri(image), alt: part.alt, ratio: image.width / image.height }}
-        width={image.width}
-        onZoom={onZoom}
-      />
-    );
+    return <UploadedImage look={look} image={from.image} alt={part.alt} onZoom={onZoom} />;
   }
   if (from.kind === "external") return <ExternalImage look={look} url={from.url} host={from.host} alt={part.alt} onZoom={onZoom} />;
   return <ImageBox look={look} label={imageLabel(part.alt)} />;
@@ -182,6 +201,7 @@ export function ImageBlock({
 /** The enlarged image: the whole panel, the image at full width, closed by the button or a press on it. */
 export function ImageZoom({ look, image, onClose }: { look: Look; image: ShownImage; onClose(): void }) {
   const c = look.theme.colors;
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <View
       accessibilityViewIsModal
@@ -204,12 +224,17 @@ export function ImageZoom({ look, image, onClose }: { look: Look; image: ShownIm
       </View>
       <ScrollView style={{ flex: 1 }}>
         <Pressable accessibilityRole="imagebutton" accessibilityLabel="Close the enlarged image" onPress={onClose}>
-          <Image
-            source={{ uri: image.uri }}
-            accessibilityLabel={image.alt}
-            resizeMode="contain"
-            style={{ width: "100%", aspectRatio: image.ratio }}
-          />
+          {failed === image.uri ? (
+            <ImageBox look={look} label={imageLabel(image.alt)} />
+          ) : (
+            <Image
+              source={{ uri: image.uri }}
+              accessibilityLabel={image.alt}
+              resizeMode="contain"
+              onError={() => setFailed(image.uri)}
+              style={{ width: "100%", aspectRatio: image.ratio }}
+            />
+          )}
         </Pressable>
       </ScrollView>
     </View>

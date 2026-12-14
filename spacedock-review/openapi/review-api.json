@@ -2,10 +2,713 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Relay",
-    "version": "2.20.0",
+    "version": "2.34.2",
     "description": "Relay's HTTP contract. This document is the contract; /llms.txt describes it. Browser-started intent operations and their mode receipts require the matching OAuth discovery capability: browser-armed-agent-pairing-v1 when for is supplied, or browser-unnamed-agent-pairing-v1 when it is omitted; describing them here does not enable that capability. Without it, device intent operations return unsupported_flow, browser intent entrances are unavailable, and ordinary pairing is preserved. An operation or field may be added at any time. A change that breaks an existing operation is first announced with `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers and a transition period, or moves to a new path version. `info.version` is `MAJOR.MINOR.PATCH`: an added operation, field or Room action raises MINOR, a break raises MAJOR, and a change to descriptive text alone raises PATCH."
   },
+  "x-room-events": {
+    "room-wake": {
+      "availability": "Authorized Room live response includes a PocketBase subscription",
+      "transport": "text/event-stream",
+      "audience": "Admitted viewers of one Room within one deploy namespace",
+      "payload": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "triggers": [
+        "current Briefing work report committed"
+      ],
+      "subscription": "Open GET {live.url}/api/realtime. On PB_CONNECT, POST the clientId and subscriptions [room-wake] to the same endpoint with the view grant in X-Room-Grant.",
+      "readback": {
+        "method": "POST",
+        "path": "/r/{s}",
+        "body": {
+          "action": "live"
+        },
+        "authorization": "Room session, matching Origin and Room CSRF token"
+      },
+      "delivery": "Best effort. Read after subscription and on every wake. On disconnect or grant expiry, request a fresh grant through Relay, subscribe again and read current state. A failed authorization ends the view."
+    }
+  },
   "paths": {
+    "/_home/published": {
+      "get": {
+        "operationId": "listHomeBriefings",
+        "summary": "List the signed-in account's published or archived Rooms",
+        "description": "Same-origin browser requests only. The cookie must identify a signed-in account.",
+        "security": [
+          {
+            "HomeSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "archived"
+              ]
+            },
+            "description": "Omit for published Rooms that are not archived."
+          },
+          {
+            "name": "actions",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Include a per-Room actionToken for archive in the default view or restore in the archived view, and a deleteToken in either view."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque continuation from the same view."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Refresh the Home session proof. Must be the only query parameter."
+          },
+          {
+            "name": "X-Relay-Home-Session",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional proof that the signed-in session has not changed."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of Rooms, or the refreshed session proof. A page may contain fewer than ten rows and still have an earlier cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "latestAt": {
+                                "type": "string"
+                              },
+                              "labels": {
+                                "maxItems": 256,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "pinned": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "actionToken": {
+                                "type": "string",
+                                "description": "Present with actions=1. Valid for five minutes and bound to this Room, its observed control state, the signed-in session, and the action for this view."
+                              },
+                              "deleteToken": {
+                                "type": "string",
+                                "description": "Present with actions=1 in either view. Valid for five minutes and authorizes Delete now only, for this Room state and signed-in session."
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "latestAt",
+                              "labels",
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "earlier": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "proof": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "rows",
+                        "earlier",
+                        "proof"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "latestAt": {
+                                "type": "string"
+                              },
+                              "labels": {
+                                "maxItems": 256,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "pinned": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "actionToken": {
+                                "type": "string",
+                                "description": "Present with actions=1. Valid for five minutes and bound to this Room, its observed control state, the signed-in session, and the action for this view."
+                              },
+                              "deleteToken": {
+                                "type": "string",
+                                "description": "Present with actions=1 in either view. Valid for five minutes and authorizes Delete now only, for this Room state and signed-in session."
+                              },
+                              "archivedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              "deletesAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "latestAt",
+                              "labels",
+                              "path",
+                              "archivedAt",
+                              "deletesAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "earlier": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "proof": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "rows",
+                        "earlier",
+                        "proof"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "proof": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "proof"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid view, cursor or query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required or session changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Same-origin request required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Try again shortly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Published reviews unavailable; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unhandled provider/platform failure; body is opaque."
+          }
+        }
+      }
+    },
+    "/_home/archive": {
+      "post": {
+        "operationId": "archiveHomeBriefing",
+        "summary": "Archive a Room for up to seven days",
+        "description": "Same-origin browser requests only. The cookie must identify a signed-in account. The account must match the root publication's recorded publisher.",
+        "security": [
+          {
+            "HomeSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "The exact /r/{shareId} path from Home."
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "The actionToken (archive or restore) or deleteToken (delete) from this Room row with actions=1."
+                  }
+                },
+                "required": [
+                  "path",
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The requested Room state is in effect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "archivedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "deletesAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "archivedAt",
+                    "deletesAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Home action body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong origin, action token, or publisher account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Malformed or unknown Room path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Room is closed, or its control log moved since Home listed it: a new version, a sent comment or decision, a session revoke, an archive or restore, or an expiry, disable or revoke makes the action token stale. Settings, labels and work reports do not. Refresh Home before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Home action unavailable; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unhandled provider/platform failure; body is opaque."
+          }
+        }
+      }
+    },
+    "/_home/restore": {
+      "post": {
+        "operationId": "restoreHomeBriefing",
+        "summary": "Restore an archived Room before expiry",
+        "description": "Same-origin browser requests only. The cookie must identify a signed-in account. The account must match the root publication's recorded publisher.",
+        "security": [
+          {
+            "HomeSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "The exact /r/{shareId} path from Home."
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "The actionToken (archive or restore) or deleteToken (delete) from this Room row with actions=1."
+                  }
+                },
+                "required": [
+                  "path",
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The requested Room state is in effect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "restored": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "restored"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Home action body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong origin, action token, or publisher account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Malformed or unknown Room path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Room is closed, or its control log moved since Home listed it: a new version, a sent comment or decision, a session revoke, an archive or restore, or an expiry, disable or revoke makes the action token stale. Settings, labels and work reports do not. Refresh Home before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Home action unavailable; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unhandled provider/platform failure; body is opaque."
+          }
+        }
+      }
+    },
+    "/_home/delete": {
+      "post": {
+        "operationId": "deleteHomeBriefing",
+        "summary": "Permanently delete a live or archived Room",
+        "description": "Same-origin browser requests only. The cookie must identify a signed-in account. The account must match the root publication's recorded publisher.",
+        "security": [
+          {
+            "HomeSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "The exact /r/{shareId} path from Home."
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "The actionToken (archive or restore) or deleteToken (delete) from this Room row with actions=1."
+                  }
+                },
+                "required": [
+                  "path",
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The requested Room state is in effect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Home action body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong origin, action token, or publisher account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Malformed or unknown Room path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Room is closed, or its control log moved since Home listed it: a new version, a sent comment or decision, a session revoke, an archive or restore, or an expiry, disable or revoke makes the action token stale. Settings, labels and work reports do not. Refresh Home before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Home action unavailable; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unhandled provider/platform failure; body is opaque."
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "readHealth",
@@ -3320,7 +4023,7 @@
         },
         "responses": {
           "200": {
-            "description": "A single-use link, valid for `expires_in` seconds (15 minutes, or less if the relay is configured for less), that lets a browser claim the Room: opening it makes the browser no more than a reviewer until it signs in to the account that holds the device, or, on a device no account holds yet, claims it. Unbinding the device ends every link issued before it. The wire is snake_case, unlike the rest of this plane.",
+            "description": "A single-use link, valid for `expires_in` seconds (24 hours, or less if the relay is configured for less), that lets a browser claim the Room: opening it makes the browser no more than a reviewer until it signs in to the account that holds the device, or, on a device no account holds yet, claims it. Unbinding the device ends every link issued before it. The wire is snake_case, unlike the rest of this plane.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4042,7 +4745,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Answers for a revoked or expired Briefing too, so a holder of a dead link learns why. `shareUrl` appears only for an authenticated owner: the address is itself the read capability, so disclosing it to a reviewer would hand them a durable one the owner never sent. A caller sending either credential header is held to it rather than served the anonymous shape.",
+            "description": "Answers for an archived, deleted, revoked or expired Briefing too, so a holder of a dead link learns why. `shareUrl` appears only for an authenticated owner: the address is itself the read capability, so disclosing it to a reviewer would hand them a durable one the owner never sent. A caller sending either credential header is held to it rather than served the anonymous shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7404,7 +8107,7 @@
             }
           },
           "410": {
-            "description": "The share address format has been retired.",
+            "description": "The share address format has been retired or the Room is archived",
             "content": {
               "application/json": {
                 "schema": {
@@ -7425,18 +8128,32 @@
       },
       "post": {
         "operationId": "actOnRoom",
-        "summary": "Enter a Room, read it, or submit feedback or an owner's decision",
-        "description": "One path, thirteen operations. OpenAPI keys an operation by path and method, so the twelve POST actions and the submission cannot each be their own operation; the request body is a union discriminated by `action`, and a body with no `action` is a submission, either feedback or an owner's decision. `enter` needs no session — the Room URL is itself the capability — which is why the security requirement is optional rather than absent. The live action requires an admitted Room session, its CSRF header and the exact Origin.",
+        "summary": "Enter a Room, read it, submit feedback or an owner's decision, or claim or unbind its device",
+        "description": "One path, fifteen operations. OpenAPI keys an operation by path and method, so the fourteen POST actions and the submission cannot each be their own operation; the request body is a union discriminated by `action`, and a body with no `action` is a submission, either feedback or an owner's decision. `enter` needs no session — the Room URL is itself the capability — which is why the security requirement is optional rather than absent. The live action requires an admitted Room session, its CSRF header and the exact Origin. `claim` and `unbind` need no Room session or CSRF token: they require the Room's exact Origin and a sign-in made of two cookies for the same account, the live sign-in session (HomeSession) and the name Relay signed for that account (HomeSignedName).",
         "security": [
           {},
           {
             "RoomSession": [],
             "RoomCsrf": []
+          },
+          {
+            "HomeSession": [],
+            "HomeSignedName": []
           }
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/ShareId"
+          },
+          {
+            "name": "X-Relay-Expected-Principal",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Optional, on a feedback submission only: the `draftScope.principal` of the enter or read the submitted drafts were kept under. When present and Relay can derive draft scopes, Relay compares it with the principal of the browser's current sign-in, or of its Room alias when it is not signed in, and refuses a mismatch with 409 `ACCOUNT_CHANGED`, storing nothing. Absent, the submission is checked as before."
           }
         ],
         "requestBody": {
@@ -7509,6 +8226,16 @@
                         "const": "read"
                       },
                       "artifactId": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "description": "An accepted Room version. Omit to open the latest. Every reader in a non-agent session can open an older version: any accepted version from 1 to `versionCount`, listed or not. A declared agent session can open only the latest.",
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "feedbackAfter": {
+                        "description": "Historical reads only. Omit for the first page of comments. For the next page, send the same version and its previous feedbackNext cursor.",
                         "type": "string"
                       }
                     },
@@ -7679,6 +8406,32 @@
                   {
                     "type": "object",
                     "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "claim"
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ],
+                    "description": "Add the Briefing's publishing device to the signed-in account. It is answered before Room admission, so it needs no Room session or CSRF token, and a revoked Briefing, a disabled Room or an expired session does not refuse it; a Room archived or deleted from Home does (410). The request must carry the Room's exact Origin (a missing or different Origin answers 403) and a sign-in: the `__Host-relay_auth_session` cookie (HomeSession) of a live sign-in and the `__Host-relay_auth_signed_name` cookie (HomeSignedName) that Relay signed for the same account. Either one missing or invalid, or the two naming different accounts, answers 401. Keys other than `action` are ignored. A 200 carries `Cache-Control: no-store`. When this account already holds the device, the claim writes nothing and answers 200 with `binding` `held`; no owner link is needed for that. Otherwise the browser must also hold a live owner link for this Room's device, the `relay_owner` cookie that opening an owner link sets. With one, when no account holds the device, the claim binds it to this account and answers the new standing; when another account holds it, the claim writes nothing and answers 200 with `binding` `other`. Without one it answers 409, as it does when an unbind ends the owner link while the claim is being written. A claim never takes the last of the device's 32 binding events, which is kept for an unbind: once 31 are used, a claim that would bind answers 429 with no Retry-After, and that never reopens. `claimable` does not account for this capacity, so a browser told `claimable` can still get that 429. Any failure inside the binding attempt (its reread of the binding history, its write, contention or paused writes) is caught and answers Relay's JSON 503. A storage failure outside it (reading the sign-in, the owner link or the binding before the attempt, or the standing after it) is not translated and falls to the unhandled platform failure."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "unbind"
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ],
+                    "description": "Remove the Briefing's publishing device from the signed-in account. It is answered before Room admission, so it needs no Room session or CSRF token, and a revoked Briefing, a disabled Room or an expired session does not refuse it; a Room archived or deleted from Home does (410). The request must carry the Room's exact Origin (a missing or different Origin answers 403) and a sign-in: the `__Host-relay_auth_session` cookie (HomeSession) of a live sign-in and the `__Host-relay_auth_signed_name` cookie (HomeSignedName) that Relay signed for the same account. Either one missing or invalid, or the two naming different accounts, answers 401. Keys other than `action` are ignored. A 200 carries `Cache-Control: no-store`. No owner link is needed. It first checks that this account holds the device: if another account holds it, or none does, it answers 409. A full binding history always ends in an unbind, so a full device answers that 409 too. Otherwise it appends an unbind event, after which every owner link and `relay_owner` ticket issued before it stops counting. The unbind write has no catch of its own: contention on it answers 503, paused writes answer 503 through the route's write gate, and any other storage failure is not translated and falls to the unhandled platform failure. Once the unbind is stored, Relay forgets the account's paired-computer entry for the device; that cleanup is best effort, and a failed delete still answers 200."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
                       "review": {
                         "type": "string"
                       },
@@ -7691,7 +8444,7 @@
                       "result"
                     ],
                     "additionalProperties": false,
-                    "description": "A submission: exactly these two keys, no `action`. The strings are review.jsonl and result.json under the pinned portable producer contract, enforced by the Room validator and deliberately not restated here. It is either feedback, or an owner's decision: a Result of five keys (`type`, `briefing`, `artifact`, `annotations`, `resolution`) whose review.jsonl ends in the same Resolution. A decision applies to the whole Briefing and needs no annotation: its `artifact` names the document it was made on and must be one of the Briefing's files. A decision is stored only from a browser signed in to the account that holds the Briefing's publishing device, and only one per Briefing; once it is stored the Briefing takes no later submission, feedback or decision."
+                    "description": "A submission: exactly these two keys, no `action`. New feedback and decisions must name the latest Briefing ID; a superseded ID is refused as STALE_BRIEFING. The strings are review.jsonl and result.json under the pinned portable producer contract, enforced by the Room validator and deliberately not restated here. It is either feedback, or an owner's decision: a Result of five keys (`type`, `briefing`, `artifact`, `annotations`, `resolution`) whose review.jsonl ends in the same Resolution. A decision applies to the whole Briefing and needs no annotation: its `artifact` names the document it was made on and must be one of the Briefing's files. A decision is stored only from a browser signed in to the account that holds the Briefing's publishing device, and only one per Briefing; once it is stored the Briefing takes no later submission, feedback or decision."
                   }
                 ]
               }
@@ -7700,7 +8453,7 @@
         },
         "responses": {
           "200": {
-            "description": "The answer for the action taken: a read, the current Briefing’s listener and work snapshot, the stored reviewer name, the declared agent identity, the stored theme, the stored font, a logout acknowledgement, every reviewer's comments for the holder, an accepted feedback submission, entering a Room this browser already holds a live session for (mints nothing, sets no cookie), or an `enter` from a mismatched origin redirected to the Room's stored one (also mints nothing).",
+            "description": "The answer for the action taken: a read, the current Briefing’s listener and work snapshot, the stored reviewer name, the declared agent identity, the stored theme, the stored font, a logout acknowledgement, every reviewer's comments for the holder, an accepted feedback submission, the browser's standing after a `claim`, `unbound: true` and the standing after an `unbind` (both sent with `Cache-Control: no-store`), entering a Room this browser already holds a live session for (mints nothing, sets no cookie), or an `enter` from a mismatched origin redirected to the Room's stored one (also mints nothing).",
             "headers": {
               "X-Relay-Kept-Unsent": {
                 "description": "Set to off only on successful enter and read responses when Relay has no usable handoff secret. Those responses omit draftScope. An absent header or any other value leaves retention configured and does not make a missing or invalid draftScope usable.",
@@ -7874,6 +8627,75 @@
                               "elementSourceLabel": {
                                 "type": "string"
                               },
+                              "imageAnchor": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "rev": {
+                                        "type": "string",
+                                        "pattern": "^sha256:[0-9a-f]{64}$",
+                                        "description": "An uploaded image: its artifact's rev in `images[]`."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "rev"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "url": {
+                                        "type": "string",
+                                        "maxLength": 2048,
+                                        "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "url"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                              },
                               "body": {
                                 "type": "string"
                               }
@@ -7988,6 +8810,39 @@
                           "type": "string",
                           "format": "date-time",
                           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "roomWorkEnabled": {
+                          "description": "Affirms Room work display independently of the notification connection. Absence means disabled.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "live": {
+                          "description": "Present when Room wake notifications are enabled. The grant permits subscription only. Reread this Room after subscribing and on each empty wake.",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "pocketbase"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "token": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "url",
+                            "token",
+                            "expiresAt"
+                          ],
+                          "additionalProperties": false
                         },
                         "listenerSeenAt": {
                           "anyOf": [
@@ -8278,6 +9133,75 @@
                               "elementSourceLabel": {
                                 "type": "string"
                               },
+                              "imageAnchor": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "rev": {
+                                        "type": "string",
+                                        "pattern": "^sha256:[0-9a-f]{64}$",
+                                        "description": "An uploaded image: its artifact's rev in `images[]`."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "rev"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "url": {
+                                        "type": "string",
+                                        "maxLength": 2048,
+                                        "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "url"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                              },
                               "body": {
                                 "type": "string"
                               }
@@ -8475,6 +9399,75 @@
                                     "elementSourceLabel": {
                                       "type": "string"
                                     },
+                                    "imageAnchor": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "source": {
+                                              "type": "string",
+                                              "description": "The id of the Markdown artifact the image sits in."
+                                            },
+                                            "ordinal": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 10000,
+                                              "description": "The image's position among the document's images in reading order, counting from 1."
+                                            },
+                                            "alt": {
+                                              "type": "string",
+                                              "maxLength": 1000,
+                                              "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                            },
+                                            "rev": {
+                                              "type": "string",
+                                              "pattern": "^sha256:[0-9a-f]{64}$",
+                                              "description": "An uploaded image: its artifact's rev in `images[]`."
+                                            }
+                                          },
+                                          "required": [
+                                            "source",
+                                            "ordinal",
+                                            "alt",
+                                            "rev"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "source": {
+                                              "type": "string",
+                                              "description": "The id of the Markdown artifact the image sits in."
+                                            },
+                                            "ordinal": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 10000,
+                                              "description": "The image's position among the document's images in reading order, counting from 1."
+                                            },
+                                            "alt": {
+                                              "type": "string",
+                                              "maxLength": 1000,
+                                              "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                            },
+                                            "url": {
+                                              "type": "string",
+                                              "maxLength": 2048,
+                                              "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                            }
+                                          },
+                                          "required": [
+                                            "source",
+                                            "ordinal",
+                                            "alt",
+                                            "url"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ],
+                                      "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                                    },
                                     "body": {
                                       "type": "string"
                                     }
@@ -8517,6 +9510,141 @@
                     },
                     {
                       "$ref": "#/components/schemas/RoomRedirect"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unbound": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "owner": {
+                          "type": "boolean",
+                          "description": "This browser is signed in to the account that holds the Briefing's publishing device."
+                        },
+                        "signedIn": {
+                          "type": "boolean",
+                          "description": "This browser carries a verified sign-in."
+                        },
+                        "email": {
+                          "description": "The address shown for that sign-in, from the browser's display cookie.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "The signed-in account's name for display and for comments.",
+                          "type": "string"
+                        },
+                        "claimable": {
+                          "description": "Eligibility, checked before capacity: this browser holds a live owner link and a sign-in, and no account holds the device. It does not count binding events: once the device has used 31 of its 32, a claim from this browser answers 429 with no Retry-After.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "ownerLink": {
+                          "description": "This browser holds a live owner link but is not the owner.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "binding": {
+                          "type": "string",
+                          "enum": [
+                            "held",
+                            "other",
+                            "none"
+                          ],
+                          "description": "`held`: this sign-in's account holds the device. `other`: another account holds it, told only to a browser with a live owner link. `none` otherwise."
+                        },
+                        "decided": {
+                          "description": "The Briefing's recorded owner decision.",
+                          "type": "object",
+                          "properties": {
+                            "decision": {
+                              "type": "string",
+                              "enum": [
+                                "approve",
+                                "revise",
+                                "hold"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "decision"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "unbound",
+                        "owner",
+                        "signedIn",
+                        "binding"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The answer to `unbind`: the device left the account, and this browser's standing after it."
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "owner": {
+                          "type": "boolean",
+                          "description": "This browser is signed in to the account that holds the Briefing's publishing device."
+                        },
+                        "signedIn": {
+                          "type": "boolean",
+                          "description": "This browser carries a verified sign-in."
+                        },
+                        "email": {
+                          "description": "The address shown for that sign-in, from the browser's display cookie.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "The signed-in account's name for display and for comments.",
+                          "type": "string"
+                        },
+                        "claimable": {
+                          "description": "Eligibility, checked before capacity: this browser holds a live owner link and a sign-in, and no account holds the device. It does not count binding events: once the device has used 31 of its 32, a claim from this browser answers 429 with no Retry-After.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "ownerLink": {
+                          "description": "This browser holds a live owner link but is not the owner.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "binding": {
+                          "type": "string",
+                          "enum": [
+                            "held",
+                            "other",
+                            "none"
+                          ],
+                          "description": "`held`: this sign-in's account holds the device. `other`: another account holds it, told only to a browser with a live owner link. `none` otherwise."
+                        },
+                        "decided": {
+                          "description": "The Briefing's recorded owner decision.",
+                          "type": "object",
+                          "properties": {
+                            "decision": {
+                              "type": "string",
+                              "enum": [
+                                "approve",
+                                "revise",
+                                "hold"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "decision"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "owner",
+                        "signedIn",
+                        "binding"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The answer to `claim`: this browser's standing in the Room after the claim."
                     }
                   ]
                 }
@@ -8550,7 +9678,7 @@
             }
           },
           "400": {
-            "description": "Invalid roomId, malformed JSON, an unrecognized artifactId, a reviewer action with no name, an agent declaration missing a name, harness or model or carrying one that is blank, over 200 characters or has a control character, a theme that is neither light nor dark, a font that is neither read nor mono, a decision whose `includes` names an id that is neither in its own submission nor carried by exactly one committed comment of the Briefing, or a feedback or decision document the validator refused",
+            "description": "Invalid roomId, malformed JSON, an invalid version selector or historical feedback cursor, an unrecognized artifactId, a reviewer action with no name, an agent declaration missing a name, harness or model or carrying one that is blank, over 200 characters or has a control character, a theme that is neither light nor dark, a font that is neither read nor mono, a decision whose `includes` names an id that is neither in its own submission nor carried by exactly one committed comment of the Briefing, or a feedback or decision document the validator refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -8560,7 +9688,7 @@
             }
           },
           "401": {
-            "description": "Missing Origin, or missing or invalid session cookie, missing CSRF token, or a decision or an `all-feedback` read from a browser that is not signed in (an owner ticket alone is not a sign-in)",
+            "description": "For the actions that use Room admission: missing Origin, a missing or invalid session cookie, or a missing CSRF token. A decision, an `all-feedback` read, a `claim` or an `unbind` from a browser that is not signed in (a sign-in is both the HomeSession and HomeSignedName cookies, for the same account; an owner ticket alone is not a sign-in)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8570,7 +9698,7 @@
             }
           },
           "403": {
-            "description": "Room disabled, wrong origin, invalid CSRF token, the Briefing is revoked, or a decision or an `all-feedback` read from a browser signed in to another account or to a device it has not claimed",
+            "description": "For the actions that use Room admission: Room disabled, wrong origin, invalid CSRF token, the Briefing is revoked, or a decision or an `all-feedback` read from a browser signed in to another account or to a device it has not claimed. A `claim` or `unbind` answers 403 only for a missing Origin or one that is not the Room's",
             "content": {
               "application/json": {
                 "schema": {
@@ -8580,7 +9708,7 @@
             }
           },
           "404": {
-            "description": "Room, Briefing or artifact not found",
+            "description": "Room, Briefing or artifact not found, or a version that does not exist or is not visible to this reader",
             "content": {
               "application/json": {
                 "schema": {
@@ -8590,7 +9718,7 @@
             }
           },
           "409": {
-            "description": "An `all-feedback` read with no `after` when the answer is more than one page (a Room page that predates paging; reload it), a reviewer action from a signed-in browser (its name comes from its account) or from an agent session (its name is its declaration), an agent declaration from a browser that is signed in or holds a live owner link or from a session that declared different values, a feedback submission or an `all-feedback` read from an agent session that has since gained an owner link or a sign-in, a claim or unbind that does not apply (no live owner link, or the device is not on this account), or a submission to a Briefing that already has a decision: the first decision stands and nothing further is stored",
+            "description": "An `all-feedback` read with no `after` when the answer is more than one page (a Room page that predates paging; reload it), a reviewer action from a signed-in browser (its name comes from its account) or from an agent session (its name is its declaration), an agent declaration from a browser that is signed in or holds a live owner link or from a session that declared different values, a feedback submission or an `all-feedback` read from an agent session that has since gained an owner link or a sign-in, a `claim` from a browser with no live owner link for this Room's device while its account does not hold the device, or whose owner link an unbind ended while the claim was being written, an `unbind` from an account that does not hold the device (including a device no account holds), or a submission to a Briefing that already has a decision: the first decision stands and nothing further is stored, or new feedback or a decision naming a superseded Briefing, or a feedback submission whose X-Relay-Expected-Principal is not the browser's current principal (ACCOUNT_CHANGED; nothing is stored), or an older-version read whose reader, owner standing or comment sharing changed while it was read or since the page whose `feedbackNext` it sends",
             "content": {
               "application/json": {
                 "schema": {
@@ -8633,6 +9761,24 @@
                         "latest"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string",
+                          "const": "ACCOUNT_CHANGED"
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "code"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The submission named an expected principal that is not the browser's current one: another account signed in, or the sign-in ended, since the drafts were kept. Nothing was stored."
                     }
                   ]
                 }
@@ -8640,7 +9786,7 @@
             }
           },
           "410": {
-            "description": "Briefing or session has expired, or Room expiry confirmed during ordered admission",
+            "description": "For the actions that use Room admission: the Briefing or session has expired, or Room expiry confirmed during ordered admission. For every action, `claim` and `unbind` included: the Room was archived or deleted from Home, answered before the action runs",
             "content": {
               "application/json": {
                 "schema": {
@@ -8726,7 +9872,7 @@
             }
           },
           "429": {
-            "description": "A new session refused because this network address has opened its hourly limit of new Room sessions (Retry-After in seconds to the end of the UTC hour), or a feedback submission refused because the session holds its 100 results or the Briefing holds its limit of feedback comments (no Retry-After: a full Briefing never reopens), or a claim refused because the device's binding history holds its 32 events (no Retry-After: it never reopens). A decision is never refused for the Briefing's comment count",
+            "description": "A new session refused because this network address has opened its hourly limit of new Room sessions (Retry-After in seconds to the end of the UTC hour), or a feedback submission refused because the session holds its 100 results or the Briefing holds its limit of feedback comments (no Retry-After: a full Briefing never reopens), or a `claim` that would bind refused because the device has used 31 of its 32 binding events, the last being kept for an unbind (no Retry-After: it never reopens). A decision is never refused for the Briefing's comment count. Separately, the route's Netlify rate limit (150 requests a minute, counted per address and domain) can answer 429 to any action, `claim` and `unbind` included, before Relay runs; that answer has the platform's body, not this one",
             "content": {
               "application/json": {
                 "schema": {
@@ -8736,7 +9882,7 @@
             }
           },
           "503": {
-            "description": "Session, result or index contention, or a committed Result that cannot be read back; retry",
+            "description": "Session, result or index contention, a committed Result that cannot be read back, Room control unavailable (checked before any action runs, `claim` and `unbind` included), paused writes, any failure inside a `claim`'s binding attempt (its reread, its write, contention or paused writes), or a contended `unbind` write; retry. Other storage failures during `claim` (outside its binding attempt) or `unbind` are not translated and fall to the unhandled platform failure",
             "content": {
               "application/json": {
                 "schema": {
@@ -9348,7 +10494,18 @@
               "null"
             ]
           },
+          "archived": {
+            "description": "Present when Home has archived the Room.",
+            "type": "boolean",
+            "const": true
+          },
+          "deleted": {
+            "description": "Present when Home has permanently deleted the Room.",
+            "type": "boolean",
+            "const": true
+          },
           "expiresAt": {
+            "description": "For an archived Room, its effective archive deadline. For a deleted Room, the accepted deletion time.",
             "type": [
               "string",
               "null"
@@ -9622,10 +10779,84 @@
                     "exclusiveMinimum": 0,
                     "maximum": 9007199254740991
                   },
+                  "versions": {
+                    "description": "Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sentAt": {
+                          "type": "string",
+                          "description": "When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds."
+                        },
+                        "pinned": {
+                          "description": "This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable.",
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "sentAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "versionCount": {
+                    "description": "How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "publishedAt": {
+                    "description": "When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses.",
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "roomPublishedAt": {
+                    "description": "When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "publisher": {
+                    "description": "The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow.",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "displayName": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "displayName"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "linkExpiresAt": {
@@ -9644,6 +10875,31 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "fields": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        },
+                        "pinned": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed."
                   },
                   "artifacts": {
                     "type": "array",
@@ -9827,6 +11083,75 @@
                               },
                               "elementSourceLabel": {
                                 "type": "string"
+                              },
+                              "imageAnchor": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "rev": {
+                                        "type": "string",
+                                        "pattern": "^sha256:[0-9a-f]{64}$",
+                                        "description": "An uploaded image: its artifact's rev in `images[]`."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "rev"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "url": {
+                                        "type": "string",
+                                        "maxLength": 2048,
+                                        "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "url"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
                               },
                               "body": {
                                 "type": "string"
@@ -9937,7 +11262,8 @@
                           "type": "string",
                           "enum": [
                             "image/png",
-                            "image/jpeg"
+                            "image/jpeg",
+                            "image/gif"
                           ]
                         },
                         "rev": {
@@ -9947,13 +11273,13 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991,
-                          "description": "Stored width in pixels before EXIF orientation is applied."
+                          "description": "Stored width in pixels before EXIF orientation is applied; for a GIF, its logical screen width."
                         },
                         "height": {
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991,
-                          "description": "Stored height in pixels before EXIF orientation is applied."
+                          "description": "Stored height in pixels before EXIF orientation is applied; for a GIF, its logical screen height."
                         },
                         "bytes": {
                           "type": "string",
@@ -9983,6 +11309,7 @@
                   "publishedAt",
                   "lifetime",
                   "question",
+                  "fields",
                   "artifacts",
                   "reviewer",
                   "anonymousAlias",
@@ -10037,10 +11364,84 @@
                     "exclusiveMinimum": 0,
                     "maximum": 9007199254740991
                   },
+                  "versions": {
+                    "description": "Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sentAt": {
+                          "type": "string",
+                          "description": "When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds."
+                        },
+                        "pinned": {
+                          "description": "This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable.",
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "sentAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "versionCount": {
+                    "description": "How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "publishedAt": {
+                    "description": "When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses.",
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "roomPublishedAt": {
+                    "description": "When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "publisher": {
+                    "description": "The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow.",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "displayName": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "displayName"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "linkExpiresAt": {
@@ -10059,6 +11460,31 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "fields": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        },
+                        "pinned": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed."
                   },
                   "artifacts": {
                     "type": "array",
@@ -10243,6 +11669,75 @@
                               "elementSourceLabel": {
                                 "type": "string"
                               },
+                              "imageAnchor": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "rev": {
+                                        "type": "string",
+                                        "pattern": "^sha256:[0-9a-f]{64}$",
+                                        "description": "An uploaded image: its artifact's rev in `images[]`."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "rev"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "description": "The id of the Markdown artifact the image sits in."
+                                      },
+                                      "ordinal": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000,
+                                        "description": "The image's position among the document's images in reading order, counting from 1."
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                      },
+                                      "url": {
+                                        "type": "string",
+                                        "maxLength": 2048,
+                                        "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                      }
+                                    },
+                                    "required": [
+                                      "source",
+                                      "ordinal",
+                                      "alt",
+                                      "url"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                              },
                               "body": {
                                 "type": "string"
                               }
@@ -10300,6 +11795,7 @@
                   "publishedAt",
                   "lifetime",
                   "question",
+                  "fields",
                   "artifacts",
                   "reviewer",
                   "anonymousAlias",
@@ -10366,10 +11862,84 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
               },
+              "versions": {
+                "description": "Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "sentAt": {
+                      "type": "string",
+                      "description": "When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds."
+                    },
+                    "pinned": {
+                      "description": "This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable.",
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sentAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "versionCount": {
+                "description": "How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened.",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
               "publishedAt": {
+                "description": "When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses.",
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "roomPublishedAt": {
+                "description": "When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publisher": {
+                "description": "The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "displayName": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "displayName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "linkExpiresAt": {
@@ -10388,6 +11958,31 @@
                   "string",
                   "null"
                 ]
+              },
+              "fields": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "pinned": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed."
               },
               "artifacts": {
                 "type": "array",
@@ -10571,6 +12166,75 @@
                           },
                           "elementSourceLabel": {
                             "type": "string"
+                          },
+                          "imageAnchor": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "description": "The id of the Markdown artifact the image sits in."
+                                  },
+                                  "ordinal": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10000,
+                                    "description": "The image's position among the document's images in reading order, counting from 1."
+                                  },
+                                  "alt": {
+                                    "type": "string",
+                                    "maxLength": 1000,
+                                    "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                  },
+                                  "rev": {
+                                    "type": "string",
+                                    "pattern": "^sha256:[0-9a-f]{64}$",
+                                    "description": "An uploaded image: its artifact's rev in `images[]`."
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "ordinal",
+                                  "alt",
+                                  "rev"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "description": "The id of the Markdown artifact the image sits in."
+                                  },
+                                  "ordinal": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10000,
+                                    "description": "The image's position among the document's images in reading order, counting from 1."
+                                  },
+                                  "alt": {
+                                    "type": "string",
+                                    "maxLength": 1000,
+                                    "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "maxLength": 2048,
+                                    "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "ordinal",
+                                  "alt",
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
                           },
                           "body": {
                             "type": "string"
@@ -10681,7 +12345,8 @@
                       "type": "string",
                       "enum": [
                         "image/png",
-                        "image/jpeg"
+                        "image/jpeg",
+                        "image/gif"
                       ]
                     },
                     "rev": {
@@ -10691,13 +12356,13 @@
                       "type": "integer",
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991,
-                      "description": "Stored width in pixels before EXIF orientation is applied."
+                      "description": "Stored width in pixels before EXIF orientation is applied; for a GIF, its logical screen width."
                     },
                     "height": {
                       "type": "integer",
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991,
-                      "description": "Stored height in pixels before EXIF orientation is applied."
+                      "description": "Stored height in pixels before EXIF orientation is applied; for a GIF, its logical screen height."
                     },
                     "bytes": {
                       "type": "string",
@@ -10720,6 +12385,225 @@
               },
               "artifactBytesBase64": {
                 "type": "string"
+              },
+              "readOnly": {
+                "description": "Present only when opening a superseded Room version.",
+                "type": "boolean",
+                "const": true
+              },
+              "sentAt": {
+                "description": "When this superseded version was accepted, in UTC.",
+                "type": "string"
+              },
+              "feedback": {
+                "description": "One page of committed comments on this superseded version, anchored to its artifacts. The signed-in owner gets every reviewer's comments, with mine marking the owner's. Any other reader gets what they would see on the latest version: their own comments, marked mine, and other people's only while comment sharing shows them peers (feedbackSharing.peersAvailable).",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "The annotation id a Resolution's `includes` names; it addresses no stored object."
+                    },
+                    "receivedAt": {
+                      "type": "string"
+                    },
+                    "earlierVersion": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "by": {
+                      "type": "string"
+                    },
+                    "mine": {
+                      "description": "The owner sent it: the sending browser was signed in to the account that holds the device.",
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "author": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "person",
+                            "agent",
+                            "unknown"
+                          ],
+                          "description": "`unknown` for a Result a device sent, whose author Relay did not see."
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "verified": {
+                          "description": "A person whose browser was signed in when it sent, so the name came from the account. Absent on comments sent before Relay recorded it.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "avatarKey": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "harness": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "quote": {
+                      "type": "string"
+                    },
+                    "anchor": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "description": "The id of the artifact the comment was written on."
+                        },
+                        "exact": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        },
+                        "suffix": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "exact"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Where the comment sits, as stored: the selected text and the text around it. Absent when the comment has no selection."
+                    },
+                    "elementAnchor": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "minItems": 1,
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1023
+                          }
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "rev",
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "elementSourceLabel": {
+                      "type": "string"
+                    },
+                    "imageAnchor": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "The id of the Markdown artifact the image sits in."
+                            },
+                            "ordinal": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 10000,
+                              "description": "The image's position among the document's images in reading order, counting from 1."
+                            },
+                            "alt": {
+                              "type": "string",
+                              "maxLength": 1000,
+                              "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                            },
+                            "rev": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$",
+                              "description": "An uploaded image: its artifact's rev in `images[]`."
+                            }
+                          },
+                          "required": [
+                            "source",
+                            "ordinal",
+                            "alt",
+                            "rev"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "The id of the Markdown artifact the image sits in."
+                            },
+                            "ordinal": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 10000,
+                              "description": "The image's position among the document's images in reading order, counting from 1."
+                            },
+                            "alt": {
+                              "type": "string",
+                              "maxLength": 1000,
+                              "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                            },
+                            "url": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                            }
+                          },
+                          "required": [
+                            "source",
+                            "ordinal",
+                            "alt",
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "receivedAt",
+                    "by",
+                    "author",
+                    "body"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "feedbackNext": {
+                "description": "Historical reads only. An opaque cursor for the next page of this version's comments, or null on the last page.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -10727,6 +12611,7 @@
               "publishedAt",
               "lifetime",
               "question",
+              "fields",
               "artifacts",
               "reviewer",
               "anonymousAlias",
@@ -10781,10 +12666,84 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
               },
+              "versions": {
+                "description": "Up to the 20 most recent accepted Room versions, newest first, for every reader in a non-agent session. A declared agent session gets only the version in this response. Omitted when the list cannot be verified or an acceptance time is unavailable.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "sentAt": {
+                      "type": "string",
+                      "description": "When the Room accepted this version, as a UTC ISO 8601 timestamp with milliseconds."
+                    },
+                    "pinned": {
+                      "description": "This version's pinned custom field. Omitted when the version pins none or its stored fields are absent, ill-formed or unreadable.",
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sentAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "versionCount": {
+                "description": "How many versions the Room has accepted: its newest accepted version, since versions run 1 to N with no gaps. Visible to every reader. On an older-version read it is still the Room's count, not the version opened.",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
               "publishedAt": {
+                "description": "When the Briefing in this response was first published, as a UTC ISO 8601 timestamp with milliseconds. On a revised Room this is the opened version's own time, not version 1's; see roomPublishedAt. Null when the stored record has none that parses.",
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "roomPublishedAt": {
+                "description": "When the Room accepted version 1, as a UTC ISO 8601 timestamp with milliseconds: the same instant as version 1's sentAt in versions. Visible to every reader, and the same on every read of the Room. Null when Relay has no usable time for version 1.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publisher": {
+                "description": "The publishing account's current profile display name, visible to every Room reader. Null when the Room's original Briefing has no publishing account, that account has no recorded name, or its profile is missing, unreadable or slow.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "displayName": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "displayName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "linkExpiresAt": {
@@ -10803,6 +12762,31 @@
                   "string",
                   "null"
                 ]
+              },
+              "fields": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "pinned": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "The custom fields the agent sent with the version in this response, in the order sent; at most one carries pinned. Always present; an empty list when the version has none or its stored fields are ill-formed."
               },
               "artifacts": {
                 "type": "array",
@@ -10987,6 +12971,75 @@
                           "elementSourceLabel": {
                             "type": "string"
                           },
+                          "imageAnchor": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "description": "The id of the Markdown artifact the image sits in."
+                                  },
+                                  "ordinal": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10000,
+                                    "description": "The image's position among the document's images in reading order, counting from 1."
+                                  },
+                                  "alt": {
+                                    "type": "string",
+                                    "maxLength": 1000,
+                                    "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                  },
+                                  "rev": {
+                                    "type": "string",
+                                    "pattern": "^sha256:[0-9a-f]{64}$",
+                                    "description": "An uploaded image: its artifact's rev in `images[]`."
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "ordinal",
+                                  "alt",
+                                  "rev"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "description": "The id of the Markdown artifact the image sits in."
+                                  },
+                                  "ordinal": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10000,
+                                    "description": "The image's position among the document's images in reading order, counting from 1."
+                                  },
+                                  "alt": {
+                                    "type": "string",
+                                    "maxLength": 1000,
+                                    "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "maxLength": 2048,
+                                    "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "ordinal",
+                                  "alt",
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                          },
                           "body": {
                             "type": "string"
                           }
@@ -11037,6 +13090,225 @@
                   "peersAvailable"
                 ],
                 "additionalProperties": false
+              },
+              "readOnly": {
+                "description": "Present only when opening a superseded Room version.",
+                "type": "boolean",
+                "const": true
+              },
+              "sentAt": {
+                "description": "When this superseded version was accepted, in UTC.",
+                "type": "string"
+              },
+              "feedback": {
+                "description": "One page of committed comments on this superseded version, anchored to its artifacts. The signed-in owner gets every reviewer's comments, with mine marking the owner's. Any other reader gets what they would see on the latest version: their own comments, marked mine, and other people's only while comment sharing shows them peers (feedbackSharing.peersAvailable).",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "The annotation id a Resolution's `includes` names; it addresses no stored object."
+                    },
+                    "receivedAt": {
+                      "type": "string"
+                    },
+                    "earlierVersion": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "by": {
+                      "type": "string"
+                    },
+                    "mine": {
+                      "description": "The owner sent it: the sending browser was signed in to the account that holds the device.",
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "author": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "person",
+                            "agent",
+                            "unknown"
+                          ],
+                          "description": "`unknown` for a Result a device sent, whose author Relay did not see."
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "verified": {
+                          "description": "A person whose browser was signed in when it sent, so the name came from the account. Absent on comments sent before Relay recorded it.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "avatarKey": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "harness": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "quote": {
+                      "type": "string"
+                    },
+                    "anchor": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "description": "The id of the artifact the comment was written on."
+                        },
+                        "exact": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        },
+                        "suffix": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "exact"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Where the comment sits, as stored: the selected text and the text around it. Absent when the comment has no selection."
+                    },
+                    "elementAnchor": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "minItems": 1,
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1023
+                          }
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "rev",
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "elementSourceLabel": {
+                      "type": "string"
+                    },
+                    "imageAnchor": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "The id of the Markdown artifact the image sits in."
+                            },
+                            "ordinal": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 10000,
+                              "description": "The image's position among the document's images in reading order, counting from 1."
+                            },
+                            "alt": {
+                              "type": "string",
+                              "maxLength": 1000,
+                              "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                            },
+                            "rev": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$",
+                              "description": "An uploaded image: its artifact's rev in `images[]`."
+                            }
+                          },
+                          "required": [
+                            "source",
+                            "ordinal",
+                            "alt",
+                            "rev"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "The id of the Markdown artifact the image sits in."
+                            },
+                            "ordinal": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 10000,
+                              "description": "The image's position among the document's images in reading order, counting from 1."
+                            },
+                            "alt": {
+                              "type": "string",
+                              "maxLength": 1000,
+                              "description": "The image's alt text as written in the Markdown; may be empty. At most 1,000 UTF-16 code units."
+                            },
+                            "url": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "description": "An external image: its href as Web's Markdown parser resolved it, stored unchanged and not checked against the document."
+                            }
+                          },
+                          "required": [
+                            "source",
+                            "ordinal",
+                            "alt",
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "The image a comment was written on (ADR 0116). Read it as `image <ordinal>: <alt>`. Absent on text comments."
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "receivedAt",
+                    "by",
+                    "author",
+                    "body"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "feedbackNext": {
+                "description": "Historical reads only. An opaque cursor for the next page of this version's comments, or null on the last page.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -11044,6 +13316,7 @@
               "publishedAt",
               "lifetime",
               "question",
+              "fields",
               "artifacts",
               "reviewer",
               "anonymousAlias",
@@ -11682,6 +13955,17 @@
         "in": "header",
         "name": "X-Relay-Room-Csrf",
         "description": "Bound to the session that minted it. Every protected call needs this and the cookie and an exact Origin."
+      },
+      "HomeSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-relay_auth_session"
+      },
+      "HomeSignedName": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-relay_auth_signed_name",
+        "description": "The account name Relay signed at sign-in. A Room `claim` or `unbind` needs it together with HomeSession, for the same account."
       }
     }
   }
