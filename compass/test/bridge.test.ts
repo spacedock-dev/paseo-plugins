@@ -862,15 +862,34 @@ it("The reader sees only known reasons when Compass withholds a check", async ()
   }
 });
 
-it("The reader must confirm a change in provider, model or either destination before spending", async () => {
+it.each([
+  ["the provider", { provider: "codex" }],
+  ["the model", { model: "another" }],
+  ["the destination", { destination: "other" }],
+  ["the destination for words", { words_destination: "other" }],
+  ["CI reading", { ci_read: "on" }],
+  ["tool output", { tool_output: "Tool output is excluded." }],
+  ["the disclosure", { disclosure: "Only the goal is sent." }],
+  ["a disclosure part", { disclosure_parts: ["Only the goal is sent."] }],
+] as const)("The reader must press again when %s changes", async (_, change) => {
+  // Change one field at a time, even when the board normally updates the wording too.
+  const route = { ...claude.reading_route, ci_read: "off" };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
   const input = await bound();
-  for (const change of [{ provider: "codex" }, { model: "another" }, { destination: "other" }, { words_destination: "other" }]) {
-    read = { status: 200, body: { ...claude, reading_route: { ...claude.reading_route, ...change } } };
-    expect(await call("press", input)).toEqual({ state: "changed" });
-  }
+  read = { status: 200, body: { ...idle.body, reading_route: { ...route, ...change } } };
+  const result = await call("press", input);
   expect(posts()).toEqual([]);
+  expect(result).toEqual({ state: "changed" });
   expect((await call("press", await bound())).state).toBe("running");
-  expect(posts()).toHaveLength(1);
+  expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
+});
+
+it("The reader can still start a check when only the first-check notice is no longer due", async () => {
+  read = idle;
+  const input = await bound();
+  read = { status: 200, body: { ...idle.body, reading_route: { ...claude.reading_route, notice_due: false } } };
+  expect((await call("press", input)).state).toBe("running");
+  expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
 });
 
 it("The reader cannot spend without a goal, a known provider and a Claude model", async () => {

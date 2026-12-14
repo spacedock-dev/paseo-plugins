@@ -97,8 +97,10 @@ export async function resolvePanel(who: Who, context: Context) {
   // A focused board read can take seconds. Recheck the daemon mapping before
   // publishing the answer or using its short key for a write.
   await recheck(who, pair, context);
+  // Bind what the reader agreed to, independent of whether the notice is still due.
   const binding = bind(board, who, pair, session.sid, digest([
-    route?.provider, route?.model, route?.destination, route?.words_destination, draft,
+    route?.provider, route?.model, route?.destination, route?.words_destination,
+    route?.ci_read, route?.tool_output, route?.disclosure, route?.disclosure_parts, draft,
   ]));
   const reason = session.annotation_reading_withheld_reason;
   const stopped: "cancelled" | "failed" = reason?.startsWith("cancelled") ? "cancelled" : "failed";

@@ -1151,7 +1151,7 @@ const guidance = [
   ["not-found", "has not found this session.", "Check that this session appears on the Compass board."],
   ["ambiguous", "more than one possible session.", "Check the session on the Compass board."],
   ["forbidden", "The board refused access.", "Check access on the Compass board."],
-  ["changed", "The session or board changed.", "Compass will read the session again shortly."],
+  ["changed", "The session, board or check settings changed.", "When the panel reloads, review What is sent before pressing Check progress again."],
   ["unavailable", "Compass is unavailable.", "Compass will read the session again shortly."],
   ["invalid-request", "Compass couldn't identify this session.", "Check the session on the Compass board."],
   ["retry", "changed while Compass was reading it.", "Compass will read the session again shortly."],
