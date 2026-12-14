@@ -930,6 +930,10 @@ it("The reader sees a failed check alongside stale status without advice for a s
   p.reading_reason = "daily-cap";
   emit(p, "failed");
   expect(text()).toMatch(/daily limit.*Out of date.*timed out/);
+  // A block that is not a pause keeps its one next step above the saved check and offers no press.
+  expect((text().match(/Next step/g) ?? []).length).toBeLessThanOrEqual(1);
+  expect(text()).not.toMatch(/Last saved check.*Next step/);
+  expect(text()).not.toMatch(/Uses AI|Check progress/);
   p.revision_read = 2;
   emit(p, "failed");
   expect(text()).toContain("timed out");
