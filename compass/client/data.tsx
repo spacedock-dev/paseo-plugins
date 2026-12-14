@@ -248,7 +248,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     }
 
     return {
-      ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused" } } :
+      ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
         override?.kind === "stopped" ? { ...session, check: override, step: undefined, lines: undefined } :
         { ...session, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
           check: check.kind === "job" ? { ...check, notice } : check },

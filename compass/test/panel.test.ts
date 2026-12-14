@@ -278,6 +278,28 @@ it("The reader sees only current levels and never mistakes a withheld or live es
   expect(text()).not.toContain("Checked ");
 });
 
+it.each([true, false])("The reader sees the time of an out-of-date check or learns that the time is unavailable (paused %s)", paused => {
+  render();
+  const p = sample(11);
+  p.checked_at = new Date(2026, 2, 10, 14, 37).getTime() / 1000;
+  if (paused) {
+    p.reading_reason = "model-calls-paused";
+    p.next_step = { control: "resume-ai", sentence: "Resume on this board." };
+  }
+  emit(p);
+  expect(text()).toMatch(/Last saved check Out of date.*work has changed.*Checked at 14:37/);
+  if (paused) {
+    expect(text()).toContain("Checked at 14:37 AI use is paused. Next step Resume on this board.");
+    expect(text().match(/Next step/g)).toHaveLength(1);
+    expect(text()).not.toMatch(/Uses AI|Check progress/);
+  } else {
+    expect(button("Check progress again").disabled).toBe(false);
+  }
+  p.checked_at = null;
+  emit(p);
+  expect(text()).toMatch(/Last saved check Out of date.*Check time unavailable/);
+});
+
 it("The reader sees published card and line steps without a board-only control or an automatic press", async () => {
   render();
   emit(sample(11));
@@ -630,6 +652,32 @@ it("The reader sees a Claude Code draft's binding note only in technical details
   expect(text()).not.toContain(note);
   await press("Show technical details");
   expect(text()).toContain(note);
+});
+
+it("The reader sees only the current session's binding note in technical details after a refused draft check", async () => {
+  render();
+  const p = sample(2);
+  const note = sample().session.annotation_binding_why!;
+  p.session = { ...p.session, harness: "claude", sid: sample().session.sid, annotation_binding_why: note };
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "adoption-refused" });
+  await press("Check progress");
+  expect(text()).toContain("draft changed");
+  expect(text()).not.toContain(note);
+  await press("Show technical details");
+  expect(text()).toContain(`Goal ${note}`);
+  emit(structuredClone(p));
+  expect(text()).toContain(`Goal ${note}`);
+  emit({ ...p, session: { ...p.session, annotation_binding_why: "" } });
+  expect(text()).toContain("draft changed");
+  expect(text()).not.toContain(note);
+  emit(p);
+  expect(text()).toContain(`Goal ${note}`);
+  emit(sample(2));
+  await press("Show technical details");
+  expect(text()).toContain("Port 8102");
+  expect(text()).not.toMatch(/draft changed/);
+  expect(text()).not.toContain(note);
 });
 
 it("The reader cannot cancel a cancelling job twice when there is no goal", () => {

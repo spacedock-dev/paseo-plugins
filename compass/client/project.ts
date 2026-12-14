@@ -101,8 +101,10 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (stopped === "cancelled") return { kind: "stopped", reason: "Check cancelled.", action: "retry" };
   const reason = stopped || d.latest_check_withheld || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate
     ? s.annotation_reading_withheld || "Compass withheld the latest check." : undefined;
+  const checked = time(p.checked_at);
+  const checkedAgo = checked && "at " + checked;
   const stale = staleReason(p);
-  if (stale) return { kind: "stale", stale, reason };
+  if (stale) return { kind: "stale", stale, checkedAgo, reason };
   if (reason) return { kind: "stopped", reason, action: "retry" };
 
   const codex = s.harness === "codex";
@@ -115,13 +117,12 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   }
   const level = !codex && d.pill && (estimate || (d.pill.source === "analysis" && !d.analysis?.withheld))
     ? levels.get(d.pill.level) : undefined;
-  const checked = time(p.checked_at);
   const findings = departures(p);
   const why = [...(d.analysis?.reasons ?? []).map(key => reasons.get(key)),
     ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
     kind: "result" as const, why: why || (level === "On track" ? "No departure found in what Compass read." : ""),
-    checkedAgo: checked && "at " + checked,
+    checkedAgo,
     entriesSince: p.entries_since ?? undefined, revisionRead: p.revision_read ?? undefined,
     capacity: p.prompt_size ? { promptKB: Math.ceil(p.prompt_size.prompt_bytes / 1024),
       maximumKB: Math.ceil(p.prompt_size.maximum_prompt_bytes / 1024) } : undefined,

@@ -81,7 +81,9 @@ offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Technical details show the port, model, sign-in, session and workspace IDs,
 and daily checks left when available. For Claude Code, this section also
-explains how Compass uses the short session ID to match the goal.
+explains how Compass uses the short session ID to match the goal. If the
+draft changed before a check could start, the Goal row still shows the
+board's current note when available.
 
 A count of numbered entries cannot tell you which entries went into a
 prompt. The panel marks the selection unavailable until Compass publishes it.
@@ -96,10 +98,14 @@ with Compass in the sidebar's Show menu.
 ### If a check cannot start
 
 When AI use is paused or you reach the daily limit, the panel labels
-the last saved check and shows one next step. A failed or cancelled
-check shows the board's advice when available. Only you can start
-another check. If a check is already running, you can follow it and
-press Cancel. If Compass is busy but gives no job to follow, Refresh
+the last saved check and shows one next step. For an out-of-date check,
+the panel explains why and shows when it ran. If the board gives no
+time, the panel says “Check time unavailable”.
+When AI use is paused, the resume step follows that summary.
+
+A failed or cancelled check shows the board's advice when available.
+Only you can start another check. If a check is already running, you
+can follow it and press Cancel. If Compass is busy but gives no job to follow, Refresh
 reads the board again.
 
 A watch reconnect leaves a pending press alone. If the board repeats
