@@ -137,6 +137,27 @@ Each plugin is released on its own, by [Release Please](https://github.com/googl
 
 Merging a release pull request is the release: it tags the plugin and creates its GitHub release. Release pull requests are never set to auto-merge.
 
+### Before you merge a release pull request
+
+The Paseo registry reviews each release before listing it. Check these on the release pull request's head:
+
+- Listing media are package-relative paths inside the plugin folder, not links to `main`.
+- `OVERVIEW.md` has no em dashes, badges, changelog, license or contributing sections. It says where the plugin sends data, including the model provider.
+- Every `resolved` URL in the lockfile is on the public npm registry.
+- The tagged commit is reachable by a normal clone.
+- The source is readable, with no minified bundle.
+- No request reaches a model with tools, and nothing bypasses permissions.
+
+### After a release
+
+The registry does not pick up a Git plugin's new release on its own. Submit each release through the [Submit a plugin](https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml) form on getpaseo/plugins, with the folder URL pinned to the new tag, for example:
+
+```text
+https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.0/compass
+```
+
+A bot opens a review pull request, and a reviewing agent inspects the code. The listing updates once that pull request merges.
+
 ### Releasing a new plugin
 
 Add the plugin's folder to `packages` in `release-please-config.json`:
