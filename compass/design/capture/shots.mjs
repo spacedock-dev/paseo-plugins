@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import { openApp, openPanel } from "./app.mjs";
 import { states } from "../states.ts";
 import { stagePlugin, withDaemon } from "./daemon.mjs";
@@ -48,6 +47,7 @@ async function main(state) {
   const files = shots.map(({ file }) => file);
   const out = fileURLToPath(new URL("./shots", import.meta.url));
   checkOutput(out, files);
+  const { chromium } = await import("playwright");
   const work = mkdtempSync(join(tmpdir(), "compass-capture-"));
   const controller = new globalThis.AbortController();
   const { signal } = controller;

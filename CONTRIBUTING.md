@@ -44,6 +44,8 @@ paseo plugin reload spacedock-review    # after each change
 ```
 
 `npm run ci` runs the same checks CI does. Node's version is in `.nvmrc`.
+In Compass it also runs the [offline capture tests](compass/design/capture/README.md).
+Screenshots stay manual.
 
 | Script | What it does |
 | --- | --- |

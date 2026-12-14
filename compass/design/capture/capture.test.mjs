@@ -184,6 +184,14 @@ esac
   return { dir, root, out, tmp, run, runBadge, log: () => readFileSync(log, "utf8"), started: () => existsSync(log) };
 }
 
+test("The reader can list example filenames without installing Playwright", async t => {
+  const { root } = fixture(t, "example");
+  renameSync(join(root, "node_modules/playwright"), join(root, "unused"));
+  renameSync(join(root, "real-app.mjs"), join(root, "app.mjs"));
+  const { captures } = await import(pathToFileURL(join(root, "shots.mjs")));
+  assert.equal(captures("checking")[0].file, "checking-dark-desktop.png");
+});
+
 for (const mode of ["setup", "browser", "render"]) {
   test(`The reader gets an isolated daemon and cleanup after a ${mode} interruption`, (t) => {
     const { tmp, run, log } = fixture(t, mode);

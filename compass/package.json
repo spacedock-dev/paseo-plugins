@@ -25,7 +25,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "check": "node scripts/check-plugin.mjs",
-    "ci": "npm run typecheck && npm run lint && npm run test && npm run check"
+    "ci": "npm run typecheck && npm run lint && npm run test && node --test design/capture/capture.test.mjs && npm run check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
