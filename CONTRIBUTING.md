@@ -164,13 +164,18 @@ The Paseo registry reviews each release before listing it. Check these on the re
 
 ### After a release
 
-The registry does not pick up a Git plugin's new release on its own. Submit each release through the [Submit a plugin](https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml) form on getpaseo/plugins, with the folder URL pinned to the new tag, for example:
+The registry does not pick up a Git plugin's new release on its own: it bumps npm plugins automatically, never Git ones. Submit each release to getpaseo/plugins right after its release pull request merges, or paseo.sh/plugins and `paseo plugin update` keep serving the previous version.
 
-```text
-https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.0/compass
+`.github/scripts/registry-submit.mjs` compares each plugin's latest tag with its registry pin and prints the submission it would open. It posts nothing until you name the release you approved:
+
+```bash
+node .github/scripts/registry-submit.mjs                          # what is behind, and the issue it would open
+node .github/scripts/registry-submit.mjs --submit compass-v0.1.2  # open that issue, under your GitHub account
 ```
 
-A bot opens a review pull request, and a reviewing agent inspects the code. The listing updates once that pull request merges.
+It submits the folder URL pinned to the new tag, such as `https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass`, titled with the plugin's name and the listing's existing categories. It submits only a release newer than the registry's pin. It refuses a release that already has a submission in any spelling, a plugin with another submission or registry pull request still open, and a plugin that was never listed, which it leaves to the owner. The agent skill `.claude/skills/paseo-registry` runs the same steps and follows the review. To submit by hand instead, use the [Submit a plugin](https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml) form with that URL and the plugin's name as the title.
+
+A bot opens a review pull request within a minute, and a reviewing agent inspects the code. Reviews have taken from about 20 minutes to about 22 hours. The listing updates once that pull request merges and the registry publishes, and can take ten more minutes to reach installs.
 
 ### Adding a plugin
 
