@@ -1194,6 +1194,8 @@ it("The reader receives the explicit no departure signal and cannot retry past a
 });
 
 it("The reader gets a zero quiet span separately and no duration for an invalid span", async () => {
+  read = idle;
+  expect((await call()).panel).not.toHaveProperty("start_to_last_activity_seconds");
   for (const seconds of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     read = { status: 200, body: { ...idle.body, running_for_seconds: null, start_to_last_activity_seconds: seconds } };
     const { panel } = await call();

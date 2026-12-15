@@ -148,9 +148,10 @@ function answer({ panel: p, stopped }: Snapshot): Check {
 export function project(snapshot: Snapshot, target: Target, title: string): PanelData {
   const { panel: p, port } = snapshot;
   const { session: s, drift_view: d, reading_route: route, reading_reason: policy } = p;
+  const ended = s.ended_at != null || s.state === "ended";
   const follow = {
     title, provider: s.harness,
-    state: s.ended_at != null || s.state === "ended" ? "Ended" : s.state === "needs_input" ? "Waiting on you" :
+    state: ended ? "Ended" : s.state === "needs_input" ? "Waiting on you" :
       s.state === "working" ? "Working" : s.state === "idle" ? "Quiet" : undefined,
   } as const;
   if (!p.annotate || p.annotate_unreadable || s.annotation_goal_unreadable || d.state === "unavailable") {
@@ -181,7 +182,8 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       destination: route?.words_destination || route?.destination || route?.vendor || "", disclosure: route?.disclosure || "" },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
-    startToLastActivity: p.start_to_last_activity_seconds == null ? undefined : duration(p.start_to_last_activity_seconds),
+    startToLastActivity: p.running_for_seconds == null && !ended && p.start_to_last_activity_seconds != null
+      ? duration(p.start_to_last_activity_seconds) : undefined,
     runningFor: duration(p.running_for_seconds), files: { count: p.files_changed ?? "Unavailable" },
   } };
 }

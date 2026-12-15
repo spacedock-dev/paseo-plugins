@@ -2054,3 +2054,15 @@ it.each(["eligibility", "words", "unsettled", "count", "analysis", "all directio
     expect(text()).toContain(p.next_step!.sentence);
     expect(text()).not.toContain("Uses AI");
   });
+
+it.each(["ended", "end time", "running"])("The reader ignores a quiet span that conflicts with %s", state => {
+  render();
+  const p = sample(11);
+  p.start_to_last_activity_seconds = 120;
+  if (state === "ended") p.session.state = "ended";
+  if (state === "end time") p.session.ended_at = 1790218900;
+  if (state === "running") p.running_for_seconds = 600;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Running for " + (state === "running" ? "10 min" : "Unavailable"));
+  expect(text()).not.toContain("Start to last recorded activity");
+});
