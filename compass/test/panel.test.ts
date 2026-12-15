@@ -1000,6 +1000,28 @@ it("The reader gets no spend control without a Claude model or eligibility and n
   expect(text()).not.toContain("Settle the direction");
 });
 
+it("The reader sees no vendor named as the destination when Compass cannot name one", async () => {
+  render();
+  const p = ready();
+  const disclosure = "Compass cannot name where your settings send your goal and messages.";
+  p.reading_route = { ...p.reading_route!, words_destination: "", destination: "", vendor: "Anthropic", disclosure };
+  emit(p);
+  expect(text()).toContain("A progress check sends your goal and session activity to the selected AI provider.");
+  await press("What is sent");
+  expect(text()).toContain(disclosure);
+  expect(text()).not.toContain("activity to Anthropic");
+});
+
+it("The reader sees the running check's own destination when only the vendor matches", () => {
+  render();
+  const p = sample();
+  p.reading_route = { ...p.reading_route!, words_destination: "", destination: "", vendor: "Anthropic",
+    disclosure: "Compass cannot name the next destination." };
+  emit(p);
+  expect(text()).toContain("This check sends data to api.anthropic.com.");
+  expect(text()).not.toContain(p.reading_route.disclosure);
+});
+
 it("The reader sees clean fallbacks for missing destinations, counts and invalid times", () => {
   render();
   const p = ready();

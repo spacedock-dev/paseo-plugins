@@ -79,14 +79,18 @@ function departures({ drift_view: drift, citations }: Panel) {
 
 type Job = NonNullable<Panel["reading_job"]>;
 
+// A vendor can serve several destinations. Use only the names bound to the press.
+function routeDestination(route: Panel["reading_route"]) {
+  return route?.words_destination || route?.destination || "";
+}
+
 export function jobNotice(job: Job, route: Panel["reading_route"]) {
   if (!job.notice) return;
   const { destination, provider = job.provider } = job.notice;
-  const selected = route?.words_destination || route?.destination || route?.vendor;
   const vendor = destination === "api.anthropic.com" ? "Anthropic" : destination === "api.openai.com" ? "OpenAI" : destination;
   const matches = (value?: string) => value === destination || value === vendor;
   if (route?.disclosure && provider === route.provider && (!job.provider || job.provider === provider) &&
-      destination && matches(selected) && (!route.destination || matches(route.destination))) return route.disclosure;
+      destination && matches(routeDestination(route)) && (!route.destination || matches(route.destination))) return route.disclosure;
   return destination ? "This check sends data to " + destination + "." : undefined;
 }
 
@@ -179,7 +183,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
         [{ clause: line.clause || "Goal", sentence: next.sentence }] : [];
     }),
     route: { model: route?.model || "Unavailable", signIn: route?.label || route?.provider || undefined,
-      destination: route?.words_destination || route?.destination || route?.vendor || "", disclosure: route?.disclosure || "" },
+      destination: routeDestination(route), disclosure: route?.disclosure || "" },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
     startToLastActivity: p.running_for_seconds == null && !ended && p.start_to_last_activity_seconds != null

@@ -43,8 +43,12 @@ for either value the board omits or withholds. A count of zero means
 the board found no writes.
 
 Check progress uses AI. Open What is sent to see what Compass shares and
-with whom. The first check keeps its original notice while it runs, even
-if you change whether future checks read CI results or include tool output.
+with whom. If Compass can't name the destination, the panel says “the
+selected AI provider”. If Compass supplies no disclosure, neither the
+panel nor a paired app can start a check.
+
+The first check keeps its original notice while it runs, even if you
+change whether future checks read CI results or include tool output.
 
 When the panel detects a change, it flags it beside Check progress and
 updates What is sent in place. If What is sent is closed, the first press
