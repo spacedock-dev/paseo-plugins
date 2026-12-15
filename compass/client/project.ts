@@ -1,4 +1,4 @@
-import { needsDirection, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { keepReview, needsDirection, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -169,6 +169,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,
     board: { port }, goal: goal(p), check, blocked, liveOn: d.live_on, step,
+    keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
       return next && !superseded && check.kind !== "job" && check.kind !== "stopped" &&

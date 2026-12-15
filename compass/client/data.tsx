@@ -2,7 +2,7 @@ import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorks
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
-import { cancelRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
+import { cancelRpc, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
@@ -84,6 +84,9 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const press = useRpc(pressRpc);
   const cancel = useRpc(cancelRpc);
   const save = useRpc(saveRpc);
+  const keep = useRpc(keepRpc);
+  const liveKeep = useRef<(() => void) | undefined>(undefined);
+  const [keepError, setKeepError] = useState<string>();
   const [generation, setGeneration] = useState(0);
   // Fence the old subscription immediately, even before React runs cleanup.
   const stream = useRef(0);
@@ -118,6 +121,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     const same = incoming && previous && incoming.scope === previous.scope;
     if (same && incoming.revision < previous.revision) return;
     // Invalidate retained callbacks before React commits this watch update.
+    liveKeep.current = undefined;
     livePress.current = undefined;
     const revised = !same || previous.revision !== incoming.revision;
     const newJob = incoming?.jobId !== previous?.jobId;
@@ -128,7 +132,10 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       busy.current = undefined;
       setPending(false);
     }
-    if (revised || newJob) setPriorFailure(undefined);
+    if (revised || newJob) {
+      setPriorFailure(undefined);
+      setKeepError(undefined);
+    }
     current.current = incoming;
     setEvent(next);
     if (next.state === "panel") setPrivacy(old => {
@@ -204,6 +211,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     const bound = { ...target, binding };
     const { scope, revision } = identity(snapshot);
     const active = job ?? panel.reading_job;
+    const review = !blocked && !active && !edit && !override && !keepError ? session.keep : undefined;
     const issued = { scope, revision, jobId: active?.id, checkedAt: panel.checked_at, failure: failureKey(snapshot) };
     let check = job ? running(job, job.already) : session.check;
     // A policy can arrive by RPC or by watch. Keep saved results and any
@@ -217,6 +225,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     const reload = () => {
       setEdit(edit && conflict && !changed ? { ...edit, reloading: true } : undefined);
       setOverride(undefined);
+      setKeepError(undefined);
       setEvent(undefined);
       refresh();
     };
@@ -247,10 +256,20 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       }
     }
 
+    function keepGoal() {
+      if (liveKeep.current !== keepGoal || !review || session.goal.kind !== "saved") return;
+      liveKeep.current = undefined;
+      const goal = session.goal.text;
+      void once(issued, () => keep({ ...bound, goal, review }).catch(() => undefined), answer => {
+        if (answer?.state === "kept") reload();
+        else setKeepError(answer?.reason || "Compass couldn't confirm your choice.");
+      });
+    }
+
     return {
       ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
-        override?.kind === "stopped" ? { ...session, check: override, step: undefined, lines: undefined } :
-        { ...session, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
+        override?.kind === "stopped" ? { ...session, keep: undefined, check: override, step: undefined, lines: undefined } :
+        { ...session, keep: review, keepError, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
           check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
       privacyOpen: privacy.open,
@@ -261,7 +280,11 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
           // Closing can acknowledge only the disclosure that was on screen.
           changed: privacy.open && binding === old.binding ? false : old.changed,
         })),
-        edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
+        edit: () => {
+          liveKeep.current = undefined;
+          setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope });
+        },
+        keep: review && !pending ? keepGoal : undefined,
         change: text => {
           if (!busy.current && !current.current?.jobId) setEdit(old => old && { ...old, text, error: undefined });
         },
@@ -303,7 +326,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const actions = displayed && "session" in displayed ? displayed.actions : undefined;
   useLayoutEffect(() => {
     livePress.current = actions?.check;
-    return () => { livePress.current = undefined; };
+    liveKeep.current = actions?.keep;
+    return () => { livePress.current = undefined; liveKeep.current = undefined; };
   }, [actions]);
   return <>
     <Watch key={generation} target={target} receive={receive} retry={refresh} />

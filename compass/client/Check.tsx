@@ -150,13 +150,29 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
 
 function Steps({ data, edit }: Props) {
   const s = useStyles();
-  const { step, lines, blocked, check } = data.session;
-  const retry = check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
+  const { step, lines, blocked, check, keep, keepError } = data.session;
+  // Only replace the fallback wording. The validated offer alone enables Keep.
+  const boardAdvice = step?.sentence.includes("keep the goal on the Compass board");
+  const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
-    {step && !blocked && <Next>
-      <Text style={s.small}>{step.sentence}</Text>
-      {step.control === "goal-editor" && (retry ? <CheckButton data={data} edit={edit} /> :
-        <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View>)}
+    {!blocked && (step || keep || keepError) && <Next>
+      {step && !(keep && boardAdvice) &&
+        <Text style={s.small}>{step.sentence}</Text>}
+      {keepError && <Text style={s.why}>
+        {keepError}{!boardAdvice && " Review the messages on the Compass board."}
+      </Text>}
+      {keep && <>
+        <Text style={s.small}>{keep.sentence}</Text>
+        {keep.messages.map(message => <View key={message.fact_id} style={s.rule}>
+          <Text style={s.label}>You said</Text>
+          <Text style={s.body}>{message.text}</Text>
+        </View>)}
+      </>}
+      {(keep || step?.control === "goal-editor") && (retry ? <CheckButton data={data} edit={edit} /> :
+        <View style={s.actions}>
+          <Button label="Edit goal" onPress={keep && !data.actions?.keep ? undefined : edit} />
+          {keep && <Button label="Keep goal" onPress={data.actions?.keep} />}
+        </View>)}
     </Next>}
     {!blocked && lines?.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>

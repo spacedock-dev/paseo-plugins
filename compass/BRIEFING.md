@@ -66,6 +66,10 @@ panel distinguishes “Too early to tell”, “Can't tell” and “Goal too va
 to check”. If a check fails after the goal or work changes, the panel
 shows the reason alongside “Out of date”.
 
+If you sent more messages after saving your goal, read them in the panel.
+Choose Edit goal if they change what you want. Otherwise choose Keep goal.
+If Compass cannot show every message in full, review them on the board.
+
 When a check shows a departure, Steer back can suggest a message. Choose
 Copy or Put in composer. The draft goes into that agent's composer on
 this device, even if a file covers the conversation. On a wide screen
@@ -146,7 +150,7 @@ session facts, technical details and what a check sends. They share
 
 [`index.server.ts`](index.server.ts) registers the [shared calls](shared/compass.ts).
 Startup makes no connection. A paired Paseo app can ask the daemon to read
-a session or request an action.
+a session, including the full messages for Keep goal, or request an action.
 
 ### Current board connection
 
@@ -226,6 +230,14 @@ For a quiet session with no recorded end, show "Start to last recorded
 activity" when the board supplies that span, including zero. It ends at
 the session's own last activity, even if a child is still working. Without
 trustworthy times the tile says "Unavailable".
+
+Offer Keep goal beside Edit goal only for a saved goal and the full set
+of messages the board asks you to review. Two messages can have the same
+time. The daemon compares every message ID, time and word with a fresh
+read on the same connection. It also checks the goal, its revision and
+the board's entire request before posting the original request once.
+Keep leaves the goal and revision alone. It starts no check. A refusal
+or a lost reply sends you back to the board to review the messages.
 
 ## 5. Open decisions
 

@@ -1,3 +1,5 @@
+import type { Panel } from "../shared/compass";
+
 // Presentation projection of the single-session and stored-only batch replies.
 
 export type Level = "On track" | "Slightly off course" | "Off course" | "Way off course";
@@ -54,6 +56,8 @@ export type Session = {
   selected?: number;
   checksLeft?: number;
   step?: { sentence: string; control: string | null };
+  keep?: Panel["keep_goal"];
+  keepError?: string;
   lines?: { clause: string; sentence: string }[];
   board: { port: number };
   goal: Goal;
@@ -83,6 +87,7 @@ export type PanelData = Follow & (
         edit: () => void;
         change: (text: string) => void;
         discard: () => void;
+        keep?: () => void;
         save?: () => void;
         check?: () => void;
         cancel?: () => void;

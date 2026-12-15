@@ -1862,3 +1862,158 @@ it.each([[0, "under 1 min"], [3900, "1 h 5 min"]])(
     emit(panelSchema.parse({ ...p, start_to_last_activity_seconds: null }));
     expect(text()).toContain("Running for Unavailable Files changed 1");
   });
+
+function reviewPanel(index = 12) {
+  const p = sample(index);
+  p.keep_goal = JSON.parse(readFileSync(new URL("./fixtures/keep-goal.json", import.meta.url), "utf8"));
+  const messages = p.keep_goal!.messages;
+  messages.unshift({ ...messages[0], fact_id: "first", text: "Check the invoices. ".repeat(18) + "\nLeave CSV alone." });
+  p.drift_view.unsettled_count = messages.length;
+  return p;
+}
+
+it("The reader sees every later message in full and keeps the displayed review once without a check", async () => {
+  render(true);
+  const p = reviewPanel();
+  emit(p);
+  const offer = p.keep_goal!;
+  for (const message of offer.messages) {
+    const node = view.root.find(n => String(n.type) === "Text" && n.props.children === message.text);
+    expect(node.props.numberOfLines).toBeUndefined();
+  }
+  expect(text()).toContain(offer.sentence);
+  expect(text()).toMatch(/Leave CSV alone.*Now add tests.*Edit goal Keep goal/);
+  expect(text()).not.toMatch(/on the Compass board|Uses AI/);
+  const keep = button("Keep goal").onPress;
+  invoke.mockResolvedValueOnce({ state: "kept" });
+  await act(async () => { keep(); keep(); });
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledWith("keep", { ...target, binding, goal: p.session.annotation_goal, review: offer });
+  expect(subscriptions).toHaveBeenCalledTimes(2);
+  expect(text()).toContain("Reading Compass");
+  emit(ready());
+  expect(text()).not.toContain("Keep goal");
+});
+
+it("The reader can keep before a first check or alongside other advice without losing that advice", () => {
+  render();
+  const p = reviewPanel();
+  p.drift_view.reading = false;
+  p.drift_view.analysis = null;
+  p.next_step = { control: null, sentence: "Check progress to read the record against your goal." };
+  for (const next of [p, { ...reviewPanel(10), reading_job: null, reading_reason: "" }, reviewPanel(13)]) {
+    emit(next);
+    expect(text()).toContain(next.next_step!.sentence);
+    expect(button("Keep goal").disabled).toBe(false);
+    expect(view.root.findAllByProps({ accessibilityLabel: "Edit goal" })).toHaveLength(1);
+  }
+  emit(reviewPanel(14));
+  expect(text()).not.toContain("Keep goal");
+  expect(text()).toContain("Resume AI use");
+});
+
+it("The reader stays on the board path for an old board, a draft or an incomplete Keep review", () => {
+  render();
+  const p = reviewPanel();
+  const offer = p.keep_goal!;
+  const [first, last] = offer.messages;
+  const request = offer.request;
+  const fallback = (change: object) => {
+    emit(panelSchema.parse({ ...p, ...change }));
+    expect(text()).toContain(p.next_step!.sentence);
+    expect(text()).not.toMatch(/Keep goal|Leave CSV alone|Uses AI/);
+  };
+  fallback({ keep_goal: undefined });
+  fallback({ session: { ...p.session, annotation_goal: null }, draft: sample(2).draft });
+  fallback({ session: { ...p.session, annotation_goal: " " } });
+  fallback({ drift_view: { ...p.drift_view, unsettled: false } });
+  fallback({ drift_view: { ...p.drift_view, revision: 2 } });
+  for (const change of [
+    { sentence: undefined }, { sentence: " " }, { messages: [first] }, { messages: [first, first] },
+    { messages: [{ ...first, text: " " }, last] }, { messages: [{ ...first, cut: true }, last] },
+    { messages: [{ ...first, at: first.at + 1 }, last] }, { messages: [{ ...first, at: 0 }, last] },
+    { messages: [{ ...first, fact_id: "" }, last] }, { request: undefined },
+    ...[{ sid: "other" }, { harness: "codex" }, { expected_revision: 2 }, { settle_through: last.at + 1 },
+      { paseo_keep: "bad" }, { goal: "edit" }].map(delta => ({ request: { ...request, ...delta } })),
+  ]) fallback({ keep_goal: { ...offer, ...change } });
+});
+
+it.each(["keep-refused", "changed", "unavailable", "lost"])(
+  "The reader returns to the board path after the %s Keep reply without replaying it", async state => {
+    render();
+    const p = reviewPanel();
+    emit(p);
+    if (state === "lost") invoke.mockRejectedValueOnce(new Error("closed"));
+    else invoke.mockResolvedValueOnce({ state, reason: state === "keep-refused" ? "Read the new message first." : undefined });
+    await press("Keep goal");
+    emit(p);
+    expect(text()).toContain(p.next_step!.sentence);
+    expect(text()).toContain(state === "keep-refused" ? "Read the new message first." : "Compass couldn't confirm");
+    expect(text()).not.toMatch(/Keep goal|Uses AI/);
+    expect(button("Edit goal").disabled).toBe(false);
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+it("The reader cannot reuse Keep after an edit, changed messages, a different session or a refusal", async () => {
+  render();
+  const p = reviewPanel();
+  emit(p);
+  const old = button("Keep goal").onPress;
+  await press("Edit goal");
+  await act(async () => { old(); });
+  await press("Cancel");
+  const before = button("Keep goal").onPress;
+  const changed = reviewPanel();
+  changed.keep_goal!.messages[0].text = "New message";
+  act(() => {
+    push({ state: "panel", port: 8102, binding, panel: changed });
+    before();
+  });
+  expect(text()).toContain("New message");
+  const prior = button("Keep goal").onPress;
+  focus = "b";
+  render();
+  emit(p);
+  await act(async () => { old(); before(); prior(); });
+  expect(invoke).not.toHaveBeenCalled();
+  const stale = button("Keep goal").onPress;
+  invoke.mockResolvedValueOnce({ state: "changed" });
+  await press("Keep goal");
+  await act(async () => { stale(); });
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it("The reader gets a board path with the refusal even when the other step only mentions editing", async () => {
+  render();
+  const p = reviewPanel(13);
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "The messages changed." });
+  await press("Keep goal");
+  expect(text()).toContain("The messages changed. Review the messages on the Compass board.");
+  expect(text()).toContain(p.next_step!.sentence);
+});
+
+it("The reader cannot edit during Keep and a late refusal cannot replace another revision", async () => {
+  render();
+  emit(reviewPanel());
+  let finish!: (answer: object) => void;
+  invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await press("Keep goal");
+  expect(button("Keep goal").disabled).toBe(true);
+  expect(button("Edit goal").disabled).toBe(true);
+  const p = reviewPanel();
+  p.session.annotation_revision = p.drift_view.revision = p.keep_goal!.request.expected_revision = 2;
+  emit(p);
+  await act(async () => { finish({ state: "keep-refused", reason: "Old refusal" }); });
+  expect(text()).not.toContain("Old refusal");
+  expect(button("Keep goal").disabled).toBe(false);
+});
+
+it("The reader still gets Keep goal when a Can't tell check already has its own retry", () => {
+  render();
+  const p = reviewPanel();
+  p.next_step = { control: "check-progress", sentence: "Try the check again." };
+  emit(p);
+  expect(text()).toContain("Edit goal Keep goal");
+  expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(1);
+});

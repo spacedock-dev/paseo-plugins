@@ -20,6 +20,11 @@ Steer back suggests a correction. Put in composer adds it to the agent's compose
 your device, and Copy copies it. You edit and send it yourself. The plugin never
 sends a message to your agent.
 
+When you send a later message, Compass can show all the messages that might
+change your saved goal. Read them and choose Edit goal or Keep goal. If the
+panel cannot show them in full, review them on the board. Keeping the goal
+starts no check.
+
 A badge reads Off course, Out of date or On track, in that order of priority. Off
 course and On track come only from a stored Claude Code check with a level. A stored
 check is Out of date when the goal changed after it or Compass marks it stale.
@@ -51,8 +56,8 @@ Paseo daemon and has your account's access to files, processes and the network.
 
 The plugin itself contacts only the Compass board on 127.0.0.1, at the port Compass
 publishes, and refuses redirects. It sends the agent's session ID, your goal edits,
-check and cancel requests, Steer back requests with your time zone and copy
-records. Its reads never ask Compass for model work.
+Keep goal requests, check and cancel requests, Steer back requests with your time
+zone and copy records. Its reads never ask Compass for model work.
 
 A Check progress press makes the board send your goal and recent session activity,
 including some tool output, to the model destination shown under What is sent. That
@@ -83,9 +88,9 @@ Claude Code sessions, under `~/.claude/projects` by default, and your Codex sess
 under `~/.codex/sessions` by default. From Paseo it reads each agent's workspace,
 provider and session ID, and the focused agent's title and status.
 
-It writes only through Compass: goals you save, check and cancel requests, and a copy
-record each time you use Put in composer or Copy. Put in composer adds the correction
-to that agent's draft on your device, and Copy puts it on your clipboard. Nothing
+Compass records the goals you save or keep, check and cancel requests, and a
+copy record each time you use Put in composer or Copy. Put in composer adds the
+correction to that agent's draft on your device. Copy puts it on your clipboard. Nothing
 reaches the agent until you send it. The plugin stores nothing of its own beyond
 workspace and agent IDs in Paseo's tab state and, for Codex, copy receipts in the
 daemon's memory.
@@ -93,8 +98,9 @@ daemon's memory.
 ## Paired apps
 
 When you enable the plugin, every Paseo app paired with this daemon, including phones,
-can read goals, quotes and correction text over Paseo's connection. Each can save
-goals, start progress checks that send session content to the model provider and
+can read goals, quotes and correction text over Paseo's connection. Paired apps can
+also read the full messages shown for Keep goal. Each can save or keep goals,
+start progress checks that send session content to the model provider and
 spend your daily allowance, cancel checks and register Steer back corrections.
 Compass cannot tell which app pressed. Pair only apps you trust with those words and
 actions.
@@ -107,9 +113,9 @@ actions.
 - The open panel reads Compass every 10 seconds while it is visible, every 2 seconds
   during a check and about 2 seconds after the agent's turn ends. Badges read stored
   checks every 30 seconds while a workspace row is shown.
-- Saving a goal, a check press, Cancel, Steer back and copy records need the board
-  to keep the verified connection open. If the connection closes, the plugin
-  refuses the request.
+- Saving or keeping a goal, a check press, Cancel, Steer back and copy records
+  need the board to keep the verified connection open. If the connection closes,
+  the plugin refuses the request.
 - When AI use is paused or you reach the daily limit, the panel keeps the last saved
   check and shows one next step.
 - Paseo cannot jump to a quoted entry yet.

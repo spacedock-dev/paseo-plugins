@@ -43,7 +43,7 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
       </View>
     );
   }
-  const locked = blocked || data.session.step?.control === "goal-editor" || check.kind === "job" || check.kind === "stopped" ||
+  const locked = blocked || data.session.keep || data.session.step?.control === "goal-editor" || check.kind === "job" || check.kind === "stopped" ||
     data.steerRefusal || (check.kind === "result" && check.answer === "absence" && typeof check.next === "object");
   return (
     <View style={s.card}>
