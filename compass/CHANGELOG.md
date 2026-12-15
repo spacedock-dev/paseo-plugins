@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.0...compass-v0.1.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **compass:** ask for a fresh press when anything a check sends changes ([#78](https://github.com/spacedock-dev/paseo-plugins/issues/78)) ([7c50aa6](https://github.com/spacedock-dev/paseo-plugins/commit/7c50aa6f54705c4448aface3bd58a5eb99ac5dc7))
+* **compass:** bound Steer back Copy to three seconds and dim disabled buttons ([#82](https://github.com/spacedock-dev/paseo-plugins/issues/82)) ([71a84da](https://github.com/spacedock-dev/paseo-plugins/commit/71a84daae13aca105e0f8acec39702fd94736a10))
+* **compass:** keep the draft's binding note and date an out-of-date check ([#81](https://github.com/spacedock-dev/paseo-plugins/issues/81)) ([67f60a0](https://github.com/spacedock-dev/paseo-plugins/commit/67f60a0db2f47e053d506ccef23f9b15d575873a))
+* **compass:** prove the Claude Code transcript when saving a first goal ([#83](https://github.com/spacedock-dev/paseo-plugins/issues/83)) ([9bdf0d1](https://github.com/spacedock-dev/paseo-plugins/commit/9bdf0d15e4ab671cb7eefb7ea6d19d654c52b01f))
+
 ## 0.1.0 (2026-12-13)
 
 
