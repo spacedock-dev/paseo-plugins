@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.1...compass-v0.1.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **compass:** explain uncited checks, show a quiet session's span, and bind Keep goal to the goal shown ([#84](https://github.com/spacedock-dev/paseo-plugins/issues/84)) ([1e2deee](https://github.com/spacedock-dev/paseo-plugins/commit/1e2deee755bad44be2b7fe69d745c1b0916fb6ca))
+
 ## [0.1.1](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.0...compass-v0.1.1) (2026-12-15)
 
 
