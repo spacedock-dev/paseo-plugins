@@ -24,7 +24,7 @@ function Follow({ data }: { data: PanelData }) {
   );
 }
 
-function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
+function GoalCard({ data, edit }: { data: Reading; edit?: () => void }) {
   const s = useStyles();
   const [open, setOpen] = useState(data.historyOpen ?? false);
   const { goal, check, blocked } = data.session;
@@ -49,7 +49,7 @@ function GoalCard({ data, edit }: { data: Reading; edit: () => void }) {
     <View style={s.card}>
       <View style={[s.row, { marginBottom: 6, gap: 12, flexWrap: "wrap" }]}>
         <Text style={[s.label, { marginRight: "auto" }]}>Goal</Text>
-        {!locked && <Button label="Edit goal" kind="link" onPress={edit} />}
+        {!locked && !data.session.keep && <Button label="Edit goal" kind="link" onPress={edit} />}
         {!locked && goal.history.length > 0 &&
           <Button label={`Goal history · ${goal.history.length}`} kind="link" expanded={open} onPress={() => setOpen(!open)} />}
       </View>
@@ -72,7 +72,7 @@ function SessionBody({ data }: { data: Reading }) {
   const saved = "text" in goal ? goal.text : "";
   const [local, setDraft] = useState(data.edit?.text);
   const draft = data.actions ? data.edit?.text : local;
-  const edit = data.actions?.edit ?? (() => setDraft(saved));
+  const edit = data.actions ? data.actions.edit : () => setDraft(saved);
   if (draft !== undefined) {
     const conflict = data.edit?.conflict;
     if (data.edit?.changed) return (

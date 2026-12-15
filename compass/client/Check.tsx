@@ -36,12 +36,13 @@ function Headline({ title, level }: { title: string; level?: Level }) {
   );
 }
 
-function CheckButton({ again = true, data }: { again?: boolean; data: Reading }) {
+function CheckButton({ again = true, data, edit }: { again?: boolean; data: Reading; edit?: () => void }) {
   const s = useStyles();
   return <>
     {data.session.goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
     {data.privacyChanged && <Text style={s.why}>Check settings changed. Review What is sent before pressing Check progress again.</Text>}
     <View style={s.actions}>
+      {edit && <Button label="Edit goal" onPress={edit} />}
       {again ? <Button label="Check progress again" icon="RotateCw" onPress={data.actions?.check} /> : <Button label="Check progress" kind="primary" onPress={data.actions?.check} />}
       <View style={[s.row, { gap: 5 }]}>
         <Icon name="Sun" color={s.c.foregroundMuted} size={12} />
@@ -106,7 +107,7 @@ function Steer({ data: { correction, steerRefusal, actions }, suggestion }: { da
   );
 }
 
-type Props = { data: Reading; edit: () => void };
+type Props = { data: Reading; edit?: () => void };
 
 function checkTime(checkedAgo?: string) {
   return checkedAgo ? `Checked ${checkedAgo}` : "Check time unavailable";
@@ -147,13 +148,38 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   );
 }
 
+function boardReview(step: Reading["session"]["step"]) {
+  return step?.sentence.includes("keep the goal on the Compass board") ? step.sentence : undefined;
+}
+
 function Steps({ data, edit }: Props) {
   const s = useStyles();
-  const { step, lines, blocked } = data.session;
+  const { step, lines, blocked, check, keep, keepError, goal } = data.session;
+  // Only replace the fallback wording. The validated offer alone enables Keep.
+  const boardAdvice = boardReview(step);
+  const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
-    {step && !blocked && <Next>
-      <Text style={s.small}>{step.sentence}</Text>
-      {step.control === "goal-editor" && <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View>}
+    {!blocked && (step || keep || keepError) && <Next>
+      {step && !(keep && boardAdvice) &&
+        <Text style={s.small}>{step.sentence}</Text>}
+      {keepError && <Text style={s.why}>
+        {keepError}{!boardAdvice && " Review the messages on the Compass board."}
+      </Text>}
+      {keep && <>
+        <Text style={s.small}>{keep.sentence}</Text>
+        {keep.messages.map(message => <View key={message.fact_id} style={s.rule}>
+          <Text style={s.label}>You said</Text>
+          <Text style={s.body}>{message.text}</Text>
+        </View>)}
+      </>}
+      {(keep || step?.control === "goal-editor") && (retry ? <CheckButton data={data} edit={edit} /> :
+        <View style={s.actions}>
+          <Button label="Edit goal" onPress={edit} />
+          {/* A mounted Pressable releases to its newest handler. A different
+              review must never inherit a gesture already in progress. */}
+          {keep && goal.kind === "saved" && <Button key={JSON.stringify([goal.text, keep])}
+            label="Keep goal" onPress={data.actions?.keep} />}
+        </View>)}
     </Next>}
     {!blocked && lines?.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>
@@ -216,10 +242,14 @@ function Body({ data, edit }: Props) {
 
 export function CheckCard(props: Props) {
   const s = useStyles();
+  const { blocked, keepError, step } = props.data.session;
   return (
     <View style={s.card}>
       <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
       <Body {...props} />
+      {blocked && keepError && <Next>
+        <Text style={s.why}>{keepError} {boardReview(step) ?? "Review the messages on the Compass board."}</Text>
+      </Next>}
     </View>
   );
 }

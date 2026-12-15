@@ -2,7 +2,7 @@ import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorks
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
-import { cancelRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
+import { cancelRpc, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
@@ -26,6 +26,7 @@ type Attempt = Identity & {
   checkedAt: number | null;
   failure?: string;
   press?: boolean;
+  keep?: boolean;
 };
 
 // A watch repeats the last withheld reading even if a later press was
@@ -84,6 +85,9 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const press = useRpc(pressRpc);
   const cancel = useRpc(cancelRpc);
   const save = useRpc(saveRpc);
+  const keep = useRpc(keepRpc);
+  const liveKeep = useRef<(() => void) | undefined>(undefined);
+  const [refusal, setRefusal] = useState<{ scope: string; revision: number; message: string }>();
   const [generation, setGeneration] = useState(0);
   // Fence the old subscription immediately, even before React runs cleanup.
   const stream = useRef(0);
@@ -113,22 +117,30 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   }
 
   function applyEvent(next: PanelEvent) {
-    const previous = current.current;
+    const pendingPress = busy.current;
+    const previous = current.current ?? (pendingPress?.keep ? pendingPress : undefined);
     const incoming = next.state === "panel" ? identity(next) : undefined;
     const same = incoming && previous && incoming.scope === previous.scope;
     if (same && incoming.revision < previous.revision) return;
     // Invalidate retained callbacks before React commits this watch update.
+    liveKeep.current = undefined;
     livePress.current = undefined;
     const revised = !same || previous.revision !== incoming.revision;
     const newJob = incoming?.jobId !== previous?.jobId;
-    const pendingPress = busy.current;
+    const settled = next.state === "panel" && next.panel.drift_view.state !== "unavailable" &&
+      next.panel.drift_view.unsettled === false && next.panel.drift_view.unsettled_count === 0;
     const completed = pendingPress?.press && next.state === "panel" && (newerCheck(next, pendingPress) ||
       (next.stopped && failureKey(next) !== pendingPress.failure));
-    if (revised || newJob || completed) {
+    // A failed poll says nothing about a pending Keep or a previous refusal.
+    // The board can settle the messages without changing the goal revision.
+    const replaced = revised || newJob;
+    if (pendingPress?.keep ? incoming && (replaced || settled) : replaced || completed) {
       busy.current = undefined;
       setPending(false);
     }
-    if (revised || newJob) setPriorFailure(undefined);
+    if (replaced) setPriorFailure(undefined);
+    if (incoming) setRefusal(old => old && (old.scope !== incoming.scope || old.revision !== incoming.revision ||
+      incoming.jobId || settled) ? undefined : old);
     current.current = incoming;
     setEvent(next);
     if (next.state === "panel") setPrivacy(old => {
@@ -136,7 +148,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       return old.binding === next.binding ? old : { ...old, binding: next.binding, changed: true };
     });
     const watched = next.state === "panel" && next.panel.reading_job;
-    setJob(old => !revised && !newJob && old?.already && watched ? { ...watched, already: true } : undefined);
+    setJob(old => !replaced && old?.already && watched ? { ...watched, already: true } : undefined);
     if (revised || (newJob && incoming?.jobId)) setOverride(undefined);
     else if (next.state === "panel") setOverride(old => {
       if (old && newerCheck(next, old.attempt)) return undefined;
@@ -153,7 +165,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     // A poll may change the phase or the next route, not the disclosure of
     // the check already in progress.
     const published = watched ? jobNotice(watched, next.panel.reading_route) : undefined;
-    setNotice(old => revised || newJob ? published : old ?? published);
+    setNotice(old => replaced ? published : old ?? published);
     if (incoming) setEdit(old => {
       if (!old || old.scope !== incoming.scope || !old.reloading) return old;
       return { text: old.text, scope: old.scope, revision: incoming.revision, compare: true };
@@ -204,6 +216,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     const bound = { ...target, binding };
     const { scope, revision } = identity(snapshot);
     const active = job ?? panel.reading_job;
+    const keepError = refusal?.message;
+    const review = !blocked && !active && !edit && !override && !keepError ? session.keep : undefined;
     const issued = { scope, revision, jobId: active?.id, checkedAt: panel.checked_at, failure: failureKey(snapshot) };
     let check = job ? running(job, job.already) : session.check;
     // A policy can arrive by RPC or by watch. Keep saved results and any
@@ -217,6 +231,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     const reload = () => {
       setEdit(edit && conflict && !changed ? { ...edit, reloading: true } : undefined);
       setOverride(undefined);
+      setRefusal(undefined);
       setEvent(undefined);
       refresh();
     };
@@ -229,6 +244,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         if (!answer.job) return stopped(attempt, "Compass is busy with another check.");
         const next = { ...answer.job, notice: answer.state === "running" ? answer.notice ?? answer.job.notice : answer.job.notice };
         current.current = { scope, revision, jobId: next.id };
+        setRefusal(undefined);
         setJob({ ...next, already: answer.state === "in-flight" });
         setNotice(jobNotice(next, panel.reading_route));
         setOverride(undefined);
@@ -247,10 +263,21 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       }
     }
 
+    const goal = panel.session.annotation_goal;
+    const keepGoal = review && goal && !pending ? function submit() {
+      if (liveKeep.current !== submit) return;
+      liveKeep.current = undefined;
+      void once({ ...issued, keep: true }, () => keep({ ...bound, goal, review }).catch(() => undefined), answer => {
+        if (answer?.state === "kept") reload();
+        else setRefusal({ scope, revision, message: answer?.reason || "Compass couldn't confirm your choice." });
+      });
+    } : undefined;
+
+    const displayed = { ...session, keep: review, keepError };
     return {
-      ...data, session: override?.kind === "refused" ? { ...session, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
-        override?.kind === "stopped" ? { ...session, check: override, step: undefined, lines: undefined } :
-        { ...session, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
+      ...data, session: override?.kind === "refused" ? { ...displayed, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
+        override?.kind === "stopped" ? { ...displayed, check: override, step: undefined, lines: undefined } :
+        { ...displayed, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
           check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
       privacyOpen: privacy.open,
@@ -261,7 +288,12 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
           // Closing can acknowledge only the disclosure that was on screen.
           changed: privacy.open && binding === old.binding ? false : old.changed,
         })),
-        edit: () => setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope }),
+        edit: pending ? undefined : () => {
+          if (busy.current) return;
+          liveKeep.current = undefined;
+          setEdit({ text: "text" in session.goal ? session.goal.text : "", revision, scope });
+        },
+        keep: keepGoal,
         change: text => {
           if (!busy.current && !current.current?.jobId) setEdit(old => old && { ...old, text, error: undefined });
         },
@@ -303,7 +335,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const actions = displayed && "session" in displayed ? displayed.actions : undefined;
   useLayoutEffect(() => {
     livePress.current = actions?.check;
-    return () => { livePress.current = undefined; };
+    liveKeep.current = actions?.keep;
+    return () => { livePress.current = undefined; liveKeep.current = undefined; };
   }, [actions]);
   return <>
     <Watch key={generation} target={target} receive={receive} retry={refresh} />

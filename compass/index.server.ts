@@ -1,8 +1,8 @@
 import { nodeSignal, Peer } from "./server/request";
 import type { PluginHandlerContext, PluginServerContext, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
-import { badgesRpc, cancelRpc, correctionRpc, panelRpc, pressRpc, registerRpc, saveRpc, sessionBinding, staleReason, watch } from "./shared/compass";
-import { cancel, corrections, press, save } from "./server/actions";
+import { badgesRpc, cancelRpc, correctionRpc, keepRpc, panelRpc, pressRpc, registerRpc, saveRpc, sessionBinding, staleReason, watch } from "./shared/compass";
+import { cancel, corrections, keep, press, save } from "./server/actions";
 import { badges, resolvePanel, respond, type Context } from "./server/session";
 import { Refusal } from "./server/board";
 
@@ -55,6 +55,7 @@ export default function contribute(server: PluginServerContext) {
     const fresh = await read(input, host, stop);
     return fresh.state === "panel" ? { ...fresh, state: "not-running" as const } : answer;
   });
+  server.handle(keepRpc, action(keep));
   server.handle(saveRpc, action(save));
   server.handle(correctionRpc, action(compose));
   server.handle(registerRpc, action(register));

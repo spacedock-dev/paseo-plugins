@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import {
-  cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc, sessionBinding,
+  cancelRpc, correction, correctionRpc, job, keepRpc, notice, pressRpc, registerRpc, retryBlocked, revision, saveRpc, sessionBinding,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
 import { resolveCancel, type resolvePanel, type Context } from "./session";
@@ -19,6 +20,7 @@ export async function press(input: Input, { result, board, key }: Current): Prom
   if (!result.panel.annotate || result.panel.annotate_unreadable || session.annotation_goal_unreadable ||
       !route || (route.provider !== "claude" && route.provider !== "codex") ||
       (route.provider === "claude" && !route.model)) throw new Refusal("unavailable");
+  if (session.reading_eligibility?.ok === false || retryBlocked(result.panel)) throw new Refusal("changed");
   if (input.adopt && !draft) throw new Refusal("adoption-refused");
   if (!input.adopt && !session.annotation_goal) throw new Refusal("failed");
 
@@ -65,6 +67,21 @@ export async function cancel(input: RpcInput<typeof cancelRpc>, context: Context
     return { state: "not-running" };
   }
   throw new Refusal(status === 403 ? "forbidden" : "failed");
+}
+
+export async function keep(input: RpcInput<typeof keepRpc>, { board, result }: Current): Promise<RpcOutput<typeof keepRpc>> {
+  if (input.goal !== result.panel.session.annotation_goal || !isDeepStrictEqual(input.review, result.panel.keep_goal)) {
+    throw new Refusal("changed");
+  }
+  // Only the original five fields cross to Compass. Never replace the reader's
+  // target with one obtained during the fresh read.
+  const { status, body } = await board.post("/api/annotate", input.review.request);
+  const answer = object(body);
+  if (status === 200 && answer.ok === true && answer.outcome === "stored" && answer.persisted === true) {
+    return { state: "kept" };
+  }
+  const { message } = object(answer.reason);
+  return { state: "keep-refused", reason: typeof message === "string" && message.trim() ? message : undefined };
 }
 
 export async function save(input: RpcInput<typeof saveRpc>, { board, key, result }: Current): Promise<RpcOutput<typeof saveRpc>> {

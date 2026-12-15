@@ -80,6 +80,15 @@ const citation = z.object({
   subject: text, result: text, entry_id: text, uuid: text.nullable(), line: count, ordinal: revision,
 }).partial();
 
+const words = text.refine(value => !!value.trim());
+const keepGoal = z.strictObject({
+  sentence: words,
+  messages: z.array(z.strictObject({ fact_id: words, at: number.positive(), text: words })).min(1),
+  request: z.strictObject({
+    harness, sid, expected_revision: z.int().positive(), settle_through: number.positive(), paseo_keep: binding,
+  }),
+});
+
 const step = z.object({ sentence: text, control: text.nullable() });
 export const panel = z.object({
   selection: z.object({ selected_entries: count }).nullish(),
@@ -97,6 +106,10 @@ export const panel = z.object({
     annotation_goal: text.nullable(), annotation_revision: count, annotation_goal_unreadable: flag.nullable(),
     annotation_reading_withheld_reason: text.nullable(),
   }),
+  // An incomplete optional offer must leave the ordinary board step usable.
+  keep_goal: keepGoal.optional().catch(undefined),
+  no_departure_cited: flag.optional().catch(undefined),
+  start_to_last_activity_seconds: count.catch(null).optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
   annotate: flag, annotate_unreadable: text,
   goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),
@@ -107,6 +120,29 @@ export const panel = z.object({
   reading_reason: text.nullable(), live_monitor: monitor.nullable(),
 });
 export type Panel = z.infer<typeof panel>;
+
+// Check the whole review at display time and again before a write. Equal
+// times are legitimate, so the last timestamp alone cannot identify the set.
+export function keepReview({ keep_goal: offer, session: s, drift_view: d, annotate,
+  annotate_unreadable, reading_job }: Panel) {
+  if (!offer || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable !== false ||
+      !s.annotation_goal?.trim() || d.state === "unavailable" || !d.unsettled) return;
+  const { request, messages } = offer;
+  if (request.harness !== s.harness || request.sid !== s.sid || request.expected_revision !== s.annotation_revision ||
+      request.expected_revision !== d.revision || messages.length !== d.unsettled_count ||
+      request.settle_through !== messages.at(-1)?.at) return;
+  if (new Set(messages.map(m => m.fact_id)).size !== messages.length ||
+      messages.some((m, i) => i > 0 && m.at < messages[i - 1].at)) return;
+  return offer;
+}
+
+// Other steps (including stale work) can explicitly request a check even
+// with open messages. A second action beside Edit needs positive evidence.
+export function retryBlocked({ next_step, drift_view: d, session: s }: Panel) {
+  return next_step?.control === "goal-editor" && (s.reading_eligibility?.ok !== true ||
+    !s.annotation_goal?.trim() || d.unsettled !== false || d.unsettled_count !== 0 ||
+    d.analysis?.reasons.includes("later-direction") !== false);
+}
 
 // Check the same evidence on the panel and just before a Steer back write.
 // Later entries alone do not invalidate a stored check.
@@ -129,7 +165,7 @@ export const failure = z.object({
     "home-missing", "no-board", "update-compass", "update-plugin", "starting", "unsupported-provider",
     "not-found", "ambiguous", "invalid-request", "forbidden", "unavailable", "changed",
     "model-calls-paused", "daily-cap", "run-disabled", "store-unavailable", "revision-changed",
-    "adoption-refused", "save-refused", "failed", "cancelled", "retry",
+    "adoption-refused", "save-refused", "keep-refused", "failed", "cancelled", "retry",
     "nothing", "too-long", "out-of-date", "correction-refused", "registration-refused",
   ]),
   revision: revision.optional(), reason: z.string().optional(),
@@ -162,6 +198,10 @@ export const cancelRpc = defineRpc({
   output: z.union([failure, z.object({ state: z.literal("cancelling") }),
     z.object({ state: z.literal("not-running"), panel: panel.optional(), binding: binding.optional(), port: z.int().optional() }),
   ]),
+});
+export const keepRpc = defineRpc({
+  name: "keep", input: bound.extend({ goal: words, review: keepGoal }),
+  output: z.union([failure, z.object({ state: z.literal("kept") })]),
 });
 export const saveRpc = defineRpc({
   name: "save", input: bound.extend({ revision, expected_resume_id: sid.nullish(), goal: z.string().refine(s => Array.from(s).length <= 1000) }),

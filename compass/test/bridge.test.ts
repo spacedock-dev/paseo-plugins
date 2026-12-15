@@ -1180,3 +1180,189 @@ it("The reader receives the board's unavailable view without losing its state", 
   read = { ...examples[1], body: { ...claude, drift_view: { ...claude.drift_view, state: "unavailable" } } };
   expect(await call()).toMatchObject({ state: "panel", panel: { drift_view: { state: "unavailable" } } });
 });
+
+it("The reader receives the explicit no departure signal and cannot retry past a new direction or eligibility block", async () => {
+  read = { status: 200, body: { ...examples[12].body, no_departure_cited: true } };
+  const { panel, binding } = await call();
+  expect(panel).toMatchObject({ no_departure_cited: true });
+  const input = { ...target, binding, revision: 1 };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  read = { status: 200, body: { ...idle.body, session: { ...claude.session,
+    reading_eligibility: { ...claude.session.reading_eligibility, ok: false } } } };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader gets a zero quiet span separately and no duration for an invalid span", async () => {
+  read = idle;
+  expect((await call()).panel).not.toHaveProperty("start_to_last_activity_seconds");
+  for (const seconds of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    read = { status: 200, body: { ...idle.body, running_for_seconds: null, start_to_last_activity_seconds: seconds } };
+    const { panel } = await call();
+    expect(panel).toMatchObject({ running_for_seconds: null });
+    expect(panel).toHaveProperty("start_to_last_activity_seconds", seconds === 0 ? 0 : null);
+  }
+});
+
+// The four identical keep_goal offers from spacedock-dev/compass 7258579a7.
+// Keep the older pinned replies intact for coverage without the extension.
+const offer = JSON.parse(readFileSync(new URL("./fixtures/keep-goal.json", import.meta.url), "utf8"));
+const withKeep = { status: 200, body: { ...examples[12].body, keep_goal: offer } };
+
+async function displayedKeep() {
+  read = withKeep;
+  const { binding, panel: displayed } = await call();
+  expect(displayed).toMatchObject({ keep_goal: offer });
+  const panel = structuredClone(withKeep.body);
+  read = { status: 200, body: panel };
+  const input = { ...target, binding, goal: panel.session.annotation_goal, review: structuredClone(panel.keep_goal) };
+  action = { status: 200, body: { ok: true, outcome: "stored", persisted: true } };
+  return { input, panel };
+}
+
+it("The reader keeps exactly the displayed goal and messages on the verified connection", async () => {
+  const { input } = await displayedKeep();
+  fake.requests.length = 0;
+  expect(await call("keep", input)).toEqual({ state: "kept" });
+  expect(fake.requests.map(r => r.path)).toEqual(["/api/health", examples[12].path, "/api/health", "/api/annotate"]);
+  expect(new Set(fake.requests.map(r => r.socket)).size).toBe(1);
+  expect(posts()).toEqual([["/api/annotate", input.review.request]]);
+});
+
+it("The reader cannot keep a changed review, even a new message at the same time", async () => {
+  const { input, panel } = await displayedKeep();
+  const { request, messages: [first] } = panel.keep_goal;
+  for (const change of [
+    { sentence: "Changed advice." },
+    { messages: [{ ...first, text: "Changed" }] },
+    { messages: [{ ...first, fact_id: "another" }] },
+    { messages: [{ ...first, at: first.at + 1 }], request: { ...request, settle_through: first.at + 1 } },
+    { request: { ...request, paseo_keep: "1".repeat(64) } },
+  ]) {
+    read = { status: 200, body: { ...panel, keep_goal: { ...panel.keep_goal, ...change } } };
+    expect(await call("keep", input)).toEqual({ state: "changed" });
+  }
+  panel.keep_goal.messages.push({ ...first, fact_id: "tied" });
+  panel.drift_view.unsettled_count = 2;
+  read = { status: 200, body: panel };
+  expect(await call("keep", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader cannot keep after a different goal, revision, board, missing offer or running job", async () => {
+  const { input, panel } = await displayedKeep();
+  for (const change of [
+    { session: { ...panel.session, annotation_goal: "New words" } },
+    { session: { ...panel.session, annotation_revision: 2 } },
+    { session: { ...panel.session, annotation_goal: null }, draft: codex.draft },
+    { annotate: false }, { annotate_unreadable: "offline" },
+    { session: { ...panel.session, annotation_goal_unreadable: true } },
+    { session: { ...panel.session, annotation_goal_unreadable: null } },
+    { drift_view: { ...panel.drift_view, state: "unavailable" } },
+    { keep_goal: undefined }, { reading_job: job },
+  ]) {
+    read = { status: 200, body: { ...panel, ...change } };
+    expect(await call("keep", input)).toEqual({ state: "changed" });
+  }
+  read = withKeep;
+  health = { ...health, body: { ...health.body as object, pid: 99 } };
+  expect(await call("keep", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader cannot mix Keep goal with edits or skip any part of the review", async () => {
+  const { input } = await displayedKeep();
+  const { request } = input.review;
+  await expect(call("keep", { ...input, goal: " " })).rejects.toThrow();
+  for (const change of [{ messages: [] }, { cut: true }, { request: { ...request, goal: "edit" } },
+    { request: { ...request, expected_revision: 1.5 } }, { request: { ...request, expected_revision: 0 } },
+    { request: { ...request, settle_through: 0 } },
+    { request: { ...request, paseo_keep: undefined } }, { request: { ...request, expected_revision: undefined } }]) {
+    await expect(call("keep", { ...input, review: { ...input.review, ...change } })).rejects.toThrow();
+  }
+  expect(posts()).toEqual([]);
+});
+
+it("The reader gets the board's Keep refusal message and never mistakes a partial answer for success", async () => {
+  const { input } = await displayedKeep();
+  const reason = { message: "Read the new message first." };
+  for (const [status, change] of [[200, { outcome: "refused" }], [200, { outcome: "unchanged" }],
+    [200, { persisted: false }], [200, { ok: false }], [400, {}]] as const) {
+    action = { status, body: Object.assign({ ok: true, outcome: "stored", persisted: true, reason }, change) };
+    expect(await call("keep", input)).toEqual({ state: "keep-refused", reason: reason.message });
+  }
+  expect(posts()).toHaveLength(5);
+});
+
+it("The reader cannot keep when the connection closes after review", async () => {
+  const { input } = await displayedKeep();
+  read.close = true;
+  expect(await call("keep", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader keeps the ordinary board step when the daemon cannot verify the complete Keep offer", async () => {
+  const { input, panel } = await displayedKeep();
+  for (const change of [
+    { keep_goal: { ...panel.keep_goal, sentence: "" } },
+    { keep_goal: { ...panel.keep_goal, cut: true } },
+    { drift_view: { ...panel.drift_view, unsettled_count: 2 } },
+    { keep_goal: { ...panel.keep_goal, request: { ...input.review.request, goal: "extra" } } },
+  ]) {
+    read = { status: 200, body: { ...panel, ...change } };
+    const result = await call();
+    expect(result.panel).toMatchObject({ next_step: panel.next_step });
+    expect(result.panel).not.toHaveProperty("keep_goal");
+    expect(await call("keep", input)).toEqual({ state: "changed" });
+  }
+  expect(posts()).toEqual([]);
+});
+
+it.each([null, "true"])("The reader still gets the session when the optional explanation flag is %j", async flag => {
+  read = { status: 200, body: { ...examples[12].body, no_departure_cited: flag } };
+  const result = await call();
+  expect(result.state).toBe("panel");
+  expect(result.panel).not.toHaveProperty("no_departure_cited", flag);
+});
+
+it("The reader spends no check when a fresh read cannot confirm a saved retry beside Edit", async () => {
+  const p = structuredClone(examples[12].body);
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0 });
+  p.drift_view.analysis.reasons = ["line-not-shown-by-a-check"];
+  p.next_step = { control: "goal-editor", sentence: "Edit your goal." };
+  read = { status: 200, body: p };
+  const input = await bound();
+  for (const change of [
+    { session: { ...p.session, reading_eligibility: null } },
+    { session: { ...p.session, annotation_goal: " " } },
+    { drift_view: { ...p.drift_view, unsettled: undefined } },
+    { drift_view: { ...p.drift_view, unsettled_count: undefined } },
+    { drift_view: { ...p.drift_view, analysis: null } },
+    { drift_view: { ...p.drift_view, unsettled: undefined, unsettled_count: undefined, analysis: undefined } },
+  ]) {
+    read = { status: 200, body: { ...p, ...change } };
+    expect(await call("press", input)).toEqual({ state: "changed" });
+  }
+  expect(posts()).toEqual([]);
+  read = { status: 200, body: p };
+  expect(await call("press", input)).toMatchObject({ state: "running" });
+  expect(posts()).toHaveLength(1);
+});
+
+it("The reader can still check stale work when the board offers Check progress despite a later message", async () => {
+  const p = structuredClone(examples[12].body);
+  p.next_step = examples[11].body.next_step;
+  p.drift_view.stale = { kind: "work", before: p.checked_at };
+  read = { status: 200, body: p };
+  const input = await bound();
+  expect(await call("press", input)).toMatchObject({ state: "running" });
+  expect(posts()).toHaveLength(1);
+});
+
+it("The reader receives no blank or non-text Keep refusal reason", async () => {
+  const { input } = await displayedKeep();
+  for (const message of ["  ", 42]) {
+    action = { status: 200, body: { ok: false, outcome: "refused", reason: { message } } };
+    expect(await call("keep", input)).toEqual({ state: "keep-refused", reason: undefined });
+  }
+});

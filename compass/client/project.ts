@@ -1,4 +1,4 @@
-import { staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -136,7 +136,10 @@ function answer({ panel: p, stopped }: Snapshot): Check {
       return { ...result, answer: "absence", word: "Too early to tell" };
     }
     if (!codex || d.lines?.some(line => line.state === "cant-tell")) {
-      return { ...result, answer: "absence", word: "Can't tell" };
+      const uncited = p.no_departure_cited === true && !codex && d.failed_check === false && d.analysis?.withheld === true;
+      return { ...result, answer: "absence", word: "Can't tell",
+        why: uncited ? ["The check cited no departure.", why].filter(Boolean).join(" ") : why,
+        retryBesideEdit: !retryBlocked(p) };
     }
   }
   return { ...result, answer: "stored", level, departures: findings, estimate: !!estimate };
@@ -145,9 +148,10 @@ function answer({ panel: p, stopped }: Snapshot): Check {
 export function project(snapshot: Snapshot, target: Target, title: string): PanelData {
   const { panel: p, port } = snapshot;
   const { session: s, drift_view: d, reading_route: route, reading_reason: policy } = p;
+  const ended = s.ended_at != null || s.state === "ended";
   const follow = {
     title, provider: s.harness,
-    state: s.ended_at != null || s.state === "ended" ? "Ended" : s.state === "needs_input" ? "Waiting on you" :
+    state: ended ? "Ended" : s.state === "needs_input" ? "Waiting on you" :
       s.state === "working" ? "Working" : s.state === "idle" ? "Quiet" : undefined,
   } as const;
   if (!p.annotate || p.annotate_unreadable || s.annotation_goal_unreadable || d.state === "unavailable") {
@@ -167,6 +171,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,
     board: { port }, goal: goal(p), check, blocked, liveOn: d.live_on, step,
+    keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
       return next && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
@@ -177,6 +182,8 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       destination: route?.words_destination || route?.destination || route?.vendor || "", disclosure: route?.disclosure || "" },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
+    startToLastActivity: p.running_for_seconds == null && !ended && p.start_to_last_activity_seconds != null
+      ? duration(p.start_to_last_activity_seconds) : undefined,
     runningFor: duration(p.running_for_seconds), files: { count: p.files_changed ?? "Unavailable" },
   } };
 }

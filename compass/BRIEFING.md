@@ -66,6 +66,10 @@ panel distinguishes “Too early to tell”, “Can't tell” and “Goal too va
 to check”. If a check fails after the goal or work changes, the panel
 shows the reason alongside “Out of date”.
 
+If you sent more messages after saving your goal, read them in the panel.
+Choose Edit goal if they change what you want. Otherwise choose Keep goal.
+If Compass cannot show every message in full, review them on the board.
+
 When a check shows a departure, Steer back can suggest a message. Choose
 Copy or Put in composer. The draft goes into that agent's composer on
 this device, even if a file covers the conversation. On a wide screen
@@ -146,7 +150,7 @@ session facts, technical details and what a check sends. They share
 
 [`index.server.ts`](index.server.ts) registers the [shared calls](shared/compass.ts).
 Startup makes no connection. A paired Paseo app can ask the daemon to read
-a session or request an action.
+a session, including the full messages for Keep goal, or request an action.
 
 ### Current board connection
 
@@ -212,6 +216,34 @@ examples and the harness.
 In the examples, you can edit a goal locally, cancel the edit, open goal
 history and expand both disclosures. Save, check, copy and composer actions
 are disabled. Paseo handles closing Explorer on phones.
+
+### Owner decisions, 2026-12-14
+
+Keep "Can't tell". Only the board can say that a check above low
+cited no departure. Show "The check cited no departure." only when the
+board sends `no_departure_cited: true` for a withheld Claude Code level
+and reports no failed check. Check progress again beside Edit goal lets
+you retry without editing. The panel and daemon both check that the
+saved goal has words, the check is eligible and no later direction needs
+your answer. A pause still blocks the check.
+
+For a quiet session with no recorded end, show "Start to last recorded
+activity" when the board supplies that span, including zero. It ends at
+the session's own last activity, even if a child is still working. Without
+trustworthy times the tile says "Unavailable".
+
+Offer Keep goal beside Edit goal only for a saved goal and the full set
+of messages the board asks you to review. Two messages can have the same
+time. If the goal, revision or review changes while you press Keep goal,
+release the button and review the new words before pressing again.
+The daemon compares every message ID, time and word with a fresh
+read on the same connection. It also checks the goal, its revision and
+the board's entire request before posting the original request once.
+Keep leaves the goal and revision alone. It starts no check. A refusal
+or a lost reply sends you back to the board to review the messages.
+A pause or a missed update leaves that advice in place. It clears when
+the board settles the messages, a new check starts, the goal or session
+changes, or you reload.
 
 ## 5. Open decisions
 

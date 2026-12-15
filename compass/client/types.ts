@@ -1,3 +1,5 @@
+import type { Panel } from "../shared/compass";
+
 // Presentation projection of the single-session and stored-only batch replies.
 
 export type Level = "On track" | "Slightly off course" | "Off course" | "Way off course";
@@ -35,7 +37,7 @@ export type Result = {
   entriesRead?: readonly number[];
   capacity?: { promptKB: number; maximumKB: number };
 } & (
-  | { answer: "absence"; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
+  | { answer: "absence"; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
   | { answer: "stored"; level?: Level; departures: Departure[]; steer?: string }
 );
 export type Check =
@@ -54,6 +56,8 @@ export type Session = {
   selected?: number;
   checksLeft?: number;
   step?: { sentence: string; control: string | null };
+  keep?: Panel["keep_goal"];
+  keepError?: string;
   lines?: { clause: string; sentence: string }[];
   board: { port: number };
   goal: Goal;
@@ -63,6 +67,7 @@ export type Session = {
   blocked?: Problem;
   liveOn?: boolean;
   runningFor: string;
+  startToLastActivity?: string;
   files: { count: number | string; additions?: number; deletions?: number };
   activity?: {
     note?: string;
@@ -79,9 +84,10 @@ export type PanelData = Follow & (
         put?: () => void;
         copy?: () => void;
         togglePrivacy?: () => void;
-        edit: () => void;
+        edit?: () => void;
         change: (text: string) => void;
         discard: () => void;
+        keep?: () => void;
         save?: () => void;
         check?: () => void;
         cancel?: () => void;

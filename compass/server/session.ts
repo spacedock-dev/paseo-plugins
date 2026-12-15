@@ -2,7 +2,7 @@ import { nodeSignal, PeerChanged, type Peer } from "./request";
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { badge, badgesRpc, harness, panel, panelRpc, sessionBinding, sid, type Failure } from "../shared/compass";
+import { badge, badgesRpc, harness, keepReview, panel, panelRpc, sessionBinding, sid, type Failure } from "../shared/compass";
 import { active, discover, object, Refusal, required } from "./board";
 
 type Who = RpcInput<typeof panelRpc>;
@@ -85,6 +85,7 @@ export async function resolvePanel(who: Who, context: Context) {
   const body = await board.get("/api/paseo/session?" + new URLSearchParams(pair));
   active(signal);
   const data = required(panel, body);
+  if (!keepReview(data)) delete data.keep_goal;
   const { session, reading_route: route, draft } = data;
   const native = pair.sid.toLowerCase();
   const key = session.sid.toLowerCase();
