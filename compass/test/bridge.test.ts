@@ -914,7 +914,7 @@ it("The reader can still start a check when only the first-check notice is no lo
   expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
 });
 
-it.each(["", undefined])("The reader cannot start a check with a fresh binding when the disclosure is %j", async disclosure => {
+it.each(["", undefined, "   ", " \t\n "])("The reader cannot start a check with a fresh binding when the disclosure is %j", async disclosure => {
   read = { status: 200, body: { ...idle.body, reading_route: { ...claude.reading_route, disclosure } } };
   const result = await call("press", await bound());
   expect(posts()).toHaveLength(0);

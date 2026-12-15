@@ -79,9 +79,13 @@ function departures({ drift_view: drift, citations }: Panel) {
 
 type Job = NonNullable<Panel["reading_job"]>;
 
+function nonblank(value?: string) {
+  return value?.trim() ? value : "";
+}
+
 // A vendor can serve several destinations. Use only the names bound to the press.
 function routeDestination(route: Panel["reading_route"]) {
-  return route?.words_destination || route?.destination || "";
+  return nonblank(route?.words_destination) || nonblank(route?.destination);
 }
 
 export function jobNotice(job: Job, route: Panel["reading_route"]) {
@@ -89,8 +93,10 @@ export function jobNotice(job: Job, route: Panel["reading_route"]) {
   const { destination, provider = job.provider } = job.notice;
   const vendor = destination === "api.anthropic.com" ? "Anthropic" : destination === "api.openai.com" ? "OpenAI" : destination;
   const matches = (value?: string) => value === destination || value === vendor;
-  if (route?.disclosure && provider === route.provider && (!job.provider || job.provider === provider) &&
-      destination && matches(routeDestination(route)) && (!route.destination || matches(route.destination))) return route.disclosure;
+  if (route?.disclosure?.trim() && provider === route.provider && (!job.provider || job.provider === provider) &&
+      destination && matches(routeDestination(route)) && (!route.destination?.trim() || matches(route.destination))) {
+    return route.disclosure;
+  }
   return destination ? "This check sends data to " + destination + "." : undefined;
 }
 
@@ -162,9 +168,10 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     return { ...follow, problem: problem("goal") };
   }
   const check = answer(snapshot);
+  const disclosure = nonblank(route?.disclosure);
   const blocked = policyProblem(policy) ?? (
     !s.annotation_goal && !p.draft ? undefined :
-    !route?.disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
+    !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
       next: eligibilityStep(s.reading_eligibility.reason) ?? "Check the session on the Compass board." } : undefined);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
@@ -183,7 +190,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
         [{ clause: line.clause || "Goal", sentence: next.sentence }] : [];
     }),
     route: { model: route?.model || "Unavailable", signIn: route?.label || route?.provider || undefined,
-      destination: routeDestination(route), disclosure: route?.disclosure || "" },
+      destination: routeDestination(route), disclosure },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
     startToLastActivity: p.running_for_seconds == null && !ended && p.start_to_last_activity_seconds != null

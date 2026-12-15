@@ -537,6 +537,24 @@ it("The reader sees the board's step for an empty goal, a clipped draft and unav
   expect(text()).not.toContain("Review the queue");
 });
 
+it("The reader cannot start a check or open What is sent when the disclosure is only whitespace", () => {
+  render();
+  const p = ready();
+  p.reading_route!.disclosure = " \t\n ";
+  emit(p);
+  expect(text()).toContain("No check model is available.");
+  expect(text()).not.toMatch(/Check progress|What is sent/);
+});
+
+it("The reader sees the running check's destination when the disclosure is only whitespace", () => {
+  render();
+  const p = sample();
+  p.reading_route!.disclosure = "   ";
+  emit(p);
+  expect(text()).toContain("This check sends data to api.anthropic.com.");
+  expect(text()).not.toContain("What is sent");
+});
+
 it("The reader sees why a check failed and never gets a spend button for an unavailable route", async () => {
   render();
   const p = ready();
@@ -1000,11 +1018,39 @@ it("The reader gets no spend control without a Claude model or eligibility and n
   expect(text()).not.toContain("Settle the direction");
 });
 
-it("The reader sees no vendor named as the destination when Compass cannot name one", async () => {
+const missingNames = ["", undefined, " \t\n "];
+
+it.each(missingNames)("The reader sees the route destination when the words destination is %j", words_destination => {
+  render();
+  const p = ready();
+  p.reading_route = { ...p.reading_route!, words_destination, destination: "Amazon Bedrock", vendor: "Anthropic" };
+  emit(p);
+  expect(text()).toContain("A progress check sends your goal and session activity to Amazon Bedrock.");
+});
+
+it.each(missingNames)("The reader sees the matching running disclosure when the words destination is %j", words_destination => {
+  render();
+  const p = sample();
+  const disclosure = "This check shares only the goal and messages.";
+  p.reading_route = { ...p.reading_route!, words_destination, destination: "api.anthropic.com", vendor: "Other", disclosure };
+  emit(p);
+  expect(text()).toContain(disclosure);
+  expect(text()).not.toContain("This check sends data to api.anthropic.com.");
+});
+
+it("The reader sees the running disclosure when the words destination matches and the other name is blank", () => {
+  render();
+  const p = sample();
+  p.reading_route!.destination = "   ";
+  emit(p);
+  expect(text()).toContain(p.reading_route!.disclosure);
+});
+
+it.each(missingNames)("The reader sees no vendor named as the destination when both names are %j", async name => {
   render();
   const p = ready();
   const disclosure = "Compass cannot name where your settings send your goal and messages.";
-  p.reading_route = { ...p.reading_route!, words_destination: "", destination: "", vendor: "Anthropic", disclosure };
+  p.reading_route = { ...p.reading_route!, words_destination: name, destination: name, vendor: "Anthropic", disclosure };
   emit(p);
   expect(text()).toContain("A progress check sends your goal and session activity to the selected AI provider.");
   await press("What is sent");
@@ -1012,10 +1058,10 @@ it("The reader sees no vendor named as the destination when Compass cannot name 
   expect(text()).not.toContain("activity to Anthropic");
 });
 
-it("The reader sees the running check's own destination when only the vendor matches", () => {
+it.each(missingNames)("The reader sees the running check's own destination when only the vendor matches and both names are %j", name => {
   render();
   const p = sample();
-  p.reading_route = { ...p.reading_route!, words_destination: "", destination: "", vendor: "Anthropic",
+  p.reading_route = { ...p.reading_route!, words_destination: name, destination: name, vendor: "Anthropic",
     disclosure: "Compass cannot name the next destination." };
   emit(p);
   expect(text()).toContain("This check sends data to api.anthropic.com.");
