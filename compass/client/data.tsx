@@ -268,7 +268,10 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         discard: () => { if (!busy.current) setEdit(undefined); },
         refresh: reload,
         save: pending || active || !edit || changed || conflict ? undefined : () => once(issued,
-          () => save({ ...bound, revision: edit.revision, goal: edit.text }), result => {
+          () => save({
+            ...bound, revision: edit.revision, goal: edit.text,
+            ...(panel.session.harness === "claude" && { expected_resume_id: panel.session.resume_id }),
+          }), result => {
             if (result.state === "saved") {
               current.current = { scope, revision: result.revision, jobId: undefined };
               reload();
@@ -276,6 +279,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
               if (result.revision != null) current.current = { ...issued, revision: result.revision };
               setEdit({ ...edit, conflict: true });
               refresh();
+            } else if (result.state === "save-refused" && result.reason) {
+              setEdit({ ...edit, error: result.reason });
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
         check: pending || active || blocked ? undefined : () => once({ ...issued, press: true },

@@ -190,6 +190,21 @@ it("The reader keeps the running check's notice when CI reading changes", async 
   expect(text()).not.toContain(panel.reading_route!.disclosure);
 });
 
+it("The reader keeps the edit and sees the board's next step when the transcript cannot be matched", async () => {
+  await open("claude", false, false);
+  const message = "Compass cannot match this goal to one Claude Code session. Keep a copy of your goal outside Compass.";
+  const fallback = fake.answer;
+  fake.answer = path => path === "/api/annotate"
+    ? { status: 200, body: { ok: true, persisted: false, outcome: "refused", revision: null,
+      reason: { code: "unmatchable_session", message } } } : fallback(path);
+  await press("Edit goal");
+  const editor = () => view.root.findByProps({ multiline: true }).props;
+  act(() => editor().onChangeText("Keep this goal"));
+  await press("Save goal");
+  expect(text()).toContain(message);
+  expect(editor().value).toBe("Keep this goal");
+});
+
 it.each(["before", "after"])("The reader can save an edit %s a watch reports a CI reading change", async when => {
   await open("claude", false, false);
   const fallback = fake.answer;

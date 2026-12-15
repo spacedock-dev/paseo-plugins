@@ -293,6 +293,29 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     expect(posts()).toEqual([]);
     expect(result).toEqual({ state: "save-refused" });
   });
+it("The reader sends transcript proof for Claude Code alone on first save, even when Codex has a resume ID", async () => {
+  action = { status: 200, body: { ok: true, persisted: true, outcome: "stored", saved_revision: 1 } };
+  for (const panel of [claude, codex]) {
+    const session = { ...panel.session, annotation_goal: null, annotation_revision: null,
+      resume_id: panel.session.resume_id ?? panel.session.sid };
+    agents = [agent(session.harness, session.resume_id)];
+    read = { status: 200, body: { ...panel, session, reading_job: null } };
+    expect((await call("save", { ...await bound(), revision: 0, goal: "First" })).state).toBe("saved");
+  }
+  expect(posts()).toEqual([
+    ["/api/annotate", { harness: "claude", sid: claude.session.sid, goal: "First", expected_revision: 0,
+      expected_resume_id: claude.session.resume_id }],
+    ["/api/annotate", { harness: "codex", sid: codex.session.sid, goal: "First", expected_revision: 0 }],
+  ]);
+});
+it("The reader cannot save to a replacement transcript under the same short Claude Code ID", async () => {
+  agents = [agent("claude", claude.session.sid)];
+  read = idle;
+  const input = { ...await bound(), goal: "My edit", expected_resume_id: claude.session.resume_id };
+  read = { status: 200, body: { ...idle.body, session: { ...claude.session, resume_id: claude.session.sid + "-other" } } };
+  expect(await call("save", input)).toMatchObject({ state: "save-refused" });
+  expect(posts()).toEqual([]);
+});
 it.each([
   ["stored", true, 2, 2, "saved"], ["unchanged", true, 1, 1, "saved"],
   ["refused", false, null, 2, "revision-changed"], ["unreadable", false, null, 1, "save-refused"],
@@ -305,7 +328,8 @@ it.each([
   expect(result.state).toBe(state);
   if (state === "saved") expect(result.revision).toBe(saved_revision);
   if (state === "revision-changed") expect(result.revision).toBe(2);
-  expect(posts()).toEqual([["/api/annotate", { harness: "claude", sid: "4a1c9e7d", goal: "編輯", expected_revision: 1 }]]);
+  expect(posts()).toEqual([["/api/annotate", { harness: "claude", sid: "4a1c9e7d", goal: "編輯",
+    expected_revision: 1, expected_resume_id: claude.session.resume_id }]]);
 });
 it("The reader registers the actual Claude words for either copy or insertion", async () => {
   const { binding } = await bound();

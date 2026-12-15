@@ -413,7 +413,7 @@ it("The reader keeps edited words across a concurrent save and reloads before sa
   typeGoal("Second edit");
   invoke.mockResolvedValueOnce({ state: "revision-changed", revision: 3 });
   await press("Save goal");
-  expect(invoke).toHaveBeenCalledWith("save", { ...target, binding, revision: 2, goal: "Second edit" });
+  expect(invoke).toHaveBeenCalledWith("save", { ...target, binding, revision: 2, goal: "Second edit", expected_resume_id: p.session.resume_id });
   expect(text()).toContain("Your edit is still here.");
   expect(view.root.findAllByProps({ accessibilityLabel: "Save goal" })).toHaveLength(0);
   p.session.annotation_revision = 3;
@@ -424,7 +424,7 @@ it("The reader keeps edited words across a concurrent save and reloads before sa
   expect(input().value).toBe("Second edit");
   invoke.mockResolvedValueOnce({ state: "saved", revision: 4 });
   await press("Save goal");
-  expect(invoke).toHaveBeenLastCalledWith("save", { ...target, binding, revision: 3, goal: "Second edit" });
+  expect(invoke).toHaveBeenLastCalledWith("save", { ...target, binding, revision: 3, goal: "Second edit", expected_resume_id: p.session.resume_id });
   expect(text()).toContain("Reading Compass");
   expect(subscriptions).toHaveBeenCalledTimes(5);
   p.session.annotation_revision = 4;
