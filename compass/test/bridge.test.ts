@@ -914,6 +914,13 @@ it("The reader can still start a check when only the first-check notice is no lo
   expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
 });
 
+it.each(["", undefined, "   ", " \t\n "])("The reader cannot start a check with a fresh binding when the disclosure is %j", async disclosure => {
+  read = { status: 200, body: { ...idle.body, reading_route: { ...claude.reading_route, disclosure } } };
+  const result = await call("press", await bound());
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
 it("The reader cannot spend without a goal, a known provider and a Claude model", async () => {
   for (const change of [{ provider: "other" }, { model: null }]) {
     read = { status: 200, body: { ...claude, reading_route: { ...claude.reading_route, ...change } } };
