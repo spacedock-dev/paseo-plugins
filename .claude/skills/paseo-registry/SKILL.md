@@ -24,49 +24,70 @@ node .github/scripts/registry-submit.mjs            # every released plugin
 node .github/scripts/registry-submit.mjs compass    # or name one
 ```
 
-It reports one line per plugin: nothing newer than the pin, already submitted (with the issue),
-not listed, not ready, or the issue it would open. It writes nothing.
+It posts nothing. It fetches Git objects from the public remote into the local repository, and
+creates or moves no ref. It reports one line per plugin:
+
+- **Nothing to submit:** the registry pins this release, or something newer.
+- **Already submitted:** an issue for this release exists in any spelling the registry's intake
+  accepts. If that issue is open, the release is in review. If it was closed and the pin did not
+  move, the review was rejected or closed by hand: read why before doing anything.
+- **Refused**, and why:
+  - another submission or registry pull request for the plugin is still open;
+  - the record is not a Git pin of this repository's folder of the same name;
+  - the GitHub release is missing, a draft or a prerelease, or its tag is not on `main`;
+  - `package.json` at the tag carries another version.
+- **Not listed:** a plugin that was never listed is left alone. The first listing is the owner's
+  decision, with its categories and media chosen by hand.
+- **The issue it would open**, and the exact command to open it.
 
 Only a release **newer than the registry's pin** is ever submitted. The registry also accepts a
 commit from `main` or another reference, so its pin can be ahead of the latest tag, and
 submitting the tag would then ask it to go back. A pin on one of the plugin's release tags
-compares by version. Any other pin compares by history: the release must descend from the pinned
-commit. When the two cannot be compared, the script refuses rather than guessing. It refuses a release whose GitHub
-release is missing, a draft or a prerelease, whose tag is not on `main`, or whose
-`package.json` at the tag carries another version.
+compares by version, and its commit must also be in the release's history. Any other pin
+compares by history alone. When the two cannot be compared, the script refuses rather than
+guessing.
 
-A plugin that was never listed is left alone: the first listing is the owner's decision, with its
-categories and media chosen by hand.
+An open submission for an older release of the same plugin is refused rather than submitted
+beside: two reviews against one record can merge out of order and move the pin back. Ask the
+owner whether to close the superseded issue on getpaseo/plugins, then run step 1 again.
 
 ## 2. Submit it
 
 Submitting opens a **public issue on getpaseo/plugins under the signed-in GitHub account**
 (`gh auth status` names it). Show the person the title and body from step 1 and submit only on
-their yes:
+their yes, naming exactly the release they approved:
 
 ```bash
-node .github/scripts/registry-submit.mjs compass --submit
+node .github/scripts/registry-submit.mjs --submit compass-v0.1.2
 ```
 
-The body is the form's own Markdown, with the categories the listing already has. If the
+`--submit` takes release tags, one per plugin, and submits nothing else. It checks everything in
+step 1 again and refuses if the release to submit is no longer the tag named, for example because
+another release merged in between. Then run step 1 again and ask again.
+
+The title is the plugin's name alone, because the registry saves the issue title as the listing's
+name. The body is the form's own Markdown, with the categories the listing already has. If the
 script refuses to keep the categories (the registry retired one, or the form would change the
 main category), submit through the form by hand instead and say why.
 
-Rerunning is safe: a tag with a submission issue, open or closed, is never submitted twice.
-
 ## 3. Follow it to the listing
 
-Within about half an hour, the registry's intake bot comments on the issue with a review pull
-request. A reviewing agent then inspects the release and, when it passes, merges that pull
-request and says so on the issue. Watch the issue rather than polling the site:
+The intake bot comments on the issue within a minute with a review pull request. If it has not
+after half an hour (its fallback schedule), say so and link the issue. A reviewing agent then
+inspects the release. Measured reviews took from about 20 minutes to about 22 hours, so do not
+wait in the session:
 
-```bash
-gh issue view <n> -R getpaseo/plugins --comments
-```
+1. Report the issue and the review pull request's links.
+2. Schedule or hand back a follow-up to read the outcome:
 
-Report the review pull request's link once it exists, and the outcome once it merges. The
-listing and `paseo plugin update --check` can take up to ten more minutes to see the new pin,
-because the registry is served through a cache. Confirm the pin itself:
+   ```bash
+   gh issue view <n> -R getpaseo/plugins --comments
+   ```
+
+When the review passes, the bot says on the issue that it is reviewed, approved and merged. The
+registry's Publish workflow then has to run, and installs and `paseo plugin update --check` can
+take up to ten more minutes to see the new pin, because the registry is served through a cache.
+Confirm the pin itself:
 
 ```bash
 gh api repos/getpaseo/plugins/contents/plugins/spacedock-dev/<plugin>.json --jq .content \

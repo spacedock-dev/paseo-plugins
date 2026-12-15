@@ -3,13 +3,16 @@ import { test } from "node:test";
 
 import {
   compareVersions,
-  existingSubmissions,
   isCurrent,
   latestTag,
   newerThanPin,
+  parseArgs,
+  parseTag,
   parseVersion,
+  recordMismatch,
   sourceUrl,
   submissionBody,
+  submissionMatch,
 } from "./registry-submit.mjs";
 
 const CATEGORIES = [
@@ -19,8 +22,9 @@ const CATEGORIES = [
   { slug: "extras", label: "Extras" },
 ];
 
-test("parseVersion takes X.Y.Z only", () => {
+test("parseVersion takes X.Y.Z only, without leading zeros", () => {
   assert.deepEqual(parseVersion("0.1.12"), [0, 1, 12]);
+  assert.equal(parseVersion("0.1.02"), null);
   assert.equal(parseVersion("0.2.0-rc.1"), null);
   assert.equal(parseVersion("v0.2.0"), null);
 });
@@ -81,15 +85,6 @@ test("submissionBody refuses to change the main category or drop a retired one",
   assert.throws(() => submissionBody("s", ["workspaces", "gone"], CATEGORIES), /no longer offers categories: gone/);
 });
 
-test("existingSubmissions matches the exact source URL, not a longer one", () => {
-  const source = sourceUrl("compass", "compass-v0.1.2");
-  const issues = [
-    { number: 1, body: `### Source\n\n${source}\n\n### Categories` },
-    { number: 2, body: `### Source\n\n${source}0\n` },
-    { number: 3, body: "### Source\n\nhttps://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/other\n" },
-  ];
-  assert.deepEqual(existingSubmissions(issues, source).map((issue) => issue.number), [1]);
-});
 
 // History for the pin tests: old -> mid -> release -> ahead, plus an unrelated side commit.
 const CHAIN = ["old", "mid", "rel", "ahead"];
@@ -132,4 +127,84 @@ test("newerThanPin does not read another plugin's tag as a version", () => {
   const other = newerThanPin(pinned("spacedock-review-v9.0.0", "old"), RELEASE, "compass", isAncestor);
   assert.equal(other.newer, true);
   assert.match(other.reason, /descends from the pinned commit/);
+});
+
+test("newerThanPin does not trust a pinned tag whose commit is not in the release's history", () => {
+  const diverged = newerThanPin(pinned("compass-v0.1.0", "side"), RELEASE, "compass", isAncestor);
+  assert.equal(diverged.newer, false);
+  assert.match(diverged.reason, /not in compass-v0.1.2's history/);
+  const ahead = newerThanPin(pinned("compass-v0.1.0", "ahead"), RELEASE, "compass", isAncestor);
+  assert.equal(ahead.newer, false);
+});
+
+test("recordMismatch accepts only a Git pin of this repository's folder of the same name", () => {
+  const ok = { artifact: { kind: "git", remote: "https://github.com/Spacedock-Dev/paseo-plugins/", pluginPath: "compass" } };
+  assert.equal(recordMismatch(ok, "compass"), null);
+  assert.match(recordMismatch({ artifact: { ...ok.artifact, kind: "npm" } }, "compass"), /npm artifact/);
+  assert.match(recordMismatch({ artifact: { ...ok.artifact, remote: "https://github.com/spacedock-dev/other.git" } }, "compass"), /pins https/);
+  assert.match(recordMismatch({ artifact: { ...ok.artifact, pluginPath: "compass-extra" } }, "compass"), /folder compass-extra/);
+});
+
+// Every spelling below is one that the registry's own intake parser reads as compass at
+// compass-v0.1.2, so each one is the same release already submitted.
+const SAME_RELEASE = [
+  "https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass",
+  "https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass/",
+  "<https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass>",
+  "[Compass](https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass)",
+  "`https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass`",
+  "https://github.com/Spacedock-Dev/paseo-plugins/tree/compass-v0.1.2/compass",
+  "https://github.com/spacedock-dev/paseo-plugins:compass#compass-v0.1.2",
+  "github:spacedock-dev/paseo-plugins:compass#compass-v0.1.2",
+  "https://github.com/spacedock-dev/paseo-plugins.git:compass#compass-v0.1.2",
+  "https://github.com/spacedock-dev/paseo-plugins:compass\nref: compass-v0.1.2.",
+  "https://github.com/spacedock-dev/paseo-plugins/tree/401639f688a9/compass",
+];
+const REAL = { tag: "compass-v0.1.2", version: "0.1.2", commit: "401639f688a990a9e656fb086d6e439e18d6fe62" };
+const issueBody = (source) => `### Source\n\n${source}\n\n### Categories\n\n- [x] Workspaces\n`;
+
+test("submissionMatch finds the same release in every spelling intake accepts", () => {
+  for (const source of SAME_RELEASE) {
+    assert.deepEqual(submissionMatch(issueBody(source), "compass", REAL), { plugin: true, release: true }, source);
+  }
+});
+
+test("submissionMatch tells another release of the plugin from this one", () => {
+  for (const source of [
+    "https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.1/compass",
+    "https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.20/compass",
+    "https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2.1/compass",
+  ]) {
+    assert.deepEqual(submissionMatch(issueBody(source), "compass", REAL), { plugin: true, release: false }, source);
+  }
+});
+
+test("submissionMatch ignores other plugins, other repositories and text outside Source", () => {
+  for (const source of [
+    "https://github.com/spacedock-dev/paseo-plugins/tree/spacedock-review-v0.1.2/spacedock-review",
+    "https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass-extra",
+    "https://github.com/someone/paseo-plugins/tree/compass-v0.1.2/compass",
+  ]) {
+    assert.equal(submissionMatch(issueBody(source), "compass", REAL).plugin, false, source);
+  }
+  const elsewhere = `### Source\n\nhttps://github.com/acme/other\n\n### Notes\n\nLike ${SAME_RELEASE[0]}\n`;
+  assert.equal(submissionMatch(elsewhere, "compass", REAL).plugin, false);
+  assert.equal(submissionMatch(`Please list ${SAME_RELEASE[0]}`, "compass", REAL).release, true);
+});
+
+test("parseArgs refuses unknown options and --submit without approved tags", () => {
+  assert.deepEqual(parseArgs([]), { submit: false, plugins: [] });
+  assert.deepEqual(parseArgs(["compass"]), { submit: false, plugins: ["compass"] });
+  assert.deepEqual(parseArgs(["--submit", "compass-v0.1.2"]), { submit: true, tags: ["compass-v0.1.2"] });
+  assert.match(parseArgs(["--submit"]).error, /needs the release tags/);
+  assert.match(parseArgs(["--submit=false"]).error, /Unknown option --submit=false/);
+  assert.match(parseArgs(["--sumbit", "compass-v0.1.2"]).error, /Unknown option --sumbit/);
+});
+
+test("parseTag names the plugin a release tag belongs to", () => {
+  const plugins = ["compass", "spacedock-review"];
+  assert.deepEqual(parseTag("compass-v0.1.2", plugins), { plugin: "compass", version: "0.1.2" });
+  assert.deepEqual(parseTag("spacedock-review-v0.1.1", plugins), { plugin: "spacedock-review", version: "0.1.1" });
+  assert.equal(parseTag("compass-v0.1.02", plugins), null);
+  assert.equal(parseTag("other-v1.0.0", plugins), null);
 });
