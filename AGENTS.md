@@ -31,3 +31,6 @@ plugin follows its "Adding a plugin" steps, which `.github/scripts/plugins.test.
   `gh pr update-branch <n>` on the next PR and wait for `ci` again.
 - Never edit a version, a plugin's `CHANGELOG.md` or `.release-please-manifest.json` by hand.
   Merging a Release Please PR is a release. Leave it to the owner and never enable auto-merge.
+- After a release, run the `paseo-registry` skill (`.claude/skills/paseo-registry`). The Paseo
+  registry never picks up a Git plugin's release on its own, so each one is submitted to
+  getpaseo/plugins, on the owner's yes, and followed until the listing moves.
