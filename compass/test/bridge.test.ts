@@ -16,6 +16,7 @@ const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.m
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
 const codex = examples[2].body;
+const claudeProof = { expected_resume_id: claude.session.resume_id };
 const claudeCheck = { revision: claude.session.annotation_revision, checked_at: claude.checked_at };
 const codexCheck = { revision: codex.session.annotation_revision ?? 0, checked_at: codex.checked_at };
 const job = claude.reading_job;
@@ -289,24 +290,21 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     const input = await bound();
     read = { status: 200, body: { ...panel, reading_job: job } };
     action = { status: 200, body: { ok: true, persisted: true, outcome: "stored", saved_revision: 2 } };
-    const result = await call("save", { ...input, goal: "Keep the payment API" });
+    const result = await call("save", { ...input, ...claudeProof, goal: "Keep the payment API" });
     expect(posts()).toEqual([]);
     expect(result).toEqual({ state: "save-refused" });
   });
-it("The reader sends transcript proof for Claude Code alone on first save, even when Codex has a resume ID", async () => {
+it.each(["", "bad id", false, 123])("The daemon rejects malformed transcript proof %j before posting", async proof => {
+  read = idle;
+  await expect(call("save", { ...await bound(), goal: "First", revision: 0, expected_resume_id: proof })).rejects.toThrow();
+  expect(posts()).toEqual([]);
+});
+it("The daemon ignores Claude proof on a Codex save", async () => {
+  agents = [agent("codex", codex.session.sid)];
+  read = examples[2];
   action = { status: 200, body: { ok: true, persisted: true, outcome: "stored", saved_revision: 1 } };
-  for (const panel of [claude, codex]) {
-    const session = { ...panel.session, annotation_goal: null, annotation_revision: null,
-      resume_id: panel.session.resume_id ?? panel.session.sid };
-    agents = [agent(session.harness, session.resume_id)];
-    read = { status: 200, body: { ...panel, session, reading_job: null } };
-    expect((await call("save", { ...await bound(), revision: 0, goal: "First" })).state).toBe("saved");
-  }
-  expect(posts()).toEqual([
-    ["/api/annotate", { harness: "claude", sid: claude.session.sid, goal: "First", expected_revision: 0,
-      expected_resume_id: claude.session.resume_id }],
-    ["/api/annotate", { harness: "codex", sid: codex.session.sid, goal: "First", expected_revision: 0 }],
-  ]);
+  expect(await call("save", { ...await bound(), ...claudeProof, revision: 0, goal: "First" })).toEqual({ state: "saved", revision: 1 });
+  expect(posts()).toEqual([["/api/annotate", { harness: "codex", sid: codex.session.sid, goal: "First", expected_revision: 0 }]]);
 });
 it("The reader cannot save to a replacement transcript under the same short Claude Code ID", async () => {
   agents = [agent("claude", claude.session.sid)];
@@ -324,7 +322,7 @@ it.each([
 ] as const)("The reader verifies a %s goal receipt before accepting a save (case %#)", async (outcome, persisted, saved_revision, revision, state) => {
   read = idle;
   action = { status: 200, body: { ok: true, outcome, persisted, saved_revision, revision } };
-  const result = await call("save", { ...await bound(), goal: "編輯" });
+  const result = await call("save", { ...await bound(), ...claudeProof, goal: "編輯" });
   expect(result.state).toBe(state);
   if (state === "saved") expect(result.revision).toBe(saved_revision);
   if (state === "revision-changed") expect(result.revision).toBe(2);
@@ -554,7 +552,7 @@ it("The reader cannot substitute the draft or send an invalid clock", async () =
   for (const utc_offset_minutes of [-961, 961, 1.1]) {
     await expect(call("correction", { ...who, ...clock, utc_offset_minutes })).rejects.toThrow();
   }
-  await expect(call("save", { ...input, goal: "x".repeat(1001) })).rejects.toThrow();
+  await expect(call("save", { ...input, ...claudeProof, goal: "x".repeat(1001) })).rejects.toThrow();
   await expect(call("register", { ...who, text: "x".repeat(9701) })).rejects.toThrow();
   expect(posts()).toHaveLength(0);
 });
@@ -567,7 +565,7 @@ it("The reader never mistakes a refusal for a completed action", async () => {
     action = { status, body: { ok: false } };
     for (const [name, args, fallback] of [
       ["cancel", { ...who, job: job.id }, "failed"],
-      ["save", { ...input, goal: "draft" }, "save-refused"],
+      ["save", { ...input, ...claudeProof, goal: "draft" }, "save-refused"],
       ["correction", { ...who, ...claudeCheck, ...clock }, "correction-refused"],
       ["register", { ...who, ...claudeCheck, text: "change" }, "registration-refused"],
     ] as const) {
@@ -590,7 +588,7 @@ it.each(["save", "register"])("The reader's %s never leaves after the verified s
   fake.requests.length = 0;
   const original = fake.answer;
   fake.answer = path => ({ ...original(path), close: path.includes("/session?") });
-  const args = name === "save" ? { ...who, revision: 1, goal: "edit" } : { ...who, ...codexCheck };
+  const args = name === "save" ? { ...who, ...claudeProof, revision: 1, goal: "edit" } : { ...who, ...codexCheck };
   expect(await call(name, args)).toEqual({ state: "changed" });
   expect(posts()).toHaveLength(0);
   expect(new Set(fake.requests.map(r => r.socket)).size).toBe(1);
@@ -607,7 +605,7 @@ it.each(["pid", "started", "marker"])("The reader sends no goal after the last l
     }
     return ref(id).refresh();
   } }));
-  expect(await call("save", { ...input, goal: "edit" })).toEqual({ state: "changed" });
+  expect(await call("save", { ...input, ...claudeProof, goal: "edit" })).toEqual({ state: "changed" });
   expect(posts()).toHaveLength(0);
 });
 it("The reader sends the action only on the socket checked again after the last lookup", async () => {
@@ -848,7 +846,7 @@ it("The reader needs explicit confirmation before copying or inserting Claude wo
 it("The reader sees a revision conflict on discard only when there was a revision", async () => {
   read = idle;
   action = { status: 200, body: { ok: true, persisted: false, outcome: "refused", revision: null, saved_revision: null } };
-  expect(await call("save", { ...await bound(), goal: "edit" })).toEqual({ state: "revision-changed", revision: 0 });
+  expect(await call("save", { ...await bound(), ...claudeProof, goal: "edit" })).toEqual({ state: "revision-changed", revision: 0 });
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
   expect(await call("save", { ...await bound(), goal: "edit", revision: 0 })).toEqual({ state: "save-refused" });
@@ -1045,7 +1043,7 @@ it("The reader cannot use a success body on the wrong HTTP status or without ack
   check = stored("claude:" + claude.session.resume_id, claude.session.sid);
   for (const [name, args, status, body, state] of [
     ["cancel", { ...who, job: job.id }, 202, { cancelling: true }, "failed"],
-    ["save", { ...input, goal: "draft" }, 200, { persisted: true, saved_revision: 2, outcome: "stored" }, "save-refused"],
+    ["save", { ...input, ...claudeProof, goal: "draft" }, 200, { persisted: true, saved_revision: 2, outcome: "stored" }, "save-refused"],
     ["correction", { ...who, ...claudeCheck, ...clock }, 200, { parts: ["Check"] }, "correction-refused"],
     ["register", { ...who, ...claudeCheck, text: "change" }, 200, { registered: true }, "registration-refused"],
     ["press", input, 202, { job }, "failed"],
