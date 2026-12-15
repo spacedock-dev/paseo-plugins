@@ -107,7 +107,7 @@ function Steer({ data: { correction, steerRefusal, actions }, suggestion }: { da
   );
 }
 
-type Props = { data: Reading; edit: () => void };
+type Props = { data: Reading; edit?: () => void };
 
 function checkTime(checkedAgo?: string) {
   return checkedAgo ? `Checked ${checkedAgo}` : "Check time unavailable";
@@ -148,11 +148,15 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   );
 }
 
+function boardReview(step: Reading["session"]["step"]) {
+  return step?.sentence.includes("keep the goal on the Compass board") ? step.sentence : undefined;
+}
+
 function Steps({ data, edit }: Props) {
   const s = useStyles();
-  const { step, lines, blocked, check, keep, keepError } = data.session;
+  const { step, lines, blocked, check, keep, keepError, goal } = data.session;
   // Only replace the fallback wording. The validated offer alone enables Keep.
-  const boardAdvice = step?.sentence.includes("keep the goal on the Compass board");
+  const boardAdvice = boardReview(step);
   const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
     {!blocked && (step || keep || keepError) && <Next>
@@ -170,8 +174,11 @@ function Steps({ data, edit }: Props) {
       </>}
       {(keep || step?.control === "goal-editor") && (retry ? <CheckButton data={data} edit={edit} /> :
         <View style={s.actions}>
-          <Button label="Edit goal" onPress={keep && !data.actions?.keep ? undefined : edit} />
-          {keep && <Button label="Keep goal" onPress={data.actions?.keep} />}
+          <Button label="Edit goal" onPress={edit} />
+          {/* A mounted Pressable releases to its newest handler. A different
+              review must never inherit a gesture already in progress. */}
+          {keep && goal.kind === "saved" && <Button key={JSON.stringify([goal.text, keep])}
+            label="Keep goal" onPress={data.actions?.keep} />}
         </View>)}
     </Next>}
     {!blocked && lines?.map((line, index) => <View key={index} style={s.rule}>
@@ -235,10 +242,14 @@ function Body({ data, edit }: Props) {
 
 export function CheckCard(props: Props) {
   const s = useStyles();
+  const { blocked, keepError, step } = props.data.session;
   return (
     <View style={s.card}>
       <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
       <Body {...props} />
+      {blocked && keepError && <Next>
+        <Text style={s.why}>{keepError} {boardReview(step) ?? "Review the messages on the Compass board."}</Text>
+      </Next>}
     </View>
   );
 }

@@ -234,11 +234,16 @@ trustworthy times the tile says "Unavailable".
 
 Offer Keep goal beside Edit goal only for a saved goal and the full set
 of messages the board asks you to review. Two messages can have the same
-time. The daemon compares every message ID, time and word with a fresh
+time. If the goal, revision or review changes while you press Keep goal,
+release the button and review the new words before pressing again.
+The daemon compares every message ID, time and word with a fresh
 read on the same connection. It also checks the goal, its revision and
 the board's entire request before posting the original request once.
 Keep leaves the goal and revision alone. It starts no check. A refusal
 or a lost reply sends you back to the board to review the messages.
+A pause or a missed update leaves that advice in place. It clears when
+the board settles the messages, a new check starts, the goal or session
+changes, or you reload.
 
 ## 5. Open decisions
 

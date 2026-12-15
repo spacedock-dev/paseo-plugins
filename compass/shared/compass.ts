@@ -85,7 +85,7 @@ const keepGoal = z.strictObject({
   sentence: words,
   messages: z.array(z.strictObject({ fact_id: words, at: number.positive(), text: words })).min(1),
   request: z.strictObject({
-    harness, sid, expected_revision: revision, settle_through: number.positive(), paseo_keep: binding,
+    harness, sid, expected_revision: z.int().positive(), settle_through: number.positive(), paseo_keep: binding,
   }),
 });
 
@@ -125,7 +125,7 @@ export type Panel = z.infer<typeof panel>;
 // times are legitimate, so the last timestamp alone cannot identify the set.
 export function keepReview({ keep_goal: offer, session: s, drift_view: d, annotate,
   annotate_unreadable, reading_job }: Panel) {
-  if (!offer || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable ||
+  if (!offer || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable !== false ||
       !s.annotation_goal?.trim() || d.state === "unavailable" || !d.unsettled) return;
   const { request, messages } = offer;
   if (request.harness !== s.harness || request.sid !== s.sid || request.expected_revision !== s.annotation_revision ||

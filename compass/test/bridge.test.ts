@@ -1257,6 +1257,7 @@ it("The reader cannot keep after a different goal, revision, board, missing offe
     { session: { ...panel.session, annotation_goal: null }, draft: codex.draft },
     { annotate: false }, { annotate_unreadable: "offline" },
     { session: { ...panel.session, annotation_goal_unreadable: true } },
+    { session: { ...panel.session, annotation_goal_unreadable: null } },
     { drift_view: { ...panel.drift_view, state: "unavailable" } },
     { keep_goal: undefined }, { reading_job: job },
   ]) {
@@ -1272,7 +1273,10 @@ it("The reader cannot keep after a different goal, revision, board, missing offe
 it("The reader cannot mix Keep goal with edits or skip any part of the review", async () => {
   const { input } = await displayedKeep();
   const { request } = input.review;
-  for (const change of [{ messages: [] }, { request: { ...request, goal: "edit" } },
+  await expect(call("keep", { ...input, goal: " " })).rejects.toThrow();
+  for (const change of [{ messages: [] }, { cut: true }, { request: { ...request, goal: "edit" } },
+    { request: { ...request, expected_revision: 1.5 } }, { request: { ...request, expected_revision: 0 } },
+    { request: { ...request, settle_through: 0 } },
     { request: { ...request, paseo_keep: undefined } }, { request: { ...request, expected_revision: undefined } }]) {
     await expect(call("keep", { ...input, review: { ...input.review, ...change } })).rejects.toThrow();
   }
@@ -1301,6 +1305,7 @@ it("The reader keeps the ordinary board step when the daemon cannot verify the c
   const { input, panel } = await displayedKeep();
   for (const change of [
     { keep_goal: { ...panel.keep_goal, sentence: "" } },
+    { keep_goal: { ...panel.keep_goal, cut: true } },
     { drift_view: { ...panel.drift_view, unsettled_count: 2 } },
     { keep_goal: { ...panel.keep_goal, request: { ...input.review.request, goal: "extra" } } },
   ]) {
@@ -1352,4 +1357,12 @@ it("The reader can still check stale work when the board offers Check progress d
   const input = await bound();
   expect(await call("press", input)).toMatchObject({ state: "running" });
   expect(posts()).toHaveLength(1);
+});
+
+it("The reader receives no blank or non-text Keep refusal reason", async () => {
+  const { input } = await displayedKeep();
+  for (const message of ["  ", 42]) {
+    action = { status: 200, body: { ok: false, outcome: "refused", reason: { message } } };
+    expect(await call("keep", input)).toEqual({ state: "keep-refused", reason: undefined });
+  }
 });

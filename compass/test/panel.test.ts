@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import contribute from "../index.client";
 import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
+import { LivePanel } from "../client/SteerBack";
 import { type Panel, panel as panelSchema } from "../shared/compass";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
@@ -1930,7 +1931,7 @@ it("The reader stays on the board path for an old board, a draft or an incomplet
   fallback({ drift_view: { ...p.drift_view, unsettled: false } });
   fallback({ drift_view: { ...p.drift_view, revision: 2 } });
   for (const change of [
-    { sentence: undefined }, { sentence: " " }, { messages: [first] }, { messages: [first, first] },
+    { cut: true }, { sentence: undefined }, { sentence: " " }, { messages: [first] }, { messages: [first, first] },
     { messages: [{ ...first, text: " " }, last] }, { messages: [{ ...first, cut: true }, last] },
     { messages: [{ ...first, at: first.at + 1 }, last] }, { messages: [{ ...first, at: 0 }, last] },
     { messages: [{ ...first, fact_id: "" }, last] }, { request: undefined },
@@ -2065,4 +2066,223 @@ it.each(["ended", "end time", "running"])("The reader ignores a quiet span that 
   emit(panelSchema.parse(p));
   expect(text()).toContain("Running for " + (state === "running" ? "10 min" : "Unavailable"));
   expect(text()).not.toContain("Start to last recorded activity");
+});
+
+it.each(["same", "words", "tied message", "digest", "goal", "revision"])(
+  "The reader releases Keep on the original control after a watch update (%s)", async change => {
+    render(true);
+    const p = reviewPanel();
+    emit(p);
+    // Pressable uses its latest handler on release if the responder is still mounted.
+    const control = () => view.root.findByProps({ accessibilityLabel: "Keep goal", accessibilityRole: "button" });
+    const pressed = control();
+    const next = structuredClone(p);
+    const offer = next.keep_goal!;
+    if (change === "words") offer.messages[0].text = "Leave the files alone.";
+    if (change === "tied message") {
+      offer.messages.push({ ...offer.messages[1], fact_id: "another", text: "Skip tests." });
+      next.drift_view.unsettled_count = 3;
+    }
+    if (change === "digest") offer.request.paseo_keep = "1".repeat(64);
+    if (change === "goal") next.session.annotation_goal = "Only edit documentation.";
+    if (change === "revision") next.session.annotation_revision = next.drift_view.revision = offer.request.expected_revision = 2;
+    emit(next);
+    if (control() === pressed) {
+      invoke.mockResolvedValueOnce({ state: "kept" });
+      await act(async () => { pressed.props.onPress(); });
+    }
+    expect(invoke).toHaveBeenCalledTimes(change === "same" ? 1 : 0);
+    if (change !== "same") expect(button("Keep goal").disabled).toBe(false);
+  });
+
+it("The reader can open goal history beside a Keep offer before the first check", async () => {
+  render();
+  const p = reviewPanel();
+  p.session.annotation_revision = p.drift_view.revision = p.keep_goal!.request.expected_revision = 2;
+  p.goal_history = [{ goal: "First goal", source: "typed", at: 10, source_at: null }];
+  p.checked_at = p.revision_read = p.next_step = null;
+  p.drift_view.reading = false;
+  p.drift_view.analysis = null;
+  emit(p);
+  expect(view.root.findAllByProps({ accessibilityLabel: "Edit goal" })).toHaveLength(1);
+  await press("Goal history · 1");
+  expect(text()).toContain("First goal");
+  expect(button("Keep goal").disabled).toBe(false);
+});
+
+it.each(["unavailable", "paused", "unknown direction", "unavailable view"])(
+  "The reader retains the board's refusal across a poll that is %s", async state => {
+    render();
+    const p = reviewPanel();
+    emit(p);
+    invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "Read this again." });
+    await press("Keep goal");
+    if (state === "unavailable") act(() => push({ state: "unavailable" }));
+    if (state === "paused") {
+      emit({ ...p, reading_reason: "model-calls-paused" });
+      expect(text()).toContain("AI use is paused.");
+      expect(text()).toContain("Read this again.");
+      expect(text()).toContain(p.next_step!.sentence);
+      expect(text()).not.toMatch(/Keep goal|Uses AI/);
+    }
+    if (state === "unavailable view") {
+      const unavailable = ready();
+      unavailable.drift_view.state = "unavailable";
+      emit(unavailable);
+    }
+    if (state === "unknown direction") emit({ ...p, keep_goal: undefined, drift_view: {
+      ...p.drift_view, unsettled: undefined, unsettled_count: undefined,
+    } });
+    emit(p);
+    expect(text()).toContain("Read this again.");
+    expect(text()).toContain(p.next_step!.sentence);
+    expect(text()).not.toContain("Keep goal");
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+it.each(["settlement", "revision", "job", "board", "reload", "local check"])(
+  "The reader sees the refusal without a board step until a new %s", async change => {
+    render();
+    const p = reviewPanel();
+    p.next_step = null;
+    emit(p);
+    invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "Read this again." });
+    await press("Keep goal");
+    expect(text()).toContain("Read this again. Review the messages on the Compass board.");
+    if (change === "settlement") {
+      emit(ready());
+      expect(text()).toContain("On track");
+      expect(text()).not.toMatch(/Read this again|Review the messages|Next step/);
+    }
+    if (change === "local check") {
+      emit({ ...p, next_step: { control: "check-progress", sentence: "Try again." } });
+      invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
+      await press("Check progress again");
+      expect(text()).toContain("Cancel");
+    }
+    if (change === "job") emit({ ...p, reading_job: sample().reading_job });
+    if (change === "revision") p.session.annotation_revision = p.drift_view.revision = p.keep_goal!.request.expected_revision = 2;
+    if (change === "board") {
+      act(() => push({ state: "unavailable" }));
+      act(() => push({ state: "panel", port: 8103, binding, panel: p }));
+      expect(button("Keep goal").disabled).toBe(false);
+    }
+    if (change === "reload") {
+      await press("Edit goal");
+      invoke.mockResolvedValueOnce({ state: "saved", revision: 1 });
+      await press("Save goal");
+    }
+    emit(p);
+    expect(text()).not.toContain("Read this again.");
+    expect(button("Keep goal").disabled).toBe(false);
+  });
+
+it("The reader cannot open an editor when a poll removes a pending Keep offer", async () => {
+  render();
+  const p = reviewPanel();
+  emit(p);
+  const edit = button("Edit goal").onPress;
+  let finish!: (answer: object) => void;
+  invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await press("Keep goal");
+  emit({ ...p, keep_goal: undefined });
+  expect(button("Edit goal").disabled).toBe(true);
+  emit({ ...p, keep_goal: undefined, next_step: null });
+  expect(button("Edit goal").disabled).toBe(true);
+  act(() => { edit(); });
+  expect(view.root.findAllByProps({ multiline: true })).toHaveLength(0);
+  await act(async () => { finish({ state: "changed" }); });
+  expect(button("Edit goal").disabled).toBe(false);
+});
+
+it("The reader cannot release Keep as Edit opens in the same turn", () => {
+  render();
+  emit(reviewPanel());
+  const keep = button("Keep goal").onPress;
+  act(() => { button("Edit goal").onPress(); keep(); });
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("The reader gets a retry without a stale Keep offer after a check fails to start", async () => {
+  render();
+  const p = reviewPanel();
+  p.next_step = { control: "check-progress", sentence: "Try again." };
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "failed" });
+  await press("Check progress again");
+  expect(text()).toContain("couldn't start");
+  expect(text()).not.toMatch(/Keep goal|Leave CSV alone/);
+  expect(button("Check progress again").disabled).toBe(false);
+});
+
+it("The reader gets board advice for a review without a saved revision", () => {
+  render();
+  const p = reviewPanel();
+  p.revision_read = p.session.annotation_revision = p.drift_view.revision = p.keep_goal!.request.expected_revision = 0;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(p.next_step!.sentence);
+  expect(text()).not.toContain("Keep goal");
+});
+
+it("The reader receives no Keep action while editing, paused, checking or looking at a failed check", async () => {
+  render();
+  const p = reviewPanel();
+  p.next_step = { control: "check-progress", sentence: "Try again." };
+  emit(p);
+  const published = () => view.root.findByType(LivePanel).props.data.actions.keep;
+  expect(published()).toBeTypeOf("function");
+  await press("Edit goal");
+  expect(published()).toBeUndefined();
+  await press("Cancel");
+  emit({ ...p, reading_reason: "model-calls-paused" });
+  expect(published()).toBeUndefined();
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "failed" });
+  await press("Check progress again");
+  expect(published()).toBeUndefined();
+  invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
+  await press("Check progress again");
+  expect(text()).toContain("Cancel");
+  expect(published()).toBeUndefined();
+});
+
+it("The reader keeps a pending choice through an unavailable poll and sees its refusal once", async () => {
+  render();
+  const p = reviewPanel();
+  emit(p);
+  let finish!: (answer: object) => void;
+  invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await press("Keep goal");
+  act(() => push({ state: "unavailable" }));
+  emit(p);
+  expect(button("Edit goal").disabled).toBe(true);
+  await act(async () => { finish({ state: "keep-refused", reason: "Still open." }); });
+  expect(text()).toContain("Still open.");
+  expect(text()).not.toContain("Keep goal");
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it("The reader sees no late refusal after settling the messages during a pending Keep", async () => {
+  render();
+  emit(reviewPanel());
+  let finish!: (answer: object) => void;
+  invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await press("Keep goal");
+  emit(ready());
+  await act(async () => { finish({ state: "changed" }); });
+  expect(text()).not.toContain("Review the messages");
+});
+
+it("The reader cannot release Keep again between its reply and the next render", async () => {
+  render();
+  emit(reviewPanel());
+  const keep = button("Keep goal").onPress;
+  invoke.mockResolvedValueOnce({ state: "changed" });
+  await act(async () => {
+    keep();
+    await Promise.resolve();
+    await Promise.resolve();
+    keep();
+  });
+  expect(invoke).toHaveBeenCalledOnce();
 });
