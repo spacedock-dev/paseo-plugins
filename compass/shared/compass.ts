@@ -108,7 +108,7 @@ export const panel = z.object({
   }),
   // An incomplete optional offer must leave the ordinary board step usable.
   keep_goal: keepGoal.optional().catch(undefined),
-  no_departure_cited: flag.optional(),
+  no_departure_cited: flag.optional().catch(undefined),
   start_to_last_activity_seconds: count.catch(null).optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
   annotate: flag, annotate_unreadable: text,
@@ -136,9 +136,12 @@ export function keepReview({ keep_goal: offer, session: s, drift_view: d, annota
   return offer;
 }
 
-export function needsDirection({ next_step, drift_view: d }: Panel) {
-  return next_step?.control === "goal-editor" && (d.unsettled || !!d.unsettled_count ||
-    d.analysis?.reasons.includes("later-direction"));
+// Other steps (including stale work) can explicitly request a check even
+// with open messages. A second action beside Edit needs positive evidence.
+export function retryBlocked({ next_step, drift_view: d, session: s }: Panel) {
+  return next_step?.control === "goal-editor" && (s.reading_eligibility?.ok !== true ||
+    !s.annotation_goal?.trim() || d.unsettled !== false || d.unsettled_count !== 0 ||
+    d.analysis?.reasons.includes("later-direction") !== false);
 }
 
 // Check the same evidence on the panel and just before a Steer back write.

@@ -1,4 +1,4 @@
-import { keepReview, needsDirection, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -136,9 +136,10 @@ function answer({ panel: p, stopped }: Snapshot): Check {
       return { ...result, answer: "absence", word: "Too early to tell" };
     }
     if (!codex || d.lines?.some(line => line.state === "cant-tell")) {
+      const uncited = p.no_departure_cited === true && !codex && d.failed_check === false && d.analysis?.withheld === true;
       return { ...result, answer: "absence", word: "Can't tell",
-        why: p.no_departure_cited === true ? ["The check cited no departure.", why].filter(Boolean).join(" ") : why,
-        retryBesideEdit: !!s.annotation_goal && !needsDirection(p) };
+        why: uncited ? ["The check cited no departure.", why].filter(Boolean).join(" ") : why,
+        retryBesideEdit: !retryBlocked(p) };
     }
   }
   return { ...result, answer: "stored", level, departures: findings, estimate: !!estimate };

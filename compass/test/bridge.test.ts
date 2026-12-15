@@ -1310,3 +1310,44 @@ it("The reader keeps the ordinary board step when the daemon cannot verify the c
   }
   expect(posts()).toEqual([]);
 });
+
+it.each([null, "true"])("The reader still gets the session when the optional explanation flag is %j", async flag => {
+  read = { status: 200, body: { ...examples[12].body, no_departure_cited: flag } };
+  const result = await call();
+  expect(result.state).toBe("panel");
+  expect(result.panel).not.toHaveProperty("no_departure_cited", flag);
+});
+
+it("The reader spends no check when a fresh read cannot confirm a saved retry beside Edit", async () => {
+  const p = structuredClone(examples[12].body);
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0 });
+  p.drift_view.analysis.reasons = ["line-not-shown-by-a-check"];
+  p.next_step = { control: "goal-editor", sentence: "Edit your goal." };
+  read = { status: 200, body: p };
+  const input = await bound();
+  for (const change of [
+    { session: { ...p.session, reading_eligibility: null } },
+    { session: { ...p.session, annotation_goal: " " } },
+    { drift_view: { ...p.drift_view, unsettled: undefined } },
+    { drift_view: { ...p.drift_view, unsettled_count: undefined } },
+    { drift_view: { ...p.drift_view, analysis: null } },
+    { drift_view: { ...p.drift_view, unsettled: undefined, unsettled_count: undefined, analysis: undefined } },
+  ]) {
+    read = { status: 200, body: { ...p, ...change } };
+    expect(await call("press", input)).toEqual({ state: "changed" });
+  }
+  expect(posts()).toEqual([]);
+  read = { status: 200, body: p };
+  expect(await call("press", input)).toMatchObject({ state: "running" });
+  expect(posts()).toHaveLength(1);
+});
+
+it("The reader can still check stale work when the board offers Check progress despite a later message", async () => {
+  const p = structuredClone(examples[12].body);
+  p.next_step = examples[11].body.next_step;
+  p.drift_view.stale = { kind: "work", before: p.checked_at };
+  read = { status: 200, body: p };
+  const input = await bound();
+  expect(await call("press", input)).toMatchObject({ state: "running" });
+  expect(posts()).toHaveLength(1);
+});

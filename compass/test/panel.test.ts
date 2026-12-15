@@ -1817,6 +1817,7 @@ it("The reader learns a check cited no departure only from the explicit board si
     expect(text()).toContain("Can't tell");
     expect(text().includes("The check cited no departure.")).toBe(flag === true);
   }
+  p.no_departure_cited = true;
   p.drift_view.failed_check = true;
   emit(p);
   expect(text()).not.toContain("The check cited no departure");
@@ -2017,3 +2018,39 @@ it("The reader still gets Keep goal when a Can't tell check already has its own 
   expect(text()).toContain("Edit goal Keep goal");
   expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(1);
 });
+
+it.each(["unwithheld", "Codex", "missing analysis", "unknown failure"])(
+  "The reader gets no uncited explanation for %s despite a contradictory signal", state => {
+    render();
+    const p = uncertain();
+    p.no_departure_cited = true;
+    if (state === "Codex") {
+      p.session.harness = p.drift_view.harness = "codex";
+      p.drift_view.lines = [{ state: "cant-tell" }];
+    } else if (state === "unwithheld") p.drift_view.analysis!.withheld = false;
+    else if (state === "unknown failure") delete p.drift_view.failed_check;
+    else delete p.drift_view.analysis;
+    emit(panelSchema.parse(p));
+    expect(text()).toContain("Can't tell");
+    expect(text()).not.toContain("The check cited no departure.");
+  });
+
+it.each(["eligibility", "words", "unsettled", "count", "analysis", "all direction fields"])(
+  "The reader cannot retry beside Edit without confirmed %s", missing => {
+    render();
+    const p = uncertain();
+    if (missing === "eligibility") p.session.reading_eligibility = null;
+    if (missing === "words") p.session.annotation_goal = "  ";
+    if (missing === "unsettled") delete p.drift_view.unsettled;
+    if (missing === "count") delete p.drift_view.unsettled_count;
+    if (missing === "analysis") delete p.drift_view.analysis;
+    if (missing === "all direction fields") {
+      p.next_step = sample(12).next_step;
+      delete p.drift_view.analysis;
+      delete p.drift_view.unsettled;
+      delete p.drift_view.unsettled_count;
+    }
+    emit(panelSchema.parse(p));
+    expect(text()).toContain(p.next_step!.sentence);
+    expect(text()).not.toContain("Uses AI");
+  });

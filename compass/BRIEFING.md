@@ -220,11 +220,12 @@ are disabled. Paseo handles closing Explorer on phones.
 ### Owner decisions, 2026-12-14
 
 Keep "Can't tell". Only the board can say that a check above low
-cited no departure. When it sends `no_departure_cited: true`, show
-"The check cited no departure." A withheld level alone cannot tell us
-that. If the saved goal still fits, Check progress again beside Edit goal
-lets you retry without editing. A pause, an eligibility block or a later
-direction that needs your answer still takes precedence.
+cited no departure. Show "The check cited no departure." only when the
+board sends `no_departure_cited: true` for a withheld Claude Code level
+and reports no failed check. Check progress again beside Edit goal lets
+you retry without editing. The panel and daemon both check that the
+saved goal has words, the check is eligible and no later direction needs
+your answer. A pause still blocks the check.
 
 For a quiet session with no recorded end, show "Start to last recorded
 activity" when the board supplies that span, including zero. It ends at
