@@ -173,7 +173,7 @@ node .github/scripts/registry-submit.mjs            # what is behind, and the is
 node .github/scripts/registry-submit.mjs compass --submit
 ```
 
-It submits the folder URL pinned to the new tag, such as `https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass`, with the listing's existing categories. It never submits a tag twice, and it leaves a plugin that was never listed to the owner. The agent skill `.claude/skills/paseo-registry` runs the same steps and follows the review. To submit by hand instead, use the [Submit a plugin](https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml) form with that URL.
+It submits the folder URL pinned to the new tag, such as `https://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/compass`, with the listing's existing categories. It submits only a release newer than the registry's pin, never submits a tag twice, and leaves a plugin that was never listed to the owner. The agent skill `.claude/skills/paseo-registry` runs the same steps and follows the review. To submit by hand instead, use the [Submit a plugin](https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml) form with that URL.
 
 A bot opens a review pull request, and a reviewing agent inspects the code. The listing updates once that pull request merges, and can take ten more minutes to reach installs.
 

@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { existingSubmissions, isCurrent, latestTag, parseVersion, sourceUrl, submissionBody } from "./registry-submit.mjs";
+import {
+  compareVersions,
+  existingSubmissions,
+  isCurrent,
+  latestTag,
+  newerThanPin,
+  parseVersion,
+  sourceUrl,
+  submissionBody,
+} from "./registry-submit.mjs";
 
 const CATEGORIES = [
   { slug: "daemon-management", label: "Daemon management" },
@@ -80,4 +89,47 @@ test("existingSubmissions matches the exact source URL, not a longer one", () =>
     { number: 3, body: "### Source\n\nhttps://github.com/spacedock-dev/paseo-plugins/tree/compass-v0.1.2/other\n" },
   ];
   assert.deepEqual(existingSubmissions(issues, source).map((issue) => issue.number), [1]);
+});
+
+// History for the pin tests: old -> mid -> release -> ahead, plus an unrelated side commit.
+const CHAIN = ["old", "mid", "rel", "ahead"];
+function isAncestor(a, b) {
+  return CHAIN.includes(a) && CHAIN.includes(b) && CHAIN.indexOf(a) <= CHAIN.indexOf(b);
+}
+const RELEASE = { tag: "compass-v0.1.2", version: "0.1.2", commit: "rel" };
+const pinned = (tag, commit) => ({ artifact: { tag, commit } });
+
+test("compareVersions orders numerically", () => {
+  assert.equal(compareVersions([0, 1, 10], [0, 1, 9]), 1);
+  assert.equal(compareVersions([0, 1, 2], [0, 1, 2]), 0);
+  assert.equal(compareVersions([0, 1, 2], [1, 0, 0]), -1);
+});
+
+test("newerThanPin submits a release newer than a pinned release tag", () => {
+  assert.equal(newerThanPin(pinned("compass-v0.1.0", "old"), RELEASE, "compass", isAncestor).newer, true);
+  assert.equal(newerThanPin(pinned("compass-v0.1.10", "zzz"), { ...RELEASE, tag: "compass-v0.1.9", version: "0.1.9", commit: "x" }, "compass", isAncestor).newer, false);
+});
+
+test("newerThanPin never submits the pinned release or an older one", () => {
+  assert.equal(newerThanPin(pinned("compass-v0.1.2", "rel"), RELEASE, "compass", isAncestor).newer, false);
+  const older = newerThanPin(pinned("compass-v0.1.3", "ahead"), RELEASE, "compass", isAncestor);
+  assert.equal(older.newer, false);
+  assert.match(older.reason, /not older than compass-v0.1.2/);
+});
+
+test("newerThanPin compares an untagged pin by history", () => {
+  assert.equal(newerThanPin(pinned(undefined, "mid"), RELEASE, "compass", isAncestor).newer, true);
+  const ahead = newerThanPin(pinned(undefined, "ahead"), RELEASE, "compass", isAncestor);
+  assert.equal(ahead.newer, false);
+  assert.match(ahead.reason, /already contains compass-v0.1.2/);
+  const side = newerThanPin(pinned("main", "side"), RELEASE, "compass", isAncestor);
+  assert.equal(side.newer, false);
+  assert.match(side.reason, /not in compass-v0.1.2's history/);
+  assert.equal(newerThanPin(pinned(undefined, undefined), RELEASE, "compass", isAncestor).newer, false);
+});
+
+test("newerThanPin does not read another plugin's tag as a version", () => {
+  const other = newerThanPin(pinned("spacedock-review-v9.0.0", "old"), RELEASE, "compass", isAncestor);
+  assert.equal(other.newer, true);
+  assert.match(other.reason, /descends from the pinned commit/);
 });

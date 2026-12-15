@@ -11,8 +11,10 @@
 // 1. Finds its highest `<plugin>-vX.Y.Z` tag on the public remote and the commit it names.
 // 2. Reads the plugin's registry record. A plugin with no record was never listed: its first
 //    submission is a decision for the owner, so it is reported and skipped.
-// 3. Stops when the record already pins that tag or commit, or when a submission issue for the
-//    exact source URL already exists, open or closed, so a rerun never files a duplicate.
+// 3. Submits only a release newer than the pin, so it never asks the registry to go back. A pin
+//    on one of the plugin's release tags compares by version; any other pin (the registry also
+//    accepts a commit from main) compares by history. It also stops when a submission issue for
+//    the exact source URL already exists, open or closed, so a rerun never files a duplicate.
 // 4. Checks the release before submitting it: a published GitHub release exists for the tag, the
 //    tagged commit is on main, and the plugin's package.json at the tag carries the tag's version.
 // 5. Prints the issue it would open. With --submit, opens it with `gh issue create` under the
@@ -69,6 +71,42 @@ export function sourceUrl(plugin, tag) {
 /** True when the registry record already pins this tag or commit. */
 export function isCurrent(record, release) {
   return record?.artifact?.tag === release.tag || record?.artifact?.commit === release.commit;
+}
+
+/** -1, 0 or 1 as version `a` is lower than, equal to or higher than `b`. */
+export function compareVersions(a, b) {
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  return 0;
+}
+
+/**
+ * Whether `release` is newer than what the registry pins, and why. Only a newer release is ever
+ * submitted: the registry also accepts a commit from `main` or any other reference, so its pin can
+ * be ahead of the latest tag here, and submitting the tag would ask it to go back.
+ * - A pin on one of this plugin's own release tags compares by version.
+ * - Any other pin compares by history: the release must descend from the pinned commit.
+ *   `isAncestor(a, b)` answers whether commit a is an ancestor of (or equal to) commit b.
+ */
+export function newerThanPin(record, release, plugin, isAncestor) {
+  const pinnedTag = record?.artifact?.tag;
+  const pinnedCommit = record?.artifact?.commit;
+  if (isCurrent(record, release)) return { newer: false, reason: `the registry already pins ${release.tag}` };
+  const prefix = `${plugin}-v`;
+  const pinnedVersion = pinnedTag?.startsWith(prefix) ? parseVersion(pinnedTag.slice(prefix.length)) : null;
+  if (pinnedVersion) {
+    const order = compareVersions(release.version.split(".").map(Number), pinnedVersion);
+    return order > 0
+      ? { newer: true, reason: `${release.tag} is newer than the pinned ${pinnedTag}` }
+      : { newer: false, reason: `the registry pins ${pinnedTag}, which is not older than ${release.tag}` };
+  }
+  if (!pinnedCommit) return { newer: false, reason: "the registry record names no commit to compare with" };
+  if (isAncestor(release.commit, pinnedCommit)) {
+    return { newer: false, reason: `the pinned commit ${pinnedCommit.slice(0, 12)} already contains ${release.tag}` };
+  }
+  if (!isAncestor(pinnedCommit, release.commit)) {
+    return { newer: false, reason: `the pinned commit ${pinnedCommit.slice(0, 12)} is not in ${release.tag}'s history` };
+  }
+  return { newer: true, reason: `${release.tag} descends from the pinned commit ${pinnedCommit.slice(0, 12)}` };
 }
 
 /**
@@ -175,8 +213,26 @@ function main(argv) {
       console.log(`${plugin}: not listed on the registry. The first listing is the owner's call; nothing submitted.`);
       continue;
     }
-    if (isCurrent(record, release)) {
-      console.log(`${plugin}: the registry already pins ${release.tag}.`);
+    let verdict;
+    try {
+      verdict = newerThanPin(record, release, plugin, (ancestor, descendant) => {
+        // Both commits come from the public remote, so a fresh checkout can still answer.
+        run("git", ["fetch", "--quiet", REMOTE, ancestor, descendant], { cwd: root });
+        try {
+          run("git", ["merge-base", "--is-ancestor", ancestor, descendant], { cwd: root });
+          return true;
+        } catch (error) {
+          if (error.status === 1) return false;
+          throw error;
+        }
+      });
+    } catch (error) {
+      console.error(`${plugin}: could not compare ${release.tag} with the registry's pin: ${String(error.stderr || error.message).trim()}`);
+      failed = true;
+      continue;
+    }
+    if (!verdict.newer) {
+      console.log(`${plugin}: nothing to submit, ${verdict.reason}.`);
       continue;
     }
     const source = sourceUrl(plugin, release.tag);

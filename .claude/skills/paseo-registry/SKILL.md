@@ -24,8 +24,14 @@ node .github/scripts/registry-submit.mjs            # every released plugin
 node .github/scripts/registry-submit.mjs compass    # or name one
 ```
 
-It reports one line per plugin: already pinned, already submitted (with the issue), not listed,
-not ready, or the issue it would open. It writes nothing. It refuses a release whose GitHub
+It reports one line per plugin: nothing newer than the pin, already submitted (with the issue),
+not listed, not ready, or the issue it would open. It writes nothing.
+
+Only a release **newer than the registry's pin** is ever submitted. The registry also accepts a
+commit from `main` or another reference, so its pin can be ahead of the latest tag, and
+submitting the tag would then ask it to go back. A pin on one of the plugin's release tags
+compares by version. Any other pin compares by history: the release must descend from the pinned
+commit. When the two cannot be compared, the script refuses rather than guessing. It refuses a release whose GitHub
 release is missing, a draft or a prerelease, whose tag is not on `main`, or whose
 `package.json` at the tag carries another version.
 
