@@ -1180,3 +1180,15 @@ it("The reader receives the board's unavailable view without losing its state", 
   read = { ...examples[1], body: { ...claude, drift_view: { ...claude.drift_view, state: "unavailable" } } };
   expect(await call()).toMatchObject({ state: "panel", panel: { drift_view: { state: "unavailable" } } });
 });
+
+it("The reader receives the explicit no departure signal and cannot retry past a new direction or eligibility block", async () => {
+  read = { status: 200, body: { ...examples[12].body, no_departure_cited: true } };
+  const { panel, binding } = await call();
+  expect(panel).toMatchObject({ no_departure_cited: true });
+  const input = { ...target, binding, revision: 1 };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  read = { status: 200, body: { ...idle.body, session: { ...claude.session,
+    reading_eligibility: { ...claude.session.reading_eligibility, ok: false } } } };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});

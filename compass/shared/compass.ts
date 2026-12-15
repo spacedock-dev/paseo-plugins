@@ -97,6 +97,7 @@ export const panel = z.object({
     annotation_goal: text.nullable(), annotation_revision: count, annotation_goal_unreadable: flag.nullable(),
     annotation_reading_withheld_reason: text.nullable(),
   }),
+  no_departure_cited: flag.optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
   annotate: flag, annotate_unreadable: text,
   goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),
@@ -107,6 +108,11 @@ export const panel = z.object({
   reading_reason: text.nullable(), live_monitor: monitor.nullable(),
 });
 export type Panel = z.infer<typeof panel>;
+
+export function needsDirection({ next_step, drift_view: d }: Panel) {
+  return next_step?.control === "goal-editor" && (d.unsettled || !!d.unsettled_count ||
+    d.analysis?.reasons.includes("later-direction"));
+}
 
 // Check the same evidence on the panel and just before a Steer back write.
 // Later entries alone do not invalidate a stored check.

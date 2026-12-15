@@ -36,12 +36,13 @@ function Headline({ title, level }: { title: string; level?: Level }) {
   );
 }
 
-function CheckButton({ again = true, data }: { again?: boolean; data: Reading }) {
+function CheckButton({ again = true, data, edit }: { again?: boolean; data: Reading; edit?: () => void }) {
   const s = useStyles();
   return <>
     {data.session.goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
     {data.privacyChanged && <Text style={s.why}>Check settings changed. Review What is sent before pressing Check progress again.</Text>}
     <View style={s.actions}>
+      {edit && <Button label="Edit goal" onPress={edit} />}
       {again ? <Button label="Check progress again" icon="RotateCw" onPress={data.actions?.check} /> : <Button label="Check progress" kind="primary" onPress={data.actions?.check} />}
       <View style={[s.row, { gap: 5 }]}>
         <Icon name="Sun" color={s.c.foregroundMuted} size={12} />
@@ -149,11 +150,13 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
 
 function Steps({ data, edit }: Props) {
   const s = useStyles();
-  const { step, lines, blocked } = data.session;
+  const { step, lines, blocked, check } = data.session;
+  const retry = check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
     {step && !blocked && <Next>
       <Text style={s.small}>{step.sentence}</Text>
-      {step.control === "goal-editor" && <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View>}
+      {step.control === "goal-editor" && (retry ? <CheckButton data={data} edit={edit} /> :
+        <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View>)}
     </Next>}
     {!blocked && lines?.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>

@@ -213,6 +213,15 @@ In the examples, you can edit a goal locally, cancel the edit, open goal
 history and expand both disclosures. Save, check, copy and composer actions
 are disabled. Paseo handles closing Explorer on phones.
 
+### Owner decision, 2026-12-14
+
+Keep "Can't tell". Only the board can say that a check above low
+cited no departure. When it sends `no_departure_cited: true`, show
+"The check cited no departure." A withheld level alone cannot tell us
+that. If the saved goal still fits, Check progress again beside Edit goal
+lets you retry without editing. A pause, an eligibility block or a later
+direction that needs your answer still takes precedence.
+
 ## 5. Open decisions
 
 For each action the daemon requests reuse with `X-Compass-Client: paseo`

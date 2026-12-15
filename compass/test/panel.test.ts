@@ -1800,3 +1800,51 @@ it("The reader sees the first timestamped result replace a refusal even at time 
   expect(text()).toContain("On track");
   expect(text()).not.toContain("couldn't start");
 });
+
+function uncertain() {
+  const p = sample(12);
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0,
+    analysis: { level: "not_enough", withheld: true, reasons: ["line-not-shown-by-a-check"] } });
+  p.next_step = { control: "goal-editor", sentence: "Edit the goal to say what done looks like." };
+  return p;
+}
+
+it("The reader learns a check cited no departure only from the explicit board signal", () => {
+  render();
+  const p = uncertain();
+  for (const flag of [undefined, false, true]) {
+    emit(panelSchema.parse({ ...p, no_departure_cited: flag }));
+    expect(text()).toContain("Can't tell");
+    expect(text().includes("The check cited no departure.")).toBe(flag === true);
+  }
+  p.drift_view.failed_check = true;
+  emit(p);
+  expect(text()).not.toContain("The check cited no departure");
+  expect(text()).toContain(p.next_step!.sentence);
+});
+
+it("The reader can retry a saved Can't tell beside Edit without changing the goal", async () => {
+  render();
+  emit(uncertain());
+  expect(text()).toContain("Edit goal Check progress again Uses AI");
+  invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
+  await press("Check progress again");
+  expect(invoke).toHaveBeenCalledWith("press", { ...target, binding, revision: 1 });
+  expect(text()).toContain("Cancel");
+});
+
+it("The reader cannot retry a draft, pause, ineligible check or unsettled direction beside Edit", () => {
+  render();
+  const p = uncertain();
+  for (const next of [
+    { ...p, session: { ...p.session, annotation_goal: null }, draft: sample(2).draft },
+    { ...p, reading_reason: "model-calls-paused" },
+    { ...p, session: { ...p.session, reading_eligibility: { ok: false, reason: null, until: null, sentence: "Wait." } } },
+    { ...p, drift_view: { ...p.drift_view, unsettled: true } },
+    { ...p, drift_view: { ...p.drift_view, unsettled_count: 1 } },
+    { ...p, drift_view: { ...p.drift_view, analysis: sample(12).drift_view.analysis } },
+  ]) {
+    emit(next);
+    expect(text()).not.toContain("Uses AI");
+  }
+});

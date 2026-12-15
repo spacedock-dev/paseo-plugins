@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import {
-  cancelRpc, correction, correctionRpc, job, notice, pressRpc, registerRpc, revision, saveRpc, sessionBinding,
+  cancelRpc, correction, correctionRpc, job, needsDirection, notice, pressRpc, registerRpc, revision, saveRpc, sessionBinding,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
 import { resolveCancel, type resolvePanel, type Context } from "./session";
@@ -19,6 +19,7 @@ export async function press(input: Input, { result, board, key }: Current): Prom
   if (!result.panel.annotate || result.panel.annotate_unreadable || session.annotation_goal_unreadable ||
       !route || (route.provider !== "claude" && route.provider !== "codex") ||
       (route.provider === "claude" && !route.model)) throw new Refusal("unavailable");
+  if (session.reading_eligibility?.ok === false || needsDirection(result.panel)) throw new Refusal("changed");
   if (input.adopt && !draft) throw new Refusal("adoption-refused");
   if (!input.adopt && !session.annotation_goal) throw new Refusal("failed");
 

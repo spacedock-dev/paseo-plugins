@@ -35,7 +35,7 @@ export type Result = {
   entriesRead?: readonly number[];
   capacity?: { promptKB: number; maximumKB: number };
 } & (
-  | { answer: "absence"; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
+  | { answer: "absence"; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
   | { answer: "stored"; level?: Level; departures: Departure[]; steer?: string }
 );
 export type Check =
