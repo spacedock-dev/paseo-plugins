@@ -6,7 +6,7 @@ import { Button, useStyles } from "./ui";
 export function Activity({ session }: { session: Session }) {
   const s = useStyles();
   const { c } = s;
-  const { files, runningFor, activity } = session;
+  const { files, runningFor, startToLastActivity, activity } = session;
   const heading = { ...s.label, marginTop: 2, marginHorizontal: 2, marginBottom: -6 };
   const tile = { ...s.card, flex: 1, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10 };
   const value = { ...s.body, fontWeight: "500", marginTop: 2 } as const;
@@ -16,8 +16,8 @@ export function Activity({ session }: { session: Session }) {
       <Text accessibilityRole="header" style={heading}>At a glance</Text>
       <View style={s.row}>
         <View style={tile}>
-          <Text style={s.label}>Running for</Text>
-          <Text style={value}>{runningFor}</Text>
+          <Text style={s.label}>{startToLastActivity ? "Start to last recorded activity" : "Running for"}</Text>
+          <Text style={value}>{startToLastActivity ?? runningFor}</Text>
         </View>
         <View style={tile}>
           <Text style={s.label}>Files changed</Text>

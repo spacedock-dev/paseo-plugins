@@ -1848,3 +1848,17 @@ it("The reader cannot retry a draft, pause, ineligible check or unsettled direct
     expect(text()).not.toContain("Uses AI");
   }
 });
+
+it.each([[0, "under 1 min"], [3900, "1 h 5 min"]])(
+  "The reader sees %i seconds to the session's own last activity even while a child works", (seconds, span) => {
+    render(true);
+    const p = sample(11);
+    for (const state of ["idle", "working"]) {
+      p.session.state = state;
+      emit(panelSchema.parse({ ...p, start_to_last_activity_seconds: seconds }));
+      expect(text()).toContain("At a glance Start to last recorded activity " + span + " Files changed 1");
+      expect(text()).not.toContain("Running for");
+    }
+    emit(panelSchema.parse({ ...p, start_to_last_activity_seconds: null }));
+    expect(text()).toContain("Running for Unavailable Files changed 1");
+  });

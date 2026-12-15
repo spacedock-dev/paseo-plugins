@@ -1192,3 +1192,12 @@ it("The reader receives the explicit no departure signal and cannot retry past a
   expect(await call("press", input)).toEqual({ state: "changed" });
   expect(posts()).toEqual([]);
 });
+
+it("The reader gets a zero quiet span separately and no duration for an invalid span", async () => {
+  for (const seconds of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    read = { status: 200, body: { ...idle.body, running_for_seconds: null, start_to_last_activity_seconds: seconds } };
+    const { panel } = await call();
+    expect(panel).toMatchObject({ running_for_seconds: null });
+    expect(panel).toHaveProperty("start_to_last_activity_seconds", seconds === 0 ? 0 : null);
+  }
+});

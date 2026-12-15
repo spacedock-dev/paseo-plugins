@@ -98,6 +98,7 @@ export const panel = z.object({
     annotation_reading_withheld_reason: text.nullable(),
   }),
   no_departure_cited: flag.optional(),
+  start_to_last_activity_seconds: count.catch(null).optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
   annotate: flag, annotate_unreadable: text,
   goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),

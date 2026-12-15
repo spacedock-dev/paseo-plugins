@@ -179,6 +179,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       destination: route?.words_destination || route?.destination || route?.vendor || "", disclosure: route?.disclosure || "" },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
+    startToLastActivity: p.start_to_last_activity_seconds == null ? undefined : duration(p.start_to_last_activity_seconds),
     runningFor: duration(p.running_for_seconds), files: { count: p.files_changed ?? "Unavailable" },
   } };
 }

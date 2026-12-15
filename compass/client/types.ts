@@ -63,6 +63,7 @@ export type Session = {
   blocked?: Problem;
   liveOn?: boolean;
   runningFor: string;
+  startToLastActivity?: string;
   files: { count: number | string; additions?: number; deletions?: number };
   activity?: {
     note?: string;
