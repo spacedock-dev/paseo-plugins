@@ -69,14 +69,25 @@ export async function cancel(input: RpcInput<typeof cancelRpc>, context: Context
 
 export async function save(input: RpcInput<typeof saveRpc>, { board, key, result }: Current): Promise<RpcOutput<typeof saveRpc>> {
   if (result.panel.reading_job) throw new Refusal("save-refused");
+  const resumeId = key.harness === "claude" ? input.expected_resume_id : null;
+  const nextStep = "Keep a copy of your goal outside Compass.";
+  // A short session key can survive a transcript change between the watch and this read.
+  if (key.harness === "claude" && (!resumeId || resumeId !== result.panel.session.resume_id)) {
+    return { state: "save-refused", reason: nextStep };
+  }
   const { status, body } = await board.post("/api/annotate", {
     ...key, goal: input.goal, expected_revision: input.revision,
+    ...(resumeId && { expected_resume_id: resumeId }),
   });
   const answer = object(body);
   const saved = revision.safeParse(answer.saved_revision);
   if (status === 200 && answer.ok === true && answer.persisted === true && saved.success &&
       (answer.outcome === "stored" || answer.outcome === "unchanged")) {
     return { state: "saved", revision: saved.data };
+  }
+  const reason = object(answer.reason);
+  if (status === 200 && answer.outcome === "refused" && reason.code === "unmatchable_session") {
+    return { state: "save-refused", reason: typeof reason.message === "string" && reason.message.trim() ? reason.message : nextStep };
   }
   const discarded = status === 200 && answer.outcome === "refused" && answer.revision === null;
   const current = revision.safeParse(discarded ? 0 : answer.revision);

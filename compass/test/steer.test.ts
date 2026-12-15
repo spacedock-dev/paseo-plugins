@@ -32,6 +32,7 @@ let host: object;
 let view: ReactTestRenderer;
 let push: (next: PanelEvent) => void;
 let panel: Panel;
+let shortId: boolean;
 let snapshot: Extract<PanelEvent, { state: "panel" }>;
 let fake: Awaited<ReturnType<typeof board>>;
 let correction: object, registered: object;
@@ -71,6 +72,7 @@ function row(type: string, seqStart: number) {
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
+  shortId = false;
   visible = true;
   focused = undefined;
   clipboard.mockResolvedValue(undefined);
@@ -94,7 +96,7 @@ beforeEach(async () => {
   await link(join(home, "empty"), join(home, `compass-${fake.port}.json`));
   const paseo = { agents: { ref: (id: string) => ({ refresh: async () => ({ agent: {
     id, workspaceId: target.workspaceId, provider: panel.session.harness,
-    runtimeInfo: { sessionId: panel.session.resume_id ?? panel.session.sid },
+    runtimeInfo: { sessionId: shortId ? panel.session.sid : panel.session.resume_id ?? panel.session.sid },
   } }) }) } };
   const unload = contribute({
     addHook: () => () => {},
@@ -188,6 +190,96 @@ it("The reader keeps the running check's notice when CI reading changes", async 
   expect(text()).toContain("Waiting for Claude");
   expect(text()).toContain("GitHub or GitLab:");
   expect(text()).not.toContain(panel.reading_route!.disclosure);
+});
+
+const nextStep = "Keep a copy of your goal outside Compass.";
+const message = "Compass cannot match this goal to one Claude Code session. " + nextStep;
+const goalEditor = () => view.root.findByProps({ multiline: true }).props;
+
+async function editFirstGoal(harness = "claude", resumeId: string | null = examples[1].body.session.resume_id) {
+  shortId = true;
+  panel = structuredClone(examples[harness === "claude" ? 1 : 11].body);
+  panel.reading_job = null;
+  panel.draft = null;
+  panel.next_step = { sentence: "Write down your goal.", control: "goal-editor" };
+  Object.assign(panel.session, { annotation_goal: null, annotation_revision: null, resume_id: resumeId });
+  snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+  await display();
+  await press("Edit goal");
+  act(() => goalEditor().onChangeText("Keep this goal"));
+}
+
+function answerSave(body: object, status = 200) {
+  const fallback = fake.answer;
+  fake.answer = path => path === "/api/annotate" ? { status, body } : fallback(path);
+}
+
+it.each(["claude", "codex"])("The reader saves the first %s goal with proof only for Claude Code", async harness => {
+  const id = harness === "claude" ? examples[1].body.session.resume_id : examples[11].body.session.sid;
+  const save = vi.fn(rpc.get("save")!);
+  rpc.set("save", save);
+  answerSave({ ok: true, persisted: true, outcome: "stored", saved_revision: 1 });
+  await editFirstGoal(harness, id);
+  await press("Save goal");
+  const proof = harness === "claude" ? { expected_resume_id: id } : {};
+  expect(save.mock.calls).toStrictEqual([[{ ...target, binding: snapshot.binding, revision: 0, goal: "Keep this goal", ...proof }]]);
+  expect(posts("/api/annotate")).toStrictEqual([{
+    harness, sid: panel.session.sid, expected_revision: 0, goal: "Keep this goal", ...proof,
+  }]);
+  expect(text()).toContain("Reading Compass");
+});
+
+const originalId: string = examples[1].body.session.resume_id;
+it.each([
+  { scenario: "legacy panel", viewed: originalId, replaced: true, legacy: true },
+  { scenario: "changed transcript", viewed: originalId, replaced: true },
+  { scenario: "missing ID", viewed: null, replaced: false },
+  { scenario: "newly available ID", viewed: null, replaced: true },
+])("The reader keeps the first draft without posting when proof cannot be verified ($scenario)",
+  async ({ viewed, replaced, legacy }) => {
+    if (legacy) {
+      const save = rpc.get("save")!;
+      rpc.set("save", input => {
+        const request = { ...input };
+        if ("expected_resume_id" in request) delete request.expected_resume_id;
+        return save(request);
+      });
+    }
+    await editFirstGoal("claude", viewed);
+    if (replaced) panel.session.resume_id = panel.session.sid + "-other";
+    await press("Save goal");
+    expect(posts("/api/annotate")).toEqual([]);
+    expect(text()).toContain(nextStep);
+    expect(goalEditor().value).toBe("Keep this goal");
+  });
+
+it.each([message, undefined, "  ", 7])("The reader keeps the draft and sees guidance for board message %j", async advice => {
+  answerSave({ ok: true, persisted: false, outcome: "refused", revision: null,
+    reason: { code: "unmatchable_session", message: advice } });
+  await editFirstGoal();
+  await press("Save goal");
+  expect(text()).toContain(advice === message ? message : nextStep);
+  expect(goalEditor().value).toBe("Keep this goal");
+});
+
+it.each([
+  [403, "refused", "unmatchable_session"],
+  [200, "unreadable", "unmatchable_session"],
+  [200, "refused", "too_many_lines"],
+] as const)("The reader gets no transcript advice for %s %s %s", async (status, outcome, code) => {
+  answerSave({ ok: true, persisted: false, outcome, revision: null, reason: { code, message } }, status);
+  await editFirstGoal();
+  await press("Save goal");
+  expect(text()).toContain("Compass couldn't save this goal.");
+  expect(text()).not.toContain(nextStep);
+});
+
+it("The reader sees the usual save error for an unrelated RPC state", async () => {
+  rpc.set("save", async () => ({ state: "unavailable", reason: message }));
+  await editFirstGoal();
+  await press("Save goal");
+  expect(text()).toContain("Compass couldn't save this goal.");
+  expect(text()).not.toContain(nextStep);
 });
 
 it.each(["before", "after"])("The reader can save an edit %s a watch reports a CI reading change", async when => {

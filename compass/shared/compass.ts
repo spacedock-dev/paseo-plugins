@@ -164,7 +164,7 @@ export const cancelRpc = defineRpc({
   ]),
 });
 export const saveRpc = defineRpc({
-  name: "save", input: bound.extend({ revision, goal: z.string().refine(s => Array.from(s).length <= 1000) }),
+  name: "save", input: bound.extend({ revision, expected_resume_id: sid.nullish(), goal: z.string().refine(s => Array.from(s).length <= 1000) }),
   output: z.union([failure, z.object({ state: z.literal("saved"), revision })]),
 });
 export const correction = z.object({
