@@ -36,7 +36,8 @@ function earlierLevel({ earlier_level: earlier }: Panel["drift_view"]) {
   return `Earlier level: ${level} · read ${day}${clock}`;
 }
 
-function leanSummary({ lines }: Panel["drift_view"]) {
+function leanSummary({ lines, failed_check, analysis }: Panel["drift_view"]) {
+  if (failed_check || analysis?.withheld || analysis?.reasons.includes("record-changed")) return;
   const rows = lines?.filter(row => row.key !== "claims");
   const lean = rows?.[0]?.lean;
   if (!rows?.every(row => row.state === "cant-tell" && row.lean === lean)) return;
@@ -166,7 +167,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (!level && !findings.length) {
     const vague = d.analysis?.reasons.includes("goal-unclear") ||
       d.lines?.some(line => line.key === "goal" && line.result === "goal too vague to analyze against");
-    if (vague) return { ...result, answer: "absence", word: "Goal too vague to check" };
+    if (vague) return { ...result, soFar: false, answer: "absence", word: "Goal too vague to check" };
     if (d.analysis?.level === "not_enough" && d.analysis.reasons.includes("outcome-not-reached")) {
       return { ...result, answer: "absence", word: "Too early to tell" };
     }

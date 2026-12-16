@@ -240,7 +240,8 @@ function Body({ data, edit }: Props) {
           {!blocked && <Steer data={data} suggestion={check.steer} />}
         </>}
         {blocked?.paused && guidance}
-        {!blocked && <>{steps}<CheckButton data={data} /></>}
+        {!blocked && steps}
+        {!blocked && !data.steerRefusal && <CheckButton data={data} />}
       </>;
     case "result":
       return <Answer data={data} edit={edit} result={check} />;

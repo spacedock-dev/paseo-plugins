@@ -7,6 +7,7 @@ import contribute from "../index.client";
 import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
 import { LivePanel } from "../client/SteerBack";
+import { states } from "../design/states";
 import { type Panel, panel as panelSchema } from "../shared/compass";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
@@ -2446,4 +2447,64 @@ it("The reader sees the earlier level without a departure and no invented level 
   d.earlier_level = { level: "unknown", read_at: Date.now() / 1000 };
   emit(panelSchema.parse(p));
   expect(text()).not.toContain("Earlier level");
+});
+
+it("The reader sees a vague goal without a provisional prefix", () => {
+  render();
+  const p = sample(12);
+  p.drift_view.so_far = true;
+  p.drift_view.analysis = { level: "not_enough", reasons: ["goal-unclear"], withheld: false };
+  emit(p);
+  expect(text()).toContain("Goal too vague to check");
+  expect(text()).not.toContain("So far:");
+});
+
+it.each(["failed", "withheld", "record-changed"])(
+  "The reader sees no lean when the check is %s", state => {
+    render();
+    const p = sample(12);
+    p.drift_view.lines = [{ key: "goal", state: "cant-tell", lean: "consistent" }];
+    p.drift_view.failed_check = state === "failed";
+    p.drift_view.analysis = { level: "not_enough", withheld: state === "withheld",
+      reasons: state === "record-changed" ? ["record-changed"] : [] };
+    emit(p);
+    expect(text()).toContain("Can't tell");
+    expect(text()).not.toContain("Leaning:");
+  });
+
+it.each(["omitted", "malformed"])("The reader keeps the check time when the earlier level is %s", state => {
+  render();
+  const p = ready();
+  p.drift_view.stale = { kind: "work", before: null };
+  delete p.drift_view.earlier_level;
+  if (state === "malformed") Object.assign(p.drift_view, { earlier_level: { level: "high" } });
+  const parsed = panelSchema.parse(p);
+  // The outer partial object masks a required field. Check the field's own wire format too.
+  const earlier = panelSchema.shape.drift_view.shape.earlier_level.unwrap();
+  expect(earlier.encode(parsed.drift_view.earlier_level)).toBeUndefined();
+  emit(parsed);
+  expect(text()).toMatch(/Out of date.*Checked at/);
+  expect(text()).not.toContain("Earlier level");
+});
+
+it("The reader sees an earlier level without a revision until a failed check supersedes it", () => {
+  render();
+  const p = ready();
+  p.revision_read = null;
+  p.drift_view.stale = { kind: "work", before: null };
+  p.drift_view.earlier_level = { level: "high", read_at: Date.now() / 1000 };
+  emit(p);
+  expect(text()).toContain("Earlier level: Off course");
+  emit(p, "failed");
+  expect(text()).toContain("Out of date");
+  expect(text()).not.toContain("Earlier level");
+});
+
+it("The reader can review earlier evidence without a steering offer while checks are blocked", () => {
+  const { session, ...follow } = states["work-stale"];
+  const data = { ...follow, session: { ...session, blocked: { reason: "AI use is paused.", next: "Resume AI." } } };
+  const theme = { colors: {} } as PluginWorkspacePanelProps["theme"];
+  act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
+  expect(text()).toContain("From the earlier check");
+  expect(text()).not.toContain("Steer back");
 });

@@ -189,8 +189,9 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
 export function LivePanel({ data, snapshot, target, ...props }: Props & { snapshot?: Snapshot; target: Target; onStale?: () => void }) {
   if (snapshot && "session" in data && !data.edit && !data.session.blocked && data.session.goal.kind === "saved") {
     const { check, goal } = data.session;
-    if ((check.kind === "stale" || (check.kind === "result" && check.answer === "stored" && !check.estimate)) &&
-        check.departures?.length) {
+    const earlier = check.kind === "stale" && !snapshot.panel.drift_view.unsettled;
+    const stored = check.kind === "result" && check.answer === "stored" && !check.estimate;
+    if ((earlier || stored) && check.departures?.length) {
       const { binding, panel } = snapshot;
       const revision = goal.revision ?? 0;
       const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at]);

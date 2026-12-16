@@ -42,7 +42,10 @@ export default function contribute(server: PluginServerContext) {
       }
       if (input.checked_at !== undefined && input.checked_at !== panel.checked_at) throw new Refusal("changed");
       if (sessionBinding(input.binding) !== sessionBinding(binding)) throw new Refusal("changed");
-      if (input.checked_at !== undefined && staleReason(panel) && !earlierCheck(panel)) throw new Refusal("out-of-date");
+      if (input.checked_at !== undefined && staleReason(panel)) {
+        const { departures, unsettled } = panel.drift_view;
+        if (!earlierCheck(panel) || !departures?.length || unsettled) throw new Refusal("out-of-date");
+      }
       return run(input, current);
     });
   }
