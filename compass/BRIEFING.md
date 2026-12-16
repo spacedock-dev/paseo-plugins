@@ -128,6 +128,8 @@ choose Edit goal on the goal card after either result. If the next step
 offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
 Each card that sends you there tells you once where to open the board.
+If a paused check asks you to sign in or continue in the Paseo composer,
+follow that instruction. You don’t need the board for either step.
 Technical details show the port, model, sign-in, session and workspace IDs,
 and daily checks left when available. For Claude Code, this section also
 explains how Compass uses the short session ID to match the goal. If the

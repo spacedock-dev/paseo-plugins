@@ -1,6 +1,6 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Text, View } from "react-native";
-import type { Departure, Level, Reading, Result } from "./types";
+import type { Check, Departure, Level, Reading, Result } from "./types";
 import { reviewAdvice } from "./problems";
 import { BoardDirection, Button, Next, useStyles } from "./ui";
 
@@ -152,6 +152,10 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   );
 }
 
+function cardAdvice(check: Check, advice: (string | undefined)[]) {
+  return check.kind === "stopped" || check.kind === "stale" ? [...advice, check.reason] : advice;
+}
+
 function Steps({ data, edit }: Props) {
   const s = useStyles();
   const { step, lines, blocked, check, keep, keepError, goal, unsettled } = data.session;
@@ -193,7 +197,7 @@ function Steps({ data, edit }: Props) {
       <Text style={s.small}>{line.sentence}</Text>
     </View>)}
     {(shown?.destination || review || keepError || visibleLines.some(line => line.destination)) &&
-      <BoardDirection advice={[shown?.sentence, keepError, ...visibleLines.map(line => line.sentence)]} />}
+      <BoardDirection advice={cardAdvice(check, [shown?.sentence, keepError, ...visibleLines.map(line => line.sentence)])} />}
   </>;
 }
 
@@ -269,7 +273,7 @@ export function CheckCard(props: Props) {
         <Text style={s.why}>{keepError}{review && " " + review}</Text>
       </Next>}
       {blocked && (keepError || (check.kind !== "job" && blocked.destination)) &&
-        <BoardDirection advice={[blocked.reason, blocked.next, keepError, review]} />}
+        <BoardDirection advice={cardAdvice(check, [blocked.reason, blocked.next, keepError, review])} />}
     </View>
   );
 }

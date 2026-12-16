@@ -237,7 +237,10 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       ((policy === "run-disabled" && step.kind === "restart-model-calls") ||
        (policy === "model-calls-paused" && step.kind === "resume-ai"))) blocked.next = step.sentence;
   if (blocked && policy === "model-calls-paused" && step && (step.control === "resume-ai" || check.kind === "stopped")) {
-    if (step.control !== "goal-editor" && step.control !== "check-progress") blocked.next = step.sentence;
+    if (step.control !== "goal-editor" && step.control !== "check-progress") {
+      blocked.next = step.sentence;
+      blocked.destination = step.destination;
+    }
   }
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,

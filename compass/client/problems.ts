@@ -70,8 +70,9 @@ const boardActions = new Set(["resume-ai", "prompt-size", "show-more", "add-line
 export function boardStep(step: Step): Step {
   const { kind, control, sentence } = step;
   const boardReview = !kind && (sentence.includes("keep the goal on the Compass board") || sentence.includes(review));
-  const board = boardActions.has(kind ?? "") || boardActions.has(control ?? "") ||
-    (!kind && /\b(?:Compass board|on the board|Prompt size|Show more)\b/.test(sentence));
+  const board = boardActions.has(kind ?? control ?? "") ||
+    (!kind && /\b(?:on the board|(?:[Oo]n|[Oo]pen|[Cc]heck|to) the Compass board|Prompt size|[Uu]se Show more)\b/.test(sentence) &&
+      !/\b(?:Paseo composer|board is unavailable)\b/i.test(sentence));
   return board ? { ...step, destination: "board", boardReview } : step;
 }
 
