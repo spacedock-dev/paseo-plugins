@@ -1,9 +1,9 @@
 // Publishes a Markdown file to Spacedock Review over the service's own API (/publish.md, /revise.md), with
 // this computer's device credential, and only once that credential is bound to the person's account: an
 // anonymous publish would not show on their Home. The same file sent again revises its live link (same
-// share link, next version); a revoked or expired link is published anew. Each request is saved (exact bytes
+// share link, next version); only implicit sends replace a revoked or expired link. Each request is saved (exact bytes
 // and Idempotency-Key) before it is sent, and a retry sends only those same bytes.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
@@ -12,7 +12,7 @@ import { CredentialError, credentialPath, type DeviceCredential, loadCredential 
 import { acquireLockWait, LockBusy, privateDir } from "./lock";
 import { ReviewError, stateDir, stateHome } from "./relay";
 import { ApiError, apiCall, errorCode, errorSentence, isCount, isShape, isText, readBinding, type Refused, type Reply, type TakenBody } from "./review-api";
-import { isObject } from "./strict-json";
+import { isObject, parseStrict } from "./strict-json";
 import { names, PATHS, type ReplyBody, SHARE_PREFIX } from "../shared/review-paths";
 
 /** `text` with every credential in `secrets` replaced, for an upload refusal's reason. */
@@ -74,6 +74,8 @@ interface Transaction {
   contentType: string;
   /** The device that first sent it: it is never resent under another credential. */
   deviceId: string;
+  /** Binds new saved requests to the original credential, target, key and packet. */
+  proof?: string;
   roomId?: string;
   base?: { briefingId: string; version: number; shareUrl: string };
   /** From a Retry-After, saved before waiting: the request is not sent again before this time (ms since 1970). */
@@ -135,9 +137,14 @@ export async function readPublishRecords(): Promise<PublishRecord[]> {
   return readRecordsForChange().catch(() => []);
 }
 
-async function saveRecord(record: PublishRecord): Promise<void> {
+async function saveRecord(record: PublishRecord, expected?: PublishRecord): Promise<void> {
   await withStore(async () => {
-    const others = (await readRecordsForChange()).filter((r) => !(r.origin === record.origin && r.path === record.path));
+    const records = await readRecordsForChange();
+    const matches = (r: PublishRecord) => r.origin === record.origin && r.path === record.path;
+    if (expected && !sameJson(records.filter(matches), [expected])) {
+      throw new ReviewError("The local record changed during delivery. The request was kept. Check the original review before retrying.");
+    }
+    const others = records.filter((r) => !matches(r));
     await writePrivate(recordsFile(), JSON.stringify([record, ...others].slice(0, 500)));
   });
 }
@@ -150,22 +157,36 @@ async function dropRecord(origin: string, path: string): Promise<void> {
   });
 }
 
-async function pendingFor(origin: string, path: string): Promise<Transaction | null> {
+const PENDING = "An earlier upload is unconfirmed. Its saved request was kept. Check the original file, question, link and device before retrying.";
+
+async function pendingFor(origin: string, path: string, strict = false): Promise<Transaction | null> {
   let names: string[];
   try {
     names = (await readdir(txnDir())).filter((n) => n.endsWith(".json"));
   } catch {
+    if (strict) throw new ReviewError(PENDING);
     return null;
   }
+  let match: Transaction | null = null;
   for (const name of names) {
     try {
-      const txn = JSON.parse(await readFile(join(txnDir(), name), "utf8")) as Transaction;
-      if (txn.origin === origin && txn.path === path) return txn;
-    } catch {
-      // Unreadable: leave it.
+      const raw = await readFile(join(txnDir(), name), "utf8");
+      const txn = (strict ? parseStrict(raw) : JSON.parse(raw)) as Transaction;
+      if (typeof txn.origin !== "string" || typeof txn.path !== "string") throw new ReviewError(PENDING);
+      if (txn.path !== path) continue;
+      if (txn.origin !== origin) {
+        if (strict) throw new ReviewError(PENDING);
+        continue;
+      }
+      if (!strict) return txn;
+      if (match || !/^[a-f0-9]{24}$/.test(txn.id) || name !== `${txn.id}.json`) throw new ReviewError(PENDING);
+      match = txn;
+    } catch (error) {
+      // Another file's transaction can disappear between readdir and readFile.
+      if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw new ReviewError(PENDING);
     }
   }
-  return null;
+  return match;
 }
 
 async function dropTxn(txn: Transaction): Promise<void> {
@@ -272,19 +293,9 @@ async function readSource(path: string, origin: string): Promise<{ real: string;
   }
 }
 
-/** Builds and saves a new request for `bytes`; nothing is sent here. */
-async function prepare(
-  kind: Transaction["kind"],
-  origin: string,
-  path: string,
-  bytes: Buffer,
-  question: string,
-  deviceId: string,
-  base?: PublishRecord,
-): Promise<Transaction> {
-  const documentName = documentNameOf(path);
+/** Reproduce even a pre-upgrade packet for comparison. Only the saved bytes are sent. */
+function packet(bytes: Buffer, documentName: string, question: string, briefingId: string, boundary: string, base?: PublishRecord) {
   const artifactSha256 = sha256(bytes);
-  const briefingId = `briefing:${randomBytes(16).toString("hex")}`;
   const briefing = Buffer.from(
     JSON.stringify({
       type: "Briefing",
@@ -301,13 +312,36 @@ async function prepare(
     briefingSha256: `sha256:${sha256(briefing)}`,
     files: [{ artifactId: ARTIFACT_ID, uri: documentName, mediaType: "text/markdown", rev: `sha256:${artifactSha256}`, size: bytes.length }],
   };
-  const boundary = `spacedock-review-${randomBytes(12).toString("hex")}`;
   const body = multipart(boundary, [
     ...(base ? [{ name: "baseBriefingId", data: Buffer.from(base.briefingId) }] : []),
     { name: "manifest", filename: "manifest.json", type: "application/json", data: Buffer.from(JSON.stringify(manifest)) },
     { name: "briefing", filename: "briefing.json", type: "application/json", data: briefing },
     { name: ARTIFACT_ID, filename: documentName, type: "text/markdown", data: bytes },
   ]);
+  return { body, manifest, artifactSha256 };
+}
+
+function proof(txn: Transaction, credential: DeviceCredential, body: Buffer): string {
+  const { origin, path, kind, roomId, base, deviceId, key, contentType } = txn;
+  return createHmac("sha256", credential.secret)
+    .update(JSON.stringify([origin, path, kind, roomId, base, deviceId, key, contentType]))
+    .update(body).digest("hex");
+}
+
+/** Builds and saves a new request for `bytes`; nothing is sent here. */
+async function prepare(
+  kind: Transaction["kind"],
+  origin: string,
+  path: string,
+  bytes: Buffer,
+  question: string,
+  credential: DeviceCredential,
+  base?: PublishRecord,
+): Promise<Transaction> {
+  const documentName = documentNameOf(path);
+  const briefingId = `briefing:${randomBytes(16).toString("hex")}`;
+  const boundary = `spacedock-review-${randomBytes(12).toString("hex")}`;
+  const { body, manifest, artifactSha256 } = packet(bytes, documentName, question, briefingId, boundary, base);
   const txn: Transaction = {
     id: randomBytes(12).toString("hex"),
     kind,
@@ -320,11 +354,12 @@ async function prepare(
     manifest,
     key: `pub_${randomBytes(32).toString("hex")}`,
     contentType: `multipart/form-data; boundary=${boundary}`,
-    deviceId,
+    deviceId: credential.deviceId,
     ...(base
       ? { roomId: base.roomId, base: { briefingId: base.briefingId, version: base.version, shareUrl: base.shareUrl } }
       : {}),
   };
+  txn.proof = proof(txn, credential, body);
   // The exact bytes and key are on disk before the first send.
   await writePrivate(join(txnDir(), `${txn.id}.bin`), body);
   await writePrivate(join(txnDir(), `${txn.id}.json`), JSON.stringify(txn));
@@ -358,13 +393,17 @@ async function send<R extends { status: number; retryAfter: number | null }>(
   txn: Transaction,
   credential: DeviceCredential,
   call: (init: SendInit) => Promise<R>,
+  check?: BeforeRevise,
 ): Promise<R | null> {
-  const body = await readFile(join(txnDir(), `${txn.id}.bin`));
+  const body = await readFile(join(txnDir(), `${txn.id}.bin`)).catch(() => {
+    throw new ReviewError("Cannot read the saved upload. Its record was kept. Check the original review before retrying.");
+  });
   for (let attempt = 1; ; attempt += 1) {
     // The service's wait holds across calls and restarts: nothing is sent before it ends.
     const left = (txn.notBefore ?? 0) - Date.now();
     if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
     if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+    await check?.(txn, body);
     let reply: R | null;
     try {
       reply = await call({
@@ -400,7 +439,7 @@ function askedToWait(ms: number): string {
 }
 
 const UNSURE =
-  "Not sure the upload reached Spacedock Review. Send it again: the same upload is resent, so no second copy is made.";
+  "Not sure the upload reached Spacedock Review. The request was kept. Retry with the same file, question, link and device to confirm it.";
 
 /** Reads the service's record of an accepted Briefing; null when it says it has none. */
 async function acceptance(origin: string, credential: DeviceCredential, briefingId: string): Promise<Acceptance | null> {
@@ -463,7 +502,7 @@ function acceptRevise(txn: Transaction, reply: ReviseTaken): PublishRecord {
   if (r.roomId !== txn.roomId || r.baseBriefingId !== base.briefingId || shareUrl !== base.shareUrl || r.version !== base.version + 1) {
     throw new ReviewError(UNSURE);
   }
-  return recordOf(txn, shareUrl, txn.roomId!, base.version + 1, r.expiresAt);
+  return recordOf(txn, shareUrl, txn.roomId!, r.version, r.expiresAt);
 }
 
 /** A link the service no longer revises: revoked, disabled, expired or unknown. */
@@ -479,12 +518,14 @@ function answered<R extends { status: number; retryAfter: number | null }>(reply
     if (reply?.retryAfter) throw new ReviewError(askedToWait(reply.retryAfter * 1000));
     throw new ReviewError(UNSURE);
   }
+  // An undocumented 2xx is neither a receipt nor a definite refusal.
+  if (reply.status < 400 && reply.status !== 200 && reply.status !== 201) throw new ReviewError(UNSURE);
   return reply;
 }
 
 /** Saves an accepted send's record and drops the saved request. */
-async function keep(txn: Transaction, record: PublishRecord): Promise<PublishRecord> {
-  await saveRecord(record);
+async function keep(txn: Transaction, record: PublishRecord, expected?: PublishRecord): Promise<PublishRecord> {
+  await saveRecord(record, expected);
   await dropTxn(txn);
   return record;
 }
@@ -507,8 +548,9 @@ function refusal(txn: Transaction, credential: DeviceCredential, status: number,
 }
 
 /** Sends `txn` and settles it. Returns the record, or "gone" when a revise found its link no longer live. */
-async function complete(txn: Transaction, credential: DeviceCredential): Promise<PublishRecord | "gone"> {
+async function complete(txn: Transaction, credential: DeviceCredential, guard?: RevisionGuard): Promise<PublishRecord | "gone"> {
   if (txn.kind === "publish") {
+    if (guard) throw new ReviewError(PENDING);
     const reply = answered(await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.briefing, init)));
     if (reply.status === 200 || reply.status === 201) return keep(txn, await acceptPublish(txn, credential, reply));
     // A definite refusal: this request is not sent again.
@@ -516,9 +558,9 @@ async function complete(txn: Transaction, credential: DeviceCredential): Promise
     throw refusal(txn, credential, reply.status, errorCode(reply), errorSentence(reply));
   }
   const reply = answered(
-    await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` })),
+    await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` }), guard?.check),
   );
-  if (reply.status === 200 || reply.status === 201) return keep(txn, acceptRevise(txn, reply));
+  if (reply.status === 200 || reply.status === 201) return keep(txn, acceptRevise(txn, reply), guard?.target);
   // A definite refusal: this request is not sent again.
   await dropTxn(txn);
   if (reply.status === 409 && errorCode(reply) === "STALE_BASE") {
@@ -535,12 +577,15 @@ async function complete(txn: Transaction, credential: DeviceCredential): Promise
 /** Calls for one origin and file, queued in this process; the per-file lock covers other processes. */
 const queues = new Map<string, Promise<unknown>>();
 
-export async function publishMarkdown(path: string, question?: string, origin: string = REVIEW_ORIGIN): Promise<PublishResult> {
+export async function publishMarkdown(path: string, question?: string, origin: string = REVIEW_ORIGIN, expectedUrl?: string): Promise<PublishResult> {
+  if (expectedUrl !== undefined && !shareOk(origin, expectedUrl)) {
+    throw new ReviewError("Give the full original share link from this publishing service.");
+  }
   const real = isAbsolute(path) ? await realpath(path).catch(() => path) : path;
   const key = `${origin}\u0000${real}`;
   const run = (queues.get(key) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => withFileLock(key, () => publishLocked(path, question, origin)));
+    .then(() => withFileLock(key, () => publishLocked(path, question, origin, real, expectedUrl)));
   queues.set(key, run);
   const clear = () => {
     if (queues.get(key) === run) queues.delete(key);
@@ -565,8 +610,88 @@ async function withFileLock<T>(key: string, work: () => Promise<T>): Promise<T> 
   }
 }
 
-async function publishLocked(path: string, question: string | undefined, origin: string): Promise<PublishResult> {
+const MISMATCH = "Cannot verify this file's original review. Check the original path and share link on the publishing computer.";
+type BeforeRevise = (txn: Transaction, body: Buffer) => Promise<void>;
+interface RevisionGuard {
+  target: PublishRecord;
+  check: BeforeRevise;
+}
+
+async function original(origin: string, path: string, expectedUrl: string): Promise<PublishRecord> {
+  const records = await readRecordsForChange().catch(() => {
+    throw new ReviewError(MISMATCH);
+  });
+  const matches = records.filter((r) => r.origin === origin && r.path === path);
+  const [record] = matches;
+  if (matches.length !== 1 || record.shareUrl !== expectedUrl ||
+      !/^room_[a-z2-7]+$/.test(record.roomId) || typeof record.briefingId !== "string" || !record.briefingId.trim() ||
+      !Number.isSafeInteger(record.version) || record.version < 1 ||
+      !(record.expiresAt === null || (typeof record.expiresAt === "string" && Date.parse(record.expiresAt) > Date.now()))) {
+    throw new ReviewError(MISMATCH);
+  }
+  return record;
+}
+
+async function reviseOnly(
+  target: PublishRecord,
+  path: string,
+  bytes: Buffer,
+  wanted: string,
+  credential: DeviceCredential,
+  pending: Transaction | null,
+): Promise<PublishResult> {
+  const { origin, path: real } = target;
+  // No path from here to publish, including a refused or previously unanswered revise.
+  const checkTarget = async () => {
+    const current = await readSource(path, origin);
+    const device = await loadCredential(origin);
+    if (current.real !== real || !current.bytes.equals(bytes) || device?.deviceId !== credential.deviceId ||
+        device.secret !== credential.secret || !sameJson(await original(origin, real, target.shareUrl), target)) {
+      throw new ReviewError(MISMATCH);
+    }
+  };
+  await checkTarget();
+  if (
+    pending && (
+      pending.kind !== "revise" || pending.deviceId !== credential.deviceId ||
+      pending.roomId !== target.roomId || pending.base?.briefingId !== target.briefingId ||
+      pending.base.version !== target.version || pending.base.shareUrl !== target.shareUrl ||
+      pending.artifactSha256 !== sha256(bytes) || pending.question !== wanted ||
+      pending.documentName !== documentNameOf(real) || typeof pending.key !== "string" ||
+      !/^pub_[a-f0-9]{64}$/.test(pending.key) || typeof pending.contentType !== "string" ||
+      typeof pending.briefingId !== "string" || !/^briefing:[a-f0-9]{32}$/.test(pending.briefingId)
+    )
+  ) {
+    throw new ReviewError(PENDING);
+  }
+  const txn = pending ?? (await prepare("revise", origin, real, bytes, wanted, credential, target));
+  const check: BeforeRevise = async (saved, body) => {
+    const boundary = /^multipart\/form-data; boundary=(spacedock-review-[a-f0-9]{24})$/.exec(saved.contentType)?.[1];
+    if (!boundary || (saved.proof !== undefined && proof(saved, credential, body) !== saved.proof)) {
+      throw new ReviewError(PENDING);
+    }
+    const expected = packet(bytes, saved.documentName, wanted, saved.briefingId, boundary, target);
+    if (!expected.body.equals(body) || !sameJson(expected.manifest, saved.manifest)) {
+      throw new ReviewError(PENDING);
+    }
+    // Binding checks, disk writes and Retry-After can all take time. Recheck before every POST.
+    await checkTarget();
+  };
+  const done = await complete(txn, credential, { target, check });
+  if (done === "gone") throw new ReviewError("The original review is no longer available.");
+  return result(done, true);
+}
+
+async function publishLocked(
+  path: string,
+  question: string | undefined,
+  origin: string,
+  lockedPath: string,
+  expectedUrl?: string,
+): Promise<PublishResult> {
   const { real, bytes } = await readSource(path, origin);
+  if (real !== lockedPath) throw new ReviewError(MISMATCH);
+  const target = expectedUrl === undefined ? null : await original(origin, real, expectedUrl);
   let credential: DeviceCredential | null;
   try {
     credential = await loadCredential(origin);
@@ -593,7 +718,8 @@ async function publishLocked(path: string, question: string | undefined, origin:
   // An earlier send of this file that was never settled comes first, and only as it was saved: the same bytes
   // and key, by the same device. It is never dropped on a guess (a 404 readback may only mean "not yet"); only
   // the service's answer settles it.
-  const pending = await pendingFor(origin, real);
+  const pending = await pendingFor(origin, real, target !== null);
+  if (target) return reviseOnly(target, path, bytes, wanted, credential, pending);
   if (pending) {
     if (pending.deviceId !== credential.deviceId) {
       throw new ReviewError(
@@ -611,11 +737,11 @@ async function publishLocked(path: string, question: string | undefined, origin:
     (r) => r.origin === origin && r.path === real && !(r.expiresAt && Date.parse(r.expiresAt) <= Date.now()),
   );
   if (live) {
-    const done = await complete(await prepare("revise", origin, real, bytes, wanted, credential.deviceId, live), credential);
+    const done = await complete(await prepare("revise", origin, real, bytes, wanted, credential, live), credential);
     if (done !== "gone") return result(done, true);
     await dropRecord(origin, real);
   }
-  const done = await complete(await prepare("publish", origin, real, bytes, wanted, credential.deviceId), credential);
+  const done = await complete(await prepare("publish", origin, real, bytes, wanted, credential), credential);
   // Only a revise can find its link gone.
   if (done === "gone") throw new ReviewError(UNSURE);
   return result(done);
