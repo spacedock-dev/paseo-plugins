@@ -139,6 +139,7 @@ async function open(provider = "claude", compact = false, departure = true, unda
   panel = structuredClone(examples[provider === "claude" ? 1 : 11].body);
   panel.reading_job = null;
   if (undated) panel.checked_at = null;
+  Object.assign(panel.drift_view, { unsettled: false, unsettled_count: 0 });
   panel.drift_view.stale = null;
   if (departure) {
     panel.drift_view.pill = { source: "analysis", level: "high", so_far: false };
@@ -1212,7 +1213,8 @@ it("The reader keeps the earlier level without a steering preview for an unsettl
   await pollPanel();
   expect(watchStarted).toHaveBeenCalledOnce();
   expect(text()).toContain("Earlier level: Off course");
-  expect(text()).not.toContain("Steer back");
+  expect(text()).toContain("Settle your message first.");
+  expect(text()).not.toMatch(/Steer back|Check progress again/);
 });
 
 it("The reader gets Refresh without Check progress again after an earlier suggestion is refused", async () => {
