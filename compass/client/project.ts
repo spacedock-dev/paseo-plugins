@@ -135,6 +135,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (stale) {
     const earlier = !reason && earlierCheck(p);
     return { kind: "stale", stale, checkedAgo, reason,
+      laterMessage: stale === "work" && d.stale?.before != null && hasOpenMessages(d),
       earlierLevel: earlier && !codex ? earlierLevel(d) : undefined,
       departures: earlier ? departures(p) : undefined };
   }

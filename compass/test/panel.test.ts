@@ -2313,6 +2313,7 @@ it("The reader gets board guidance when only the open message count remains", ()
 it("The reader sees the local retry time after a press and the updated time on the next watch", async () => {
   render();
   emit(ready());
+  vi.setSystemTime(new Date(2030, 0, 1, 7, 30));
   const retry_at = new Date(2030, 0, 1, 8, 5).getTime() / 1000;
   invoke.mockResolvedValueOnce({ state: "daily-cap", retry_at });
   await press("Check progress again");
@@ -2574,4 +2575,21 @@ it("The reader can review earlier evidence without a steering offer while checks
   act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
   expect(text()).toContain("From the earlier check");
   expect(text()).not.toContain("Steer back");
+});
+
+it("The reader sees changed work as the cause when an open message predates the check", () => {
+  render();
+  const p = reviewPanel();
+  p.drift_view.stale = { kind: "work", before: null };
+  emit(p);
+  expect(text()).toMatch(/Out of date.*because the work has changed.*Settle your message first/);
+  expect(text()).not.toMatch(/because you sent a later message|Uses AI/);
+});
+
+it("The reader sees tomorrow when the daily limit lifts across local midnight", () => {
+  vi.setSystemTime(new Date(2029, 11, 31, 23, 30));
+  render();
+  const retry_at = new Date(2030, 0, 1, 8, 5).getTime() / 1000;
+  emit({ ...ready(), reading_reason: "daily-cap", retry_at });
+  expect(text()).toContain("You can check progress again at 08:05 tomorrow.");
 });

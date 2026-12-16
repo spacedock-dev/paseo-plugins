@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { createElement } from "react";
 import { ActivityIndicator } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
@@ -254,4 +256,13 @@ it("The reader sees the departure without correction controls when there is no s
   for (const accessibilityLabel of ["Put in composer", "Copy"]) {
     expect(view.root.findAllByProps({ accessibilityLabel })).toHaveLength(0);
   }
+});
+
+it("The reader sees Live monitor inside the mockup check card before the level", () => {
+  const html = readFileSync(new URL("../design/mockup.html", import.meta.url), "utf8");
+  const script = html.split("<script>")[1].split("function goalCard")[0];
+  const card = runInNewContext(script + "setScene(); checkCard(SESSIONS[active]);", {
+    URLSearchParams, location: { search: "?state=live" }, document: { documentElement: { dataset: {} } },
+  });
+  expect(card).toMatch(/Is it on track\?[\s\S]*Live monitor[\s\S]*On track/);
 });

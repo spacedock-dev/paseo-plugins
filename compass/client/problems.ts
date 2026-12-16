@@ -40,7 +40,11 @@ export function policyProblem(reason: string | null, retryAt?: number) {
     case "model-calls-paused": return { ...problem(reason), paused: true };
     case "daily-cap": {
       const clock = time(retryAt);
-      return clock ? { ...problem(reason), next: `You can check progress again at ${clock}.` } : problem(reason);
+      if (!clock || retryAt == null) return problem(reason);
+      const at = new Date(retryAt * 1000);
+      const now = new Date();
+      const day = at > now && at.toDateString() !== now.toDateString() ? " tomorrow" : "";
+      return { ...problem(reason), next: `You can check progress again at ${clock}${day}.` };
     }
     case "store-unavailable":
     case "run-disabled":

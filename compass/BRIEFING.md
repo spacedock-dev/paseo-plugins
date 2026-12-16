@@ -130,6 +130,7 @@ time, the panel says “Check time unavailable”.
 When AI use is paused, the resume step follows that summary.
 At the daily limit, the panel shows the next check time in your local
 time, including when you reach the limit as you press Check progress.
+If the limit lifts the next day, the time includes “tomorrow”.
 Older boards that omit the time keep the “Wait until tomorrow” message.
 
 A failed or cancelled check shows the board's advice when available.

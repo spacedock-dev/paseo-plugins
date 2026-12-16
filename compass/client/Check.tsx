@@ -237,7 +237,7 @@ function Body({ data, edit }: Props) {
         <Text style={s.caption}>Last saved check</Text>
         <Headline title="Out of date" />
         {check.earlierLevel && <Text style={s.why}>{check.earlierLevel}</Text>}
-        <Text style={s.why}>{check.stale === "work" && data.session.unsettled ?
+        <Text style={s.why}>{check.laterMessage ?
           "Compass marked this check out of date because you sent a later message." : staleReasons[check.stale]}</Text>
         {check.reason && <Text style={s.why}>{check.reason}</Text>}
         {!check.earlierLevel && <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>}

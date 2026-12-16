@@ -1394,3 +1394,23 @@ it("The reader receives the daily retry time from a fresh read or a refused chec
     expect(await call("press", input)).toEqual({ state: "daily-cap", retry_at });
   }
 });
+
+it.each([0, -1, 8.64e12 + 1])("The reader receives no invalid retry time (%s) from the panel or a refused press", async retry_at => {
+  read = { status: 200, body: { ...claude, reading_reason: "daily-cap", retry_at } };
+  const result = await call();
+  expect(result.panel).toMatchObject({ reading_reason: "daily-cap" });
+  expect(result.panel).not.toHaveProperty("retry_at", retry_at);
+  read = idle;
+  action = { status: 429, body: { reading: { reason: "daily-cap", retry_at } } };
+  expect(await call("press", await bound())).toEqual({ state: "daily-cap" });
+});
+
+it("The reader receives no daily retry time when AI use is paused", async () => {
+  read = { status: 200, body: { ...claude, reading_reason: "model-calls-paused", retry_at: 1900000000 } };
+  expect(await call("press", await bound())).toEqual({ state: "model-calls-paused" });
+});
+
+it("The reader receives no unrelated retry time when the nested daily limit omits it", async () => {
+  action = { status: 429, body: { reading: { reason: "daily-cap" }, retry_at: 1900000000 } };
+  expect(await call("press", await bound())).toEqual({ state: "daily-cap" });
+});
