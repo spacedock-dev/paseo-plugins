@@ -60,12 +60,13 @@ const drift = z.object({
   state: text,
   annotate: flag, reading: flag, malformed: text, unsettled: flag, unsettled_count: number,
   drafted: flag, limited: flag, entry_count: count, window_count: count, lines: z.array(line),
-  departures: strings, cited: strings,
+  departures: strings, cited: strings, goal_messages_only: flag.optional().catch(undefined),
   priors: z.array(z.object({ key: text, read_at: time, answer: text, cites: strings,
     numbers: strings, clause: text, detail: text }).partial()),
   live_on: flag, revision: count, so_far: flag, latest_check_withheld: flag, failed_check: flag,
   analysis: z.object({ level: text, reasons: strings, withheld: flag }).nullable(),
-  estimate: z.object({ level: text, source: text, save: flag }).partial().nullable(),
+  estimate: z.object({ level: text, source: text, save: flag,
+    reasons: strings.optional().catch(undefined), source_line: text.optional().catch(undefined) }).partial().nullable(),
   pill: z.object({ level: text, source: text, so_far: flag.optional() }).nullable(),
   earlier_level: z.object({ level: text, read_at: number }).nullish().catch(undefined),
   stale: z.object({ kind: text, before: time }).nullable(),
@@ -73,7 +74,8 @@ const drift = z.object({
 const monitor = z.object({
   on: flag, episode: count, started_at: time, banner_due_at: time, deadline: time, confirm_by: time,
   visible: flag, last_end: z.object({ reason: text, at: number }).nullable(),
-  level: z.object({ level: text, at: number, reasons: strings }).partial().nullable(),
+  level: z.object({ level: text, at: number, reasons: strings,
+    floor_applied: flag.optional().catch(undefined), reason: text.optional().catch(undefined) }).partial().nullable(),
   label: text, destination: text.nullable(), notice_due: flag, disclosure: text.nullable(),
   model: text.nullable(), interval_sec: number, now: number,
 }).partial();
@@ -91,7 +93,7 @@ const keepGoal = z.strictObject({
   }),
 });
 
-const step = z.object({ sentence: text, control: text.nullable() });
+const step = z.object({ kind: text.optional().catch(undefined), sentence: text, control: text.nullable() });
 export const panel = z.object({
   selection: z.object({ selected_entries: count }).nullish(),
   next_step: step.nullable(), line_steps: z.record(text, step),
@@ -110,6 +112,7 @@ export const panel = z.object({
   }),
   // An incomplete optional offer must leave the ordinary board step usable.
   keep_goal: keepGoal.optional().catch(undefined),
+  goal_messages_only: flag.optional().catch(undefined), explanation: words.optional().catch(undefined),
   no_departure_cited: flag.optional().catch(undefined),
   start_to_last_activity_seconds: count.catch(null).optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
@@ -143,8 +146,15 @@ export function hasOpenMessages(d: Panel["drift_view"]) {
   return d.unsettled === true || (d.unsettled_count ?? 0) > 0;
 }
 
-export function retryBlocked({ next_step, drift_view: d, session: s }: Panel) {
-  if (hasOpenMessages(d)) return true;
+// A wait with a check control asks for more work. A first-check refusal has no control.
+export function firstCheckRefused({ drift_view: d, next_step: step }: Panel) {
+  return !d.reading && !d.pill && (step?.kind === "restart-model-calls" ||
+    step?.kind === "resume-ai" || (step?.kind === "wait" && !step.control));
+}
+
+export function retryBlocked(panel: Panel) {
+  const { next_step, drift_view: d, session: s } = panel;
+  if (hasOpenMessages(d) || firstCheckRefused(panel)) return true;
   // A second action beside Edit needs positive evidence.
   return next_step?.control === "goal-editor" && (s.reading_eligibility?.ok !== true ||
     !s.annotation_goal?.trim() || d.unsettled !== false || d.unsettled_count !== 0 ||

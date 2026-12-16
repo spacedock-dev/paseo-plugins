@@ -1414,3 +1414,47 @@ it("The reader receives no unrelated retry time when the nested daily limit omit
   action = { status: 429, body: { reading: { reason: "daily-cap" }, retry_at: 1900000000 } };
   expect(await call("press", await bound())).toEqual({ state: "daily-cap" });
 });
+
+it("The reader gets optional board explanations and action kinds through the daemon", async () => {
+  const additions = { goal_messages_only: true, explanation: "Only messages.",
+    next_step: { kind: "name-result", sentence: "Name a result.", control: "goal-editor" },
+    drift_view: { ...claude.drift_view, estimate: { source: "live", source_line: "Live source.", reasons: ["failed-check"] } } };
+  read = { status: 200, body: { ...idle.body, ...additions } };
+  expect((await call()).panel).toMatchObject(additions);
+});
+
+it("The reader cannot start a first check after the board withdraws the offer", async () => {
+  const body = { ...idle.body, drift_view: { ...claude.drift_view, reading: false, pill: null } };
+  read = { status: 200, body: { ...body,
+    next_step: { kind: "check-progress", control: null, sentence: "Read the record." } } };
+  const input = await bound();
+  read = { status: 200, body: { ...body, next_step: { kind: "wait", control: null, sentence: "Unavailable in this build." } } };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader can tell when the estimate raised the monitor level", async () => {
+  const live_monitor = { level: { level: "high", floor_applied: true } };
+  read = { status: 200, body: { ...idle.body, live_monitor } };
+  expect((await call()).panel).toMatchObject({ live_monitor });
+});
+
+it("The reader keeps the board step when optional explanations and sources are malformed", async () => {
+  read = { status: 200, body: { ...idle.body, goal_messages_only: "yes", explanation: 42,
+    next_step: { kind: false, sentence: "Review the result.", control: null },
+    live_monitor: { level: { level: "high", reason: [], floor_applied: "yes" } },
+    drift_view: { ...claude.drift_view, goal_messages_only: 1,
+      estimate: { source: "live", source_line: {}, reasons: ["failed-check", null] } } } };
+  expect((await call()).panel).toMatchObject({
+    goal_messages_only: undefined, explanation: undefined,
+    next_step: { kind: undefined, sentence: "Review the result." },
+    live_monitor: { level: { reason: undefined, floor_applied: undefined } },
+    drift_view: { goal_messages_only: undefined,
+      estimate: { source: "live", source_line: undefined, reasons: undefined } },
+  });
+});
+
+it("The reader gets the fallback when the board explanation is blank", async () => {
+  read = { status: 200, body: { ...idle.body, explanation: "  " } };
+  expect((await call()).panel).toMatchObject({ explanation: undefined });
+});

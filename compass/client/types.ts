@@ -30,6 +30,7 @@ export type Departure = {
 export type Result = {
   kind: "result";
   why: string;
+  sourceLine?: string;
   estimate?: "Live estimate" | "Live monitor";
   soFar?: boolean;
   checkedAgo?: string;
@@ -56,7 +57,7 @@ export type Session = {
   numbered?: number;
   selected?: number;
   checksLeft?: number;
-  step?: { sentence: string; control: string | null };
+  step?: NonNullable<Panel["next_step"]>;
   keep?: Panel["keep_goal"];
   keepError?: string;
   lines?: { clause: string; sentence: string }[];
