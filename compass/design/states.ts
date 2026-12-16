@@ -121,7 +121,7 @@ export const states = {
   unsupported: { ...problem("Compass can't check this kind of session yet.", "Open a Claude Code or Codex session."), provider: "gemini" },
   "first-press": session({ ...checking, notice: routes.claude.disclosure }),
   privacy: { ...session(off), privacyOpen: true },
-  live: session(on, { ...early, liveOn: true }),
+  live: session({ ...on, estimate: "Live monitor" }, early),
   history: { ...session(off), historyOpen: true },
   edit: { ...unchecked, edit: { text: goal.text } },
   composer: { ...session(off), correction: "composer" },
@@ -137,7 +137,7 @@ export const states = {
   starting: problem("The agent is starting.", "Compass will look for the session when the agent is ready."),
   missing: problem("Compass has not found this session.", "Check that this session appears on the Compass board."),
   paused: blocked("AI use is paused.", "Resume AI use on the Compass board.", base.reading),
-  "daily-cap": blocked("You reached the daily limit for checks.", "Wait until tomorrow for another check.", { limit: 100, used: 100 }),
+  "daily-cap": blocked("You reached the daily limit for checks.", "You can check progress again at 14:35.", { limit: 100, used: 100 }),
   failed: stopped("The check timed out."),
   cancelled: stopped("Check cancelled."),
   conflict: {

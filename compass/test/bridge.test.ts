@@ -453,7 +453,7 @@ it("The reader receives a failed or cancelled check only when the board says it 
 });
 
 it("The reader cannot spend against unreadable goals or a missing route", async () => {
-  for (const changes of [{ annotate_unreadable: "unreadable" }, { annotate: false }, { reading_route: null },
+  for (const changes of [{ goals_off: true }, { annotate_unreadable: "unreadable" }, { annotate: false }, { reading_route: null },
     { session: { ...claude.session, annotation_goal_unreadable: true } }]) {
     read = { status: 200, body: { ...claude, ...changes } };
     expect((await call("press", await bound())).state).toBe("unavailable");
@@ -1262,7 +1262,7 @@ it("The reader cannot keep after a different goal, revision, board, missing offe
     { session: { ...panel.session, annotation_goal: "New words" } },
     { session: { ...panel.session, annotation_revision: 2 } },
     { session: { ...panel.session, annotation_goal: null }, draft: codex.draft },
-    { annotate: false }, { annotate_unreadable: "offline" },
+    { goals_off: true }, { annotate: false }, { annotate_unreadable: "offline" },
     { session: { ...panel.session, annotation_goal_unreadable: true } },
     { session: { ...panel.session, annotation_goal_unreadable: null } },
     { drift_view: { ...panel.drift_view, state: "unavailable" } },
@@ -1356,12 +1356,19 @@ it("The reader spends no check when a fresh read cannot confirm a saved retry be
   expect(posts()).toHaveLength(1);
 });
 
-it("The reader can still check stale work when the board offers Check progress despite a later message", async () => {
+it("The reader cannot pay for a stale check until a later message is settled", async () => {
   const p = structuredClone(examples[12].body);
   p.next_step = examples[11].body.next_step;
   p.drift_view.stale = { kind: "work", before: p.checked_at };
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0 });
   read = { status: 200, body: p };
   const input = await bound();
+  for (const change of [{ unsettled: true }, { unsettled_count: 1 }]) {
+    read = { status: 200, body: { ...p, drift_view: { ...p.drift_view, ...change } } };
+    expect(await call("press", input)).toEqual({ state: "changed" });
+  }
+  expect(posts()).toEqual([]);
+  read = { status: 200, body: p };
   expect(await call("press", input)).toMatchObject({ state: "running" });
   expect(posts()).toHaveLength(1);
 });
@@ -1371,5 +1378,19 @@ it("The reader receives no blank or non-text Keep refusal reason", async () => {
   for (const message of ["  ", 42]) {
     action = { status: 200, body: { ok: false, outcome: "refused", reason: { message } } };
     expect(await call("keep", input)).toEqual({ state: "keep-refused", reason: undefined });
+  }
+});
+
+it("The reader receives the daily retry time from a fresh read or a refused check", async () => {
+  const retry_at = 1900000000;
+  const input = await bound();
+  read = { status: 200, body: { ...claude, reading_reason: "daily-cap", retry_at } };
+  expect(await call("press", input)).toEqual({ state: "daily-cap", retry_at });
+  expect(posts()).toHaveLength(0);
+  read = { status: 200, body: claude };
+  const limit = { reason: "daily-cap", retry_at };
+  for (const body of [limit, { reading: limit, retry_at: 1 }]) {
+    action = { status: 429, body };
+    expect(await call("press", input)).toEqual({ state: "daily-cap", retry_at });
   }
 });

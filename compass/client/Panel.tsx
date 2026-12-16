@@ -68,7 +68,7 @@ function GoalCard({ data, edit }: { data: Reading; edit?: () => void }) {
 
 function SessionBody({ data }: { data: Reading }) {
   const s = useStyles();
-  const { goal, liveOn, check, blocked } = data.session;
+  const { goal, check, blocked } = data.session;
   const saved = "text" in goal ? goal.text : "";
   const [local, setDraft] = useState(data.edit?.text);
   const draft = data.actions ? data.edit?.text : local;
@@ -106,7 +106,6 @@ function SessionBody({ data }: { data: Reading }) {
   }
   return <>
     <GoalCard data={data} edit={edit} />
-    {liveOn && <Text style={s.label}>Live monitor is on. Compass checks progress while you view this session.</Text>}
     {("text" in goal || check.kind === "job" || (goal.kind === "none" && blocked)) && <CheckCard data={data} edit={edit} />}
     <Activity session={data.session} />
     <Details data={data} />

@@ -95,6 +95,11 @@ async function press(label: string) {
   expect(control.disabled).toBe(false);
   await act(async () => { control.onPress(); });
 }
+function settledSample(index: number) {
+  const p = sample(index);
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0 });
+  return p;
+}
 function ready() {
   const panel = sample();
   panel.reading_job = null;
@@ -276,13 +281,13 @@ it("The reader sees only current levels and never mistakes a withheld or live es
   p.drift_view.pill!.source = "monitor";
   p.drift_view.live_on = true;
   emit(p);
-  expect(text()).toMatch(/Live monitor is on.*Live estimate.*On track/);
+  expect(text()).toMatch(/Live monitor So far: On track/);
   expect(text()).not.toContain("Checked ");
 });
 
 it.each([true, false])("The reader sees the time of an out-of-date check or learns that the time is unavailable (paused %s)", paused => {
   render();
-  const p = sample(11);
+  const p = settledSample(11);
   p.checked_at = new Date(2026, 2, 10, 14, 37).getTime() / 1000;
   if (paused) {
     p.reading_reason = "model-calls-paused";
@@ -304,10 +309,11 @@ it.each([true, false])("The reader sees the time of an out-of-date check or lear
 
 it("The reader sees published card and line steps without a board-only control or an automatic press", async () => {
   render();
-  emit(sample(11));
+  const stale = settledSample(11);
+  emit(stale);
   expect(text()).toMatch(/Out of date.*work has changed.*Check progress again for a reading.*Run a check that shows/);
   emit(sample(12));
-  expect(text()).toMatch(/Can't tell.*Next step You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
+  expect(text()).toMatch(/Can't tell.*Next step Settle your message first. You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
   expect(text()).not.toContain("Settle the direction");
   expect(text()).not.toMatch(/uncited|later-direction/);
   expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(0);
@@ -874,7 +880,7 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     expect(text()).toContain(answer);
     expect(view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Edit goal" })).toHaveLength(1);
     // A later message puts Edit goal on the next step; otherwise it sits beside the goal.
-    if (answer === "Can't tell") expect(text()).toMatch(/Next step You sent a later message.*Edit goal/);
+    if (answer === "Can't tell") expect(text()).toMatch(/Next step Settle your message first. You sent a later message.*Edit goal/);
     if (answer === "Too early to tell") expect(text()).toContain("Goal Edit goal");
     await press("Edit goal");
     expect(input().value).toBe(p.session.annotation_goal);
@@ -922,14 +928,18 @@ it("The reader sees a live estimate as distinct from a saved reading, including 
   p.drift_view.estimate = { level: "not_enough", source: "monitor" };
   p.next_step = { sentence: "Give it time.", control: "check-progress" };
   emit(p);
-  expect(text()).toMatch(/Too early to tell.*Give it time.*Check progress/);
+  expect(text()).toMatch(/Live monitor.*Too early to tell.*Give it time.*Check progress/);
   expect(text()).not.toMatch(/Not checked yet|Checked at/);
   p.drift_view.pill = { level: "medium", source: "monitor", so_far: true };
   p.drift_view.estimate.level = "medium";
+  p.drift_view.pill.source = "live";
+  emit(p);
+  expect(text()).toMatch(/Live estimate.*Slightly off course/);
+  p.drift_view.pill.source = "monitor";
   p.reading_reason = "run-disabled";
   emit(p);
   await press("Show technical details");
-  expect(text()).toMatch(/turned off.*Live estimate.*Slightly off course/);
+  expect(text()).toMatch(/turned off.*Live monitor.*Slightly off course/);
   expect(text()).not.toMatch(/Daily checks|Entries read|Last saved check|Give it time/);
 });
 
@@ -970,7 +980,7 @@ it("The reader never sees a current level for an unreadable, refused, stale or m
   p.drift_view.stale = { kind: "intent", before: null };
   emit(p);
   expect(text()).toMatch(/Ended.*Out of date/);
-  for (const change of [{ annotate: false }, { annotate_unreadable: "missing" }]) {
+  for (const change of [{ annotate: false }, { annotate_unreadable: "  " }]) {
     emit({ ...ready(), ...change });
     expect(text()).toContain("Saved goal unavailable");
   }
@@ -1124,7 +1134,7 @@ it("The reader can return to a phone draft over a file without adopting it", () 
 
 it("The reader sees too early for unfinished work and a retry only when the board offers it", () => {
   render();
-  const p = sample(12);
+  const p = settledSample(12);
   p.drift_view.analysis!.reasons = ["outcome-not-reached"];
   p.next_step = { control: "check-progress", sentence: "Check after another turn." };
   emit(p);
@@ -1504,7 +1514,7 @@ it("The reader sees a new board policy immediately after a different press refus
 });
 
 function previousAttempt() {
-  const p = sample(14);
+  const p = settledSample(14);
   p.reading_reason = "";
   p.next_step = { sentence: "Try again.", control: "check-progress" };
   return p;
@@ -1659,7 +1669,7 @@ it("The reader gets an explanation and one step for an unknown refusal", () => {
 
 it("The reader sees no line advice from a prior result after a failed retry", async () => {
   render();
-  const p = sample(12);
+  const p = settledSample(12);
   p.next_step = { sentence: "Try the check.", control: "check-progress" };
   emit(p);
   expect(text()).toContain("Check progress again.");
@@ -1966,7 +1976,7 @@ it("The reader sees every later message in full and keeps the displayed review o
   expect(text()).not.toContain("Keep goal");
 });
 
-it("The reader can keep before a first check or alongside other advice without losing that advice", () => {
+it("The reader can settle a message before a first check or a retry", () => {
   render();
   const p = reviewPanel();
   p.drift_view.reading = false;
@@ -1974,7 +1984,8 @@ it("The reader can keep before a first check or alongside other advice without l
   p.next_step = { control: null, sentence: "Check progress to read the record against your goal." };
   for (const next of [p, { ...reviewPanel(10), reading_job: null, reading_reason: "" }, reviewPanel(13)]) {
     emit(next);
-    expect(text()).toContain(next.next_step!.sentence);
+    expect(text()).toContain("Settle your message first.");
+    expect(text()).not.toMatch(/Uses AI|Check progress to read|Check progress again for/);
     expect(button("Keep goal").disabled).toBe(false);
     expect(view.root.findAllByProps({ accessibilityLabel: "Edit goal" })).toHaveLength(1);
   }
@@ -2080,13 +2091,13 @@ it("The reader cannot edit during Keep and a late refusal cannot replace another
   expect(button("Keep goal").disabled).toBe(false);
 });
 
-it("The reader still gets Keep goal when a Can't tell check already has its own retry", () => {
+it("The reader gets Keep goal instead of the retry offered for Can't tell", () => {
   render();
   const p = reviewPanel();
   p.next_step = { control: "check-progress", sentence: "Try the check again." };
   emit(p);
   expect(text()).toContain("Edit goal Keep goal");
-  expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(1);
+  expect(text()).not.toMatch(/Try the check again|Uses AI/);
 });
 
 it.each(["unwithheld", "Codex", "missing analysis", "unknown failure"])(
@@ -2224,7 +2235,7 @@ it.each(["settlement", "revision", "job", "board", "reload", "local check"])(
       expect(text()).not.toMatch(/Read this again|Review the messages|Next step/);
     }
     if (change === "local check") {
-      emit({ ...p, next_step: { control: "check-progress", sentence: "Try again." } });
+      emit({ ...settledSample(12), next_step: { control: "check-progress", sentence: "Try again." } });
       invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
       await press("Check progress again");
       expect(text()).toContain("Cancel");
@@ -2272,16 +2283,70 @@ it("The reader cannot release Keep as Edit opens in the same turn", () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
-it("The reader gets a retry without a stale Keep offer after a check fails to start", async () => {
+it("The reader settles a later message before checking stale work, even without a usable review", async () => {
   render();
-  const p = reviewPanel();
-  p.next_step = { control: "check-progress", sentence: "Try again." };
+  const p = reviewPanel(10);
+  p.reading_reason = "";
+  p.reading_job = null;
   emit(p);
-  invoke.mockResolvedValueOnce({ state: "failed" });
-  await press("Check progress again");
-  expect(text()).toContain("couldn't start");
-  expect(text()).not.toMatch(/Keep goal|Leave CSV alone/);
+  expect(text()).toMatch(/Out of date.*because you sent a later message.*Settle your message first.*Edit goal Keep goal/);
+  expect(text()).not.toMatch(/work has changed|Check progress again for|Run a check that shows|Uses AI/);
+  expect(view.root.findByType(LivePanel).props.data.actions.check).toBeUndefined();
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "Still open." });
+  await press("Keep goal");
+  expect(text()).toMatch(/Still open.*Review the messages on the Compass board/);
+  expect(text()).not.toMatch(/Uses AI|Keep goal/);
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0 });
+  emit(p);
   expect(button("Check progress again").disabled).toBe(false);
+});
+
+it("The reader gets board guidance when only the open message count remains", () => {
+  render();
+  const p = sample(11);
+  delete p.drift_view.unsettled;
+  emit(p);
+  expect(text()).toContain("Settle your message first. Review the messages on the Compass board.");
+  expect(text()).not.toMatch(/Uses AI|Check progress again|Run a check that shows/);
+});
+
+it("The reader sees the local retry time after a press and the updated time on the next watch", async () => {
+  render();
+  emit(ready());
+  const retry_at = new Date(2030, 0, 1, 8, 5).getTime() / 1000;
+  invoke.mockResolvedValueOnce({ state: "daily-cap", retry_at });
+  await press("Check progress again");
+  expect(text()).toContain("You can check progress again at 08:05.");
+  emit(panelSchema.parse({ ...ready(), reading_reason: "daily-cap", retry_at: retry_at + 60 }));
+  expect(text()).toContain("You can check progress again at 08:06.");
+  expect(text()).not.toMatch(/08:05|Wait until tomorrow|Uses AI/);
+  emit(panelSchema.parse({ ...ready(), reading_reason: "daily-cap", retry_at: "bad" }));
+  expect(text()).toContain("Wait until tomorrow for another check.");
+});
+
+it("The reader can tell disabled goals from a store notice and an older board", () => {
+  render();
+  emit(panelSchema.parse({ ...ready(), annotate: false, goals_off: true }));
+  expect(text()).toContain("Goals are off for this Compass run. Next step Restart Compass without --no-annotations to turn goals back on.");
+  expect(text()).not.toMatch(/Saved goal unavailable|Edit goal|Uses AI/);
+  const notice = "Cannot read goals. Restore the saved file.";
+  emit({ ...ready(), annotate_unreadable: notice });
+  expect(text().split(notice)).toHaveLength(2);
+  expect(text()).not.toMatch(/Next step|Saved goal unavailable|Edit goal|Uses AI/);
+  emit({ ...ready(), annotate: false });
+  expect(text()).toContain("Saved goal unavailable Next step Check that Compass can read its saved goals.");
+  emit(ready());
+  expect(text()).toContain("Edit goal");
+});
+
+it("The reader sees no monitoring promise or raw monitor level while reading a saved check", () => {
+  render();
+  const p = ready();
+  p.drift_view.live_on = true;
+  p.live_monitor = { on: true, level: { level: "high" } };
+  emit(p);
+  expect(text()).toContain("On track");
+  expect(text()).not.toMatch(/Live monitor|while you view|Off course/);
 });
 
 it("The reader gets board advice for a review without a saved revision", () => {
@@ -2305,10 +2370,12 @@ it("The reader receives no Keep action while editing, paused, checking or lookin
   await press("Cancel");
   emit({ ...p, reading_reason: "model-calls-paused" });
   expect(published()).toBeUndefined();
-  emit(p);
+  emit({ ...p, drift_view: { ...p.drift_view, unsettled: false, unsettled_count: 0 } });
   invoke.mockResolvedValueOnce({ state: "failed" });
   await press("Check progress again");
+  emit(p);
   expect(published()).toBeUndefined();
+  emit(ready());
   invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
   await press("Check progress again");
   expect(text()).toContain("Cancel");

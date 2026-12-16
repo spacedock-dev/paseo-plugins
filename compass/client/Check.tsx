@@ -38,6 +38,7 @@ function Headline({ title, level, soFar }: { title: string; level?: Level; soFar
 
 function CheckButton({ again = true, data, edit }: { again?: boolean; data: Reading; edit?: () => void }) {
   const s = useStyles();
+  if (data.session.unsettled) return null;
   return <>
     {data.session.goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
     {data.privacyChanged && <Text style={s.why}>Check settings changed. Review What is sent before pressing Check progress again.</Text>}
@@ -130,7 +131,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
         <Next>{blocked.next}</Next>
         {!result.estimate && <Text style={s.caption}>Last saved check</Text>}
       </>}
-      {result.estimate && <Text style={s.label}>Live estimate</Text>}
+      {result.estimate && <Text style={s.label}>{result.estimate}</Text>}
       {title && <Headline title={title} level={level} soFar={result.soFar} />}
       {result.answer === "absence" && result.lean && <Text style={s.why}>{result.lean}</Text>}
       {!!result.why && <Text style={s.why}>{result.why}</Text>}
@@ -155,13 +156,18 @@ function boardReview(step: Reading["session"]["step"]) {
 
 function Steps({ data, edit }: Props) {
   const s = useStyles();
-  const { step, lines, blocked, check, keep, keepError, goal } = data.session;
+  const { step, lines, blocked, check, keep, keepError, goal, unsettled } = data.session;
   // Only replace the fallback wording. The validated offer alone enables Keep.
   const boardAdvice = boardReview(step);
+  // Older boards can suggest a first check without naming a control.
+  const suggestsCheck = step?.control === "check-progress" || step?.sentence.startsWith("Check progress");
   const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
-    {!blocked && (step || keep || keepError) && <Next>
-      {step && !(keep && boardAdvice) &&
+    {!blocked && (unsettled || step || keep || keepError) && <Next>
+      {unsettled && <Text style={s.small}>Settle your message first.
+        {!keep && !boardAdvice && !keepError && " Review the messages on the Compass board."}
+      </Text>}
+      {step && !(unsettled && suggestsCheck) && !(keep && boardAdvice) &&
         <Text style={s.small}>{step.sentence}</Text>}
       {keepError && <Text style={s.why}>
         {keepError}{!boardAdvice && " Review the messages on the Compass board."}
@@ -182,7 +188,7 @@ function Steps({ data, edit }: Props) {
             label="Keep goal" onPress={data.actions?.keep} />}
         </View>)}
     </Next>}
-    {!blocked && lines?.map((line, index) => <View key={index} style={s.rule}>
+    {!blocked && !unsettled && lines?.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>
       <Text style={s.small}>{line.sentence}</Text>
     </View>)}
@@ -231,7 +237,8 @@ function Body({ data, edit }: Props) {
         <Text style={s.caption}>Last saved check</Text>
         <Headline title="Out of date" />
         {check.earlierLevel && <Text style={s.why}>{check.earlierLevel}</Text>}
-        <Text style={s.why}>{staleReasons[check.stale]}</Text>
+        <Text style={s.why}>{check.stale === "work" && data.session.unsettled ?
+          "Compass marked this check out of date because you sent a later message." : staleReasons[check.stale]}</Text>
         {check.reason && <Text style={s.why}>{check.reason}</Text>}
         {!check.earlierLevel && <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>}
         {!!check.departures?.length && <>

@@ -46,7 +46,7 @@ function identity({ panel, port, binding }: Snapshot): Identity {
     scope: JSON.stringify([port, sessionBinding(binding), harness, sid, resume_id]),
     revision: annotation_revision ?? 0,
     jobId: panel.reading_job?.id,
-    policy: policyProblem(panel.reading_reason),
+    policy: policyProblem(panel.reading_reason, panel.retry_at),
   };
 }
 
@@ -154,7 +154,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       if (old && newerCheck(next, old.attempt)) return undefined;
       if (old?.kind === "policy") {
         // One read may already have been in flight when the press was refused.
-        if (old.rechecked || policyProblem(next.panel.reading_reason)) return undefined;
+        if (old.rechecked || incoming?.policy) return undefined;
         return { ...old, rechecked: true };
       }
       if (old?.kind === "stopped" && incoming?.policy) return undefined;
@@ -257,7 +257,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         stopped(attempt, answer.state === "cancelled" ? "Check cancelled." :
           eligibilityStep(answer.reason) ?? "Compass couldn't start the check.", "retry");
       } else {
-        const policy = policyProblem(answer.state);
+        const policy = policyProblem(answer.state, answer.retry_at);
         if (policy) setOverride({ attempt, kind: "policy", problem: policy });
         else applyEvent(answer);
       }
@@ -315,7 +315,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
               setEdit({ ...edit, error: result.reason });
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
-        check: pending || active || blocked ? undefined : () => once({ ...issued, press: true },
+        check: pending || active || blocked || session.unsettled ? undefined : () => once({ ...issued, press: true },
           () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
         cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
           () => cancel({ ...bound, job: active.id }), (result, attempt) => {

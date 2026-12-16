@@ -23,6 +23,7 @@ const flag = z.boolean();
 const strings = z.array(text);
 const count = revision.nullable();
 const time = number.nullable();
+const retryAt = number.positive().max(8.64e12).optional().catch(undefined);
 export const notice = z.object({
   kind: text, provider: text, destination: text, content: number, tool_output: text, at: number,
 }).partial();
@@ -112,21 +113,21 @@ export const panel = z.object({
   no_departure_cited: flag.optional().catch(undefined),
   start_to_last_activity_seconds: count.catch(null).optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
-  annotate: flag, annotate_unreadable: text,
+  annotate: flag, annotate_unreadable: text, goals_off: flag.optional().catch(undefined),
   goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),
   draft: z.object({ source: text, text, at: number, fact_id: text.optional(), cut: flag.optional() }).nullable(),
   citations: z.array(citation), drift_view: drift, checked_at: time, entries_since: count.optional(),
   revision_read: count, prompt_size: z.object({ prompt_bytes: number, maximum_prompt_bytes: number }).nullable(),
   reading_route: route.nullable(), reading_job: job.nullable(), checks_left: count,
-  reading_reason: text.nullable(), live_monitor: monitor.nullable(),
+  reading_reason: text.nullable(), retry_at: retryAt, live_monitor: monitor.nullable(),
 });
 export type Panel = z.infer<typeof panel>;
 
 // Check the whole review at display time and again before a write. Equal
 // times are legitimate, so the last timestamp alone cannot identify the set.
 export function keepReview({ keep_goal: offer, session: s, drift_view: d, annotate,
-  annotate_unreadable, reading_job }: Panel) {
-  if (!offer || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable !== false ||
+  goals_off, annotate_unreadable, reading_job }: Panel) {
+  if (!offer || goals_off || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable !== false ||
       !s.annotation_goal?.trim() || d.state === "unavailable" || !d.unsettled) return;
   const { request, messages } = offer;
   if (request.harness !== s.harness || request.sid !== s.sid || request.expected_revision !== s.annotation_revision ||
@@ -137,9 +138,14 @@ export function keepReview({ keep_goal: offer, session: s, drift_view: d, annota
   return offer;
 }
 
-// Other steps (including stale work) can explicitly request a check even
-// with open messages. A second action beside Edit needs positive evidence.
+// A stored analysis may still describe a message the reader has since settled.
+export function hasOpenMessages(d: Panel["drift_view"]) {
+  return d.unsettled === true || (d.unsettled_count ?? 0) > 0;
+}
+
 export function retryBlocked({ next_step, drift_view: d, session: s }: Panel) {
+  if (hasOpenMessages(d)) return true;
+  // A second action beside Edit needs positive evidence.
   return next_step?.control === "goal-editor" && (s.reading_eligibility?.ok !== true ||
     !s.annotation_goal?.trim() || d.unsettled !== false || d.unsettled_count !== 0 ||
     d.analysis?.reasons.includes("later-direction") !== false);
@@ -175,7 +181,7 @@ export const failure = z.object({
     "adoption-refused", "save-refused", "keep-refused", "failed", "cancelled", "retry",
     "nothing", "too-long", "out-of-date", "correction-refused", "registration-refused",
   ]),
-  revision: revision.optional(), reason: z.string().optional(),
+  retry_at: retryAt, revision: revision.optional(), reason: z.string().optional(),
 });
 export type Failure = z.infer<typeof failure>;
 
