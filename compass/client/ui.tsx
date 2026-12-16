@@ -72,3 +72,11 @@ export function Next({ children, heading = true }: { children: ReactNode; headin
     </View>
   );
 }
+
+const direction = "Open the Compass board on the computer running this session.";
+
+export function BoardDirection({ advice }: { advice: (string | undefined)[] }) {
+  const s = useStyles();
+  if (advice.some(sentence => sentence?.includes(direction))) return null;
+  return <Text style={s.why}>{direction}</Text>;
+}

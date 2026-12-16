@@ -5,7 +5,7 @@ import { CheckCard } from "./Check";
 import { Setup } from "./Setup";
 import { Activity, Details } from "./Details";
 import type { PanelData, Reading } from "./types";
-import { Appearance, Button, Next, styles, useStyles, type Theme } from "./ui";
+import { Appearance, BoardDirection, Button, Next, styles, useStyles, type Theme } from "./ui";
 
 function Follow({ data }: { data: PanelData }) {
   const s = useStyles();
@@ -34,7 +34,10 @@ function GoalCard({ data, edit }: { data: Reading; edit?: () => void }) {
       <View style={s.card}>
         <Text style={s.body}>{empty ? "No goal yet" : "The draft changed. Compass didn't start a check."}</Text>
         {!(empty && blocked) && <>
-          {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
+          {empty && data.session.step && <>
+            <Next>{data.session.step.sentence}</Next>
+            {data.session.step.destination && <BoardDirection advice={[data.session.step.sentence]} />}
+          </>}
           <View style={s.actions}>
             {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> :
               <Button label="Reload goal" onPress={data.actions?.refresh} />}

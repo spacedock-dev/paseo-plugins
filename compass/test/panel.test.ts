@@ -15,6 +15,7 @@ const sample = (index = 1): Panel => structuredClone(examples[index].body);
 const binding = "a".repeat(64);
 const target = { workspaceId: "w", agentId: "agent-a" };
 const invoke = vi.fn();
+const openExternalUrl = vi.fn();
 const setTitle = vi.fn();
 const closed = vi.fn();
 const subscriptions = vi.fn();
@@ -34,6 +35,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon", ProviderIcon: "ProviderIcon", useToast: () => ({}) }));
 vi.mock("@getpaseo/plugin/client", () => ({
+  openExternalUrl: (url: string) => openExternalUrl(url),
   usePaseo: () => ({}), useComposers: () => [],
   useWorkspaceLayout: (_id: string, select: (state: object) => unknown) => select({
     focusedTabId: focus, tabs, explorer: { visible }, panes: [{ kind: pane, activeTabId: active }],
@@ -2953,4 +2955,161 @@ it("The reader's first-check wait does not block a stored check or monitor level
   p.drift_view.reading = false;
   p.drift_view.pill = { source: "monitor", level: "high" };
   expect(retryBlocked(p)).toBe(false);
+});
+
+const direction = "Open the Compass board on the computer running this session.";
+
+function plainBoardHelp(words: string) {
+  expect(text().split(words)).toHaveLength(2);
+  expect(view.root.findAll(node => String(node.type) === "a" || node.props.accessibilityRole === "link" ||
+    node.props.href || (node.props.accessibilityRole === "button" && /board|127\.0\.0\.1/i.test(node.props.accessibilityLabel)))).toHaveLength(0);
+  const label = view.root.find(node => String(node.type) === "Text" && node.props.children === words);
+  for (let node: typeof label | null = label; node; node = node.parent) {
+    expect(node.props.onPress).toBeUndefined();
+  }
+  expect(openExternalUrl).not.toHaveBeenCalled();
+}
+
+it.each(["not-found", "ambiguous", "forbidden", "invalid-request", "unknown"])(
+  "The reader learns where to check the board after %s", state => {
+    render(true);
+    act(() => push({ state }));
+    plainBoardHelp(direction);
+    expect(text()).not.toContain("127.0.0.1");
+  });
+
+it("The reader gets installation help without directions to an absent board", async () => {
+  render();
+  act(() => push({ state: "no-board" }));
+  expect(text()).not.toContain(direction);
+  await press("Compass isn't installed");
+  expect(text()).toContain("Follow the setup guide");
+  expect(text()).not.toContain(direction);
+});
+
+it.each([
+  { kind: "resume-ai", control: null, sentence: "Resume AI use." },
+  { control: "prompt-size", sentence: "Lower the limit." },
+  { control: null, sentence: "Raise the Prompt size limit in Settings on the board." },
+  { control: null, sentence: "Open the session on the Compass board and use Show more." },
+  { control: null, sentence: "Use Show more to load the cited entry." },
+  { control: null, sentence: "Lower the Prompt size limit in Settings." },
+  { control: "add-line", sentence: "Add an outcome line." },
+  { control: "goal-editor", sentence: "Edit or keep the goal on the Compass board." },
+])("The reader learns where to act on “$sentence”", step => {
+  render();
+  emit({ ...ready(), next_step: step });
+  expect(text()).toContain(step.sentence);
+  plainBoardHelp(direction);
+});
+
+it("The reader sees the board location for an empty goal, route, policy and eligibility refusal", () => {
+  render();
+  emit({ ...sample(2), draft: null, next_step: { control: "prompt-size", sentence: "Adjust the limit." } });
+  plainBoardHelp(direction);
+  const p = ready();
+  emit({ ...p, reading_route: null });
+  plainBoardHelp(direction);
+  emit({ ...p, reading_reason: "model-calls-paused" });
+  plainBoardHelp(direction);
+  p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence: "Check the session." };
+  emit(p);
+  plainBoardHelp(direction);
+});
+
+it("The reader sees one board location across outcome lines and a server step that already gives it", () => {
+  render();
+  const p = ready();
+  p.next_step = null;
+  p.drift_view.lines = ["goal", "output"].map(key => ({ key, state: "cant-tell" }));
+  p.line_steps.goal = { control: null, sentence: "On the Compass board, reword the line." };
+  p.line_steps.output = { control: null, sentence: "Use Show more on the Compass board." };
+  emit(p);
+  plainBoardHelp(direction);
+  p.next_step = { control: "prompt-size", sentence: direction };
+  emit(p);
+  plainBoardHelp(direction);
+  emit({ ...p, reading_reason: "daily-cap" });
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader's own board words never trigger help and a Keep refusal gets one direction even during a pause", async () => {
+  render();
+  const p = reviewPanel();
+  p.keep_goal!.messages[0].text = "Use Show more on the Compass board.";
+  emit(p);
+  expect(text()).not.toContain(direction);
+  const reason = "Review the messages on the Compass board.";
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason });
+  await press("Keep goal");
+  plainBoardHelp(direction);
+  expect(text().split(reason)).toHaveLength(2);
+  emit({ ...p, reading_reason: "model-calls-paused" });
+  plainBoardHelp(direction);
+});
+
+it.each([1, 65535, 8102, undefined, 0, -1, 65536, 2.5, "8102", NaN, Infinity])(
+  "The reader sees a plain address only for a valid board port (%s)", async port => {
+    render();
+    act(() => push({ state: "panel", port, binding, panel: ready() }));
+    await press("Show technical details");
+    if (port === 1 || port === 65535 || port === 8102) {
+      expect(text()).toContain("Port " + port);
+      plainBoardHelp("http://127.0.0.1:" + port);
+    } else {
+      expect(text()).not.toContain("http://");
+      expect(text()).toContain("Port unavailable");
+    }
+  });
+
+it("The reader gets the server's message review instruction once when Keep is unavailable", () => {
+  render();
+  const p = reviewPanel();
+  delete p.keep_goal;
+  const sentence = "Review the messages on the Compass board.";
+  p.next_step = { control: null, sentence };
+  emit(p);
+  expect(text().split(sentence)).toHaveLength(2);
+  plainBoardHelp(direction);
+});
+
+it("The reader gets one direction for a Keep error alone and no extra review sentence", async () => {
+  render();
+  const p = reviewPanel(13);
+  emit(p);
+  const reason = "Review the messages on the Compass board.";
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason });
+  await press("Keep goal");
+  expect(text().split(reason)).toHaveLength(2);
+  plainBoardHelp(direction);
+});
+
+it("The reader sees only visible board steps when a check is running or a line is hidden", () => {
+  render();
+  emit({ ...sample(), reading_reason: "model-calls-paused" });
+  expect(text()).not.toContain(direction);
+  const p = reviewPanel();
+  p.line_steps.goal = { control: null, sentence: "Use Show more on the Compass board." };
+  emit(p);
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader sees a Keep refusal that repeats the board step only once", async () => {
+  render();
+  const p = reviewPanel();
+  emit(p);
+  const reason = p.next_step!.sentence;
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason });
+  await press("Keep goal");
+  expect(text().split(reason)).toHaveLength(2);
+  plainBoardHelp(direction);
+  emit({ ...p, reading_reason: "daily-cap" });
+  expect(text().split(reason)).toHaveLength(2);
+  plainBoardHelp(direction);
+});
+
+it("The reader gets no board direction for a request to show more work in the composer", () => {
+  render();
+  emit({ ...ready(), next_step: { control: null, sentence: "Ask the agent to show more work." } });
+  expect(text()).not.toContain(direction);
 });

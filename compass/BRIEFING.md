@@ -28,7 +28,11 @@ setups apart from a missing folder or an unanswered request.
 
 Set `PASEO_COMPASS_HOME` in the daemon's environment to override its
 `COMPASS_HOME` or the default `~/.compass`. Open Show technical details
-to see the port of the newest healthy board.
+to see the port and address of the newest healthy board. For example,
+if the port is 8742, type `http://127.0.0.1:8742` in a browser on the
+computer running the session. The address is plain text because you
+may be reading Paseo on another device. If the port is unavailable,
+the panel omits the address.
 
 ## 1. What it is and for whom
 
@@ -123,6 +127,7 @@ reached the daily limit, follow that step even when a saved check says
 choose Edit goal on the goal card after either result. If the next step
 offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
+Each card that sends you there tells you once where to open the board.
 Technical details show the port, model, sign-in, session and workspace IDs,
 and daily checks left when available. For Claude Code, this section also
 explains how Compass uses the short session ID to match the goal. If the

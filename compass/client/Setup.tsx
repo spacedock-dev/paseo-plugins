@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Problem } from "./types";
-import { Button, Next, useStyles } from "./ui";
+import { BoardDirection, Button, Next, useStyles } from "./ui";
 
 const alternatives = [
   {
@@ -33,6 +33,7 @@ export function Setup({ problem }: { problem: Problem }) {
     <View style={s.card}>
       <Text style={s.question}>{reason}</Text>
       {next && <Next>{next}</Next>}
+      {!selected && problem.destination && <BoardDirection advice={[reason, next]} />}
       {!selected && problem.setup === "home-missing" &&
         <Text style={s.caption}>Compass home defaults to COMPASS_HOME or ~/.compass on the daemon machine.</Text>}
       {!selected && problem.setup === "no-board" &&

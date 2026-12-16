@@ -1,5 +1,5 @@
 import { earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
-import { eligibilityStep, policyProblem, problem, time } from "./problems";
+import { boardStep, eligibilityStep, policyProblem, problem, time } from "./problems";
 import { reasonText } from "./reasons";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -205,6 +205,11 @@ function answer({ panel: p, stopped }: Snapshot): Check {
     estimate: estimate ? estimateLabel(d.pill?.source) : undefined };
 }
 
+function eligibilityAdvice(reason?: string | null) {
+  const next = eligibilityStep(reason);
+  return next ? { next } : { next: "Check the session on the Compass board.", destination: "board" as const };
+}
+
 export function project(snapshot: Snapshot, target: Target, title: string): PanelData {
   const { panel: p, port } = snapshot;
   const { session: s, drift_view: d, reading_route: route, reading_reason: policy } = p;
@@ -225,9 +230,9 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     !s.annotation_goal && !p.draft ? undefined :
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
-      next: eligibilityStep(s.reading_eligibility.reason) ?? "Check the session on the Compass board." } : undefined);
+      ...eligibilityAdvice(s.reading_eligibility.reason) } : undefined);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
-  const step = check.kind === "job" || superseded && !d.stale ? undefined : p.next_step ?? undefined;
+  const step = p.next_step && check.kind !== "job" && !(superseded && !d.stale) ? boardStep(p.next_step) : undefined;
   if (blocked && check.kind === "unchecked" && step &&
       ((policy === "run-disabled" && step.kind === "restart-model-calls") ||
        (policy === "model-calls-paused" && step.kind === "resume-ai"))) blocked.next = step.sentence;
@@ -242,7 +247,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
       return next && next.sentence !== step?.sentence && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
         !(check.kind === "stale" && (check.stale !== "work" || check.reason)) ?
-        [{ clause: line.clause || "Goal", sentence: next.sentence }] : [];
+        [{ clause: line.clause || "Goal", sentence: next.sentence, destination: boardStep(next).destination }] : [];
     }),
     route: { model: route?.model || "Unavailable", signIn: route?.label || route?.provider || undefined,
       destination: routeDestination(route), disclosure },
