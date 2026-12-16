@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { correctionLimit, correctionRpc, registerRpc, sessionBinding } from "../shared/compass";
 import { Panel } from "./Panel";
 import type { Snapshot, Target } from "./project";
-import type { Reading, Result } from "./types";
+import type { Check, Reading, Result } from "./types";
 
 type PanelView = typeof Panel;
 type Props = ComponentProps<PanelView>;
@@ -63,7 +63,7 @@ function useSent(paseo: PluginPaseoApi, agentId: string, draft?: Draft) {
 type Stored = Extract<Result, { answer: "stored" }>;
 type Offer = Props & {
   data: Reading;
-  check: Stored;
+  check: Stored | Extract<Check, { kind: "stale" }>;
   target: Target;
   binding: string;
   revision: number;
@@ -189,7 +189,8 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
 export function LivePanel({ data, snapshot, target, ...props }: Props & { snapshot?: Snapshot; target: Target; onStale?: () => void }) {
   if (snapshot && "session" in data && !data.edit && !data.session.blocked && data.session.goal.kind === "saved") {
     const { check, goal } = data.session;
-    if (check.kind === "result" && check.answer === "stored" && !check.estimate && check.departures.length) {
+    if ((check.kind === "stale" || (check.kind === "result" && check.answer === "stored" && !check.estimate)) &&
+        check.departures?.length) {
       const { binding, panel } = snapshot;
       const revision = goal.revision ?? 0;
       const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at]);

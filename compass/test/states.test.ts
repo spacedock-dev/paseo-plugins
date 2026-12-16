@@ -81,12 +81,12 @@ for (const state of Object.keys(words) as (keyof typeof words)[]) {
       expect(icons).toContain(icon.props.name);
     }
     const meter = root.findAllByProps({ testID: "meter" });
-    const level = levels.findIndex(([word]) => words[state].some(section => section.includes(word)));
+    const level = levels.findIndex(([word]) => words[state].some(section => section.includes(word) && !section.includes("Earlier level:")));
     if (level >= 0) {
       expect(meter[0].props.accessibilityElementsHidden).toBe(true);
       expect(meter[0].props.importantForAccessibility).toBe("no-hide-descendants");
       const [title, color] = levels[level];
-      expect(textStyle(title).color).toBe(color);
+      expect(textStyle(state === "ontrack" ? "So far: " + title : title).color).toBe(color);
       const bars = meter[0].findAll(n => n.props.style?.backgroundColor);
       expect(bars.map(bar => bar.props.style.backgroundColor))
         .toEqual([0, 1, 2, 3].map(i => i <= level ? color : colors.surface2));

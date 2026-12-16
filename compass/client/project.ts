@@ -1,4 +1,4 @@
-import { keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { earlierCheck, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -23,6 +23,25 @@ function time(seconds?: number | null) {
   const d = new Date(seconds * 1000);
   if (!Number.isFinite(d.getTime())) return;
   return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+}
+
+function earlierLevel({ earlier_level: earlier }: Panel["drift_view"]) {
+  if (!earlier) return;
+  const level = levels.get(earlier.level);
+  const clock = time(earlier.read_at);
+  if (!level || !clock) return;
+  const date = new Date(earlier.read_at * 1000);
+  const day = date.toDateString() === new Date().toDateString() ? "" :
+    [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, "0")).join("-") + " ";
+  return `Earlier level: ${level} · read ${day}${clock}`;
+}
+
+function leanSummary({ lines }: Panel["drift_view"]) {
+  const rows = lines?.filter(row => row.key !== "claims");
+  const lean = rows?.[0]?.lean;
+  if (!rows?.every(row => row.state === "cant-tell" && row.lean === lean)) return;
+  if (lean === "consistent") return "Leaning: in line with your goal · low confidence";
+  if (lean === "departure") return "Leaning: away from your goal · low confidence";
 }
 
 function duration(seconds?: number | null) {
@@ -114,14 +133,20 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const checked = time(p.checked_at);
   const checkedAgo = checked && "at " + checked;
   const stale = staleReason(p);
-  if (stale) return { kind: "stale", stale, checkedAgo, reason };
+  const codex = s.harness === "codex";
+  if (stale) {
+    const earlier = !reason && earlierCheck(p);
+    return { kind: "stale", stale, checkedAgo, reason,
+      earlierLevel: earlier && !codex ? earlierLevel(d) : undefined,
+      departures: earlier ? departures(p) : undefined };
+  }
   if (reason) return { kind: "stopped", reason, action: "retry" };
 
-  const codex = s.harness === "codex";
+  const soFar = d.so_far || d.pill?.so_far;
   const estimate = !codex && !d.reading && d.pill && d.pill.source !== "analysis";
   if (!d.reading && !estimate) {
     if (!codex && d.estimate?.level === "not_enough") {
-      return { kind: "result", answer: "absence", word: "Too early to tell", estimate: true, why: "" };
+      return { kind: "result", answer: "absence", word: "Too early to tell", estimate: true, soFar, why: "" };
     }
     return { kind: "unchecked" };
   }
@@ -131,7 +156,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const why = [...(d.analysis?.reasons ?? []).map(key => reasons.get(key)),
     ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
-    kind: "result" as const, why: why || (level === "On track" ? "No departure found in what Compass read." : ""),
+    kind: "result" as const, soFar, why: why || (level === "On track" ? "No departure found in what Compass read." : ""),
     checkedAgo,
     entriesSince: p.entries_since ?? undefined, revisionRead: p.revision_read ?? undefined,
     capacity: p.prompt_size ? { promptKB: Math.ceil(p.prompt_size.prompt_bytes / 1024),
@@ -147,7 +172,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
     }
     if (!codex || d.lines?.some(line => line.state === "cant-tell")) {
       const uncited = p.no_departure_cited === true && !codex && d.failed_check === false && d.analysis?.withheld === true;
-      return { ...result, answer: "absence", word: "Can't tell",
+      return { ...result, answer: "absence", word: "Can't tell", lean: leanSummary(d),
         why: uncited ? ["The check cited no departure.", why].filter(Boolean).join(" ") : why,
         retryBesideEdit: !retryBlocked(p) };
     }

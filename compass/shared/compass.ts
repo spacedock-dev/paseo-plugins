@@ -65,7 +65,8 @@ const drift = z.object({
   live_on: flag, revision: count, so_far: flag, latest_check_withheld: flag, failed_check: flag,
   analysis: z.object({ level: text, reasons: strings, withheld: flag }).nullable(),
   estimate: z.object({ level: text, source: text, save: flag }).partial().nullable(),
-  pill: z.object({ level: text, source: text, so_far: flag }).nullable(),
+  pill: z.object({ level: text, source: text, so_far: flag.optional() }).nullable(),
+  earlier_level: z.object({ level: text, read_at: number }).nullish().catch(undefined),
   stale: z.object({ kind: text, before: time }).nullable(),
 }).partial().extend({ harness, sid });
 const monitor = z.object({
@@ -150,6 +151,12 @@ export function staleReason({ drift_view, revision_read, session }: Panel) {
   const kind = drift_view.stale?.kind;
   if (kind === "withdrawn" || kind === "intent" || kind === "work") return kind;
   if (revision_read != null && revision_read !== session.annotation_revision) return "intent";
+}
+
+// Only new work leaves the same goal and its saved evidence usable.
+export function earlierCheck({ session, revision_read, drift_view: d }: Panel) {
+  return d.stale?.kind === "work" && (revision_read == null || revision_read === session.annotation_revision) &&
+    d.reading && !d.malformed && !d.latest_check_withheld && !session.annotation_reading_refused && !session.annotation_not_accurate;
 }
 
 export const badge = z.discriminatedUnion("status", [

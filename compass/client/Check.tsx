@@ -15,14 +15,14 @@ const staleReasons = {
   withdrawn: "Compass withdrew this check.",
 };
 
-function Headline({ title, level }: { title: string; level?: Level }) {
+function Headline({ title, level, soFar }: { title: string; level?: Level; soFar?: boolean }) {
   const s = useStyles();
   const color = level ? s.c[levels[level][1]] :
     title === "Out of date" ? s.c.statusWarning : title === "Can't tell" || title === "Goal too vague to check" || title === "Too early to tell"
       ? s.c.foregroundMuted : s.c.foreground;
   return (
     <View style={[s.row, { marginTop: 10, flexWrap: "wrap", gap: 10 }]}>
-      <Text style={[s.word, { color }]}>{title}</Text>
+      <Text style={[s.word, { color }]}>{soFar ? "So far: " + title : title}</Text>
       {level && (
         <View testID="meter" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
           style={[s.row, { gap: 3, marginLeft: "auto" }]}>
@@ -131,7 +131,8 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
         {!result.estimate && <Text style={s.caption}>Last saved check</Text>}
       </>}
       {result.estimate && <Text style={s.label}>Live estimate</Text>}
-      {title && <Headline title={title} level={level} />}
+      {title && <Headline title={title} level={level} soFar={result.soFar} />}
+      {result.answer === "absence" && result.lean && <Text style={s.why}>{result.lean}</Text>}
       {!!result.why && <Text style={s.why}>{result.why}</Text>}
       {result.answer === "absence" ? (
         result.next && <Next>{typeof result.next !== "string" ? <View style={s.actions}><Button label="Edit goal" onPress={edit} /></View> : result.next}</Next>
@@ -229,9 +230,15 @@ function Body({ data, edit }: Props) {
         {!blocked?.paused && guidance}
         <Text style={s.caption}>Last saved check</Text>
         <Headline title="Out of date" />
+        {check.earlierLevel && <Text style={s.why}>{check.earlierLevel}</Text>}
         <Text style={s.why}>{staleReasons[check.stale]}</Text>
         {check.reason && <Text style={s.why}>{check.reason}</Text>}
-        <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>
+        {!check.earlierLevel && <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>}
+        {!!check.departures?.length && <>
+          <Text style={s.caption}>From the earlier check</Text>
+          <Evidence departures={check.departures} showTitle />
+          {!blocked && <Steer data={data} suggestion={check.steer} />}
+        </>}
         {blocked?.paused && guidance}
         {!blocked && <>{steps}<CheckButton data={data} /></>}
       </>;
