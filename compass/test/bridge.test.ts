@@ -1432,3 +1432,29 @@ it("The reader cannot start a first check after the board withdraws the offer", 
   expect(await call("press", input)).toEqual({ state: "changed" });
   expect(posts()).toEqual([]);
 });
+
+it("The reader can tell when the estimate raised the monitor level", async () => {
+  const live_monitor = { level: { level: "high", floor_applied: true } };
+  read = { status: 200, body: { ...idle.body, live_monitor } };
+  expect((await call()).panel).toMatchObject({ live_monitor });
+});
+
+it("The reader keeps the board step when optional explanations and sources are malformed", async () => {
+  read = { status: 200, body: { ...idle.body, goal_messages_only: "yes", explanation: 42,
+    next_step: { kind: false, sentence: "Review the result.", control: null },
+    live_monitor: { level: { level: "high", reason: [], floor_applied: "yes" } },
+    drift_view: { ...claude.drift_view, goal_messages_only: 1,
+      estimate: { source: "live", source_line: {}, reasons: ["failed-check", null] } } } };
+  expect((await call()).panel).toMatchObject({
+    goal_messages_only: undefined, explanation: undefined,
+    next_step: { kind: undefined, sentence: "Review the result." },
+    live_monitor: { level: { reason: undefined, floor_applied: undefined } },
+    drift_view: { goal_messages_only: undefined,
+      estimate: { source: "live", source_line: undefined, reasons: undefined } },
+  });
+});
+
+it("The reader gets the fallback when the board explanation is blank", async () => {
+  read = { status: 200, body: { ...idle.body, explanation: "  " } };
+  expect((await call()).panel).toMatchObject({ explanation: undefined });
+});

@@ -8,7 +8,7 @@ import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
 import { LivePanel } from "../client/SteerBack";
 import { states } from "../design/states";
-import { type Panel, panel as panelSchema } from "../shared/compass";
+import { type Panel, panel as panelSchema, retryBlocked } from "../shared/compass";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
 const sample = (index = 1): Panel => structuredClone(examples[index].body);
@@ -2707,10 +2707,10 @@ it.each(["wait", "restart-model-calls", "resume-ai"])("The reader sees the first
 });
 
 it.each([
-  ["idle", "continue-session", "Ask the agent to continue in the Paseo composer."],
-  ["needs_input", "answer-session", "Review the pending input or approval request in the session and respond there."],
-  ["ended", "review-result", "Review the result in the ended session against your goal."],
-])("The reader of an %s session gets the board's %s advice without sending anything", (state, kind, sentence) => {
+  ["an idle session", "idle", "continue-session", "Ask the agent to continue in the Paseo composer."],
+  ["a session waiting for input", "needs_input", "answer-session", "Review the pending input or approval request in the session and respond there."],
+  ["an ended session", "ended", "review-result", "Review the result in the ended session against your goal."],
+])("The reader of %s gets the board's advice without sending anything", (_description, state, kind, sentence) => {
   render();
   const p = ready();
   p.session.state = state;
@@ -2784,4 +2784,173 @@ it("The reader settles a later message before seeing the first check offer, rega
   emit(panelSchema.parse(p));
   expect(text()).toContain("Settle your message first");
   expect(text()).not.toMatch(/Read the record now|Uses AI/);
+});
+
+it("The reader sees only the reason for the raised monitor level", () => {
+  render();
+  const p = livePanel();
+  p.drift_view.pill = { source: "monitor", level: "high" };
+  p.drift_view.estimate = { source: "monitor", level: "high" };
+  const reason = "The latest turns follow the planned queue work.";
+  p.live_monitor = { level: { level: "high", floor_applied: true, reason } };
+  for (const reasons of [undefined, [], ["failed-check"]]) {
+    p.drift_view.estimate.reasons = reasons;
+    emit(panelSchema.parse(p));
+    expect(text()).toContain("Live monitor Off course");
+    expect(text()).not.toContain(reason);
+    expect(text()).toContain(reasons?.length ? "A check failed." : "Compass did not provide a reason for this level.");
+  }
+});
+
+it("The reader sees which part lacks evidence even when editing an excerpt", () => {
+  render();
+  const p = ready();
+  p.drift_view.pill = null;
+  p.drift_view.analysis = { level: "not_enough", reasons: ["line-not-shown-by-a-check"], withheld: false };
+  p.citations = [{ fact_id: "c1", type: "check", result: "passed" }];
+  p.drift_view.lines = [
+    { key: "goal", state: "consistent", cites: ["c1"] },
+    { key: "line_1", clause: "Tests pass", state: "consistent", cites: ["c1"] },
+    { key: "line_2", clause: "Publish the queue migration notes", state: "cant-tell", cites: [] },
+  ];
+  p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: "Edit the goal. The saved goal is only an excerpt." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("A line of your intent is not shown by any check.");
+  expect(text()).not.toContain("Your goal is not shown");
+  expect(text()).toContain(p.next_step.sentence);
+});
+
+it("The reader gets recorded-result advice for both a saved line and the goal alone", () => {
+  render();
+  const p = ready();
+  p.drift_view.pill = null;
+  p.drift_view.analysis = { level: "not_enough", reasons: ["line-not-shown-by-a-check"], withheld: false };
+  p.citations = [{ fact_id: "a", type: "agent_message" }, { fact_id: "b", type: "tool" }];
+  p.next_step = { kind: "name-result", control: "goal-editor", sentence: "Name a recorded result." };
+  p.drift_view.lines = [{ key: "goal", state: "cant-tell", cites: ["a", "b"] }];
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Your goal is not shown by any check.");
+  p.drift_view.lines.push({ key: "line_1", state: "cant-tell" });
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("A line of your intent is not shown by any check.");
+  expect(text()).toContain(p.next_step.sentence);
+  delete p.drift_view.lines;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("A check has not shown that part of your goal is done.");
+  expect(text()).not.toContain("Your goal is not shown");
+});
+
+it.each(["paused", "ready"])("The reader gets one applicable action for a changed record while %s", state => {
+  render();
+  const p = ready();
+  p.drift_view.pill = null;
+  p.drift_view.analysis = { level: "not_enough", reasons: ["record-changed"], withheld: false };
+  p.next_step = { control: "check-progress", sentence: "Check progress again for a reading of the work and goal as they are now." };
+  if (state === "paused") p.reading_reason = "model-calls-paused";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("What this check read has changed since, so it shows no level.");
+  const buttons = view.root.findAllByProps({ accessibilityRole: "button", accessibilityLabel: "Check progress again" });
+  if (state === "paused") {
+    expect(text()).toContain("Resume AI use on the Compass board.");
+    expect(text()).not.toContain("Check progress again");
+    expect(buttons).toHaveLength(0);
+  } else {
+    expect(text()).toContain(p.next_step.sentence);
+    expect(text()).not.toContain("Check progress again.");
+    expect(buttons).toHaveLength(1);
+    expect(button("Check progress again").disabled).toBe(false);
+  }
+});
+
+it("The reader sees no monitor verdict on a live estimate or mismatched source note on either level", () => {
+  render();
+  const p = livePanel();
+  p.live_monitor = { level: { level: "high", reason: "The latest turns changed direction." } };
+  p.drift_view.pill = { source: "live", level: "high" };
+  p.drift_view.estimate = { source: "monitor", level: "high", source_line: sourceLine };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Live estimate Off course");
+  expect(text()).not.toContain("changed direction");
+  expect(text()).not.toContain(sourceLine);
+  p.drift_view.pill.source = "monitor";
+  p.drift_view.estimate.source = "live";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Live monitor Off course");
+  expect(text()).not.toContain(sourceLine);
+});
+
+it("The reader can edit a messages-only goal while settling a message without a retry", () => {
+  render();
+  const p = ready();
+  p.drift_view.pill = null;
+  p.drift_view.unsettled = true;
+  p.goal_messages_only = true;
+  p.next_step = { kind: "name-result", control: "goal-editor", sentence: "Check progress again, or edit your goal to name a recorded result." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(explanation);
+  expect(text()).toContain("Settle your message first.");
+  expect(text()).toContain(p.next_step.sentence);
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(text()).not.toContain("Uses AI");
+  delete p.next_step.kind;
+  emit(panelSchema.parse(p));
+  expect(text()).not.toContain(p.next_step.sentence);
+});
+
+it("The reader gets review guidance even when a typed step mentions keeping the goal", () => {
+  render();
+  const p = ready();
+  p.drift_view.unsettled = true;
+  p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: "Edit or keep the goal on the Compass board." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Review the messages on the Compass board.");
+  delete p.next_step.kind;
+  emit(panelSchema.parse(p));
+  expect(text()).not.toContain("Review the messages on the Compass board.");
+});
+
+it.each([
+  ["outcome-not-reached", "Work against your intent was not reached at this stop.", "The agent hasn't reached this part of the goal yet."],
+  ["goal-unclear", "This goal is too vague to analyze against.", "The goal does not say what should be true when the work is done."],
+])("The reader sees current and older wording for %s", (reason, current, legacy) => {
+  render();
+  const p = ready();
+  p.drift_view.pill = null;
+  p.drift_view.analysis = { level: "not_enough", reasons: [reason], withheld: true };
+  p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: "Edit your goal." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(current);
+  delete p.next_step.kind;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(legacy);
+});
+
+it("The reader gets the board's custom pause guidance only for the matching first check", () => {
+  render();
+  const p = livePanel();
+  p.reading_reason = "model-calls-paused";
+  p.next_step = { kind: "resume-ai", control: null, sentence: "Resume this board’s reader before checking." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(p.next_step.sentence);
+  expect(text()).not.toContain("Uses AI");
+  emit(panelSchema.parse({ ...ready(), reading_reason: p.reading_reason, next_step: p.next_step }));
+  expect(text()).toContain("Resume AI use on the Compass board.");
+  expect(text()).not.toContain(p.next_step.sentence);
+  p.next_step.kind = "wait";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Resume AI use on the Compass board.");
+  p.reading_reason = "run-disabled";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Restart Compass with checks enabled.");
+});
+
+it("The reader's first-check wait does not block a stored check or monitor level", () => {
+  const p = livePanel();
+  p.next_step = { kind: "wait", control: null, sentence: "Wait for the record." };
+  expect(retryBlocked(p)).toBe(true);
+  p.drift_view.reading = true;
+  expect(retryBlocked(p)).toBe(false);
+  p.drift_view.reading = false;
+  p.drift_view.pill = { source: "monitor", level: "high" };
+  expect(retryBlocked(p)).toBe(false);
 });

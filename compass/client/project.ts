@@ -119,8 +119,14 @@ function sessionAdvice(kind?: string) {
 
 function levelReason(p: Panel, token: string) {
   if (token === "line-not-shown-by-a-check") {
-    if (!p.next_step?.kind) return "A check has not shown that part of your goal is done.";
-    if (p.next_step.kind === "name-result" || p.next_step.kind === "edit-goal") return "Your goal is not shown by any check.";
+    const lines = p.drift_view.lines;
+    if (p.next_step?.kind && p.drift_view.reading && lines) {
+      if (lines.some(({ key }) => key === "output" || /^line_[1-9]\d*$/.test(key ?? ""))) return reasonText(token);
+      if (lines.some(row => row.key === "goal") && lines.every(row => row.key === "goal" || row.key === "claims")) {
+        return "Your goal is not shown by any check.";
+      }
+    }
+    return "A check has not shown that part of your goal is done.";
   }
   if (token === "outcome-not-reached" && !p.next_step?.kind) return "The agent hasn't reached this part of the goal yet.";
   if (token === "goal-unclear" && !p.next_step?.kind) return "The goal does not say what should be true when the work is done.";
@@ -161,7 +167,9 @@ function answer({ panel: p, stopped }: Snapshot): Check {
     ? levels.get(d.pill.level) : undefined;
   const findings = departures(p);
   const tokens = estimate ? d.estimate?.reasons : d.analysis?.reasons;
-  const monitor = estimate && d.pill?.source === "monitor" && !tokens?.length ? p.live_monitor?.level?.reason : undefined;
+  const verdict = p.live_monitor?.level;
+  const monitor = estimate && d.pill?.source === "monitor" && !tokens?.length && !verdict?.floor_applied
+    ? verdict?.reason : undefined;
   const why = [monitor, ...(tokens ?? []).map(key => levelReason(p, key)),
     ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {

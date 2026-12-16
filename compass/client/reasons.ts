@@ -26,7 +26,7 @@ export const reasons = {
   "outcome-not-reached": ["blocker", "Work against your intent was not reached at this stop."],
   "reading-malformed": ["blocker", "Part of the stored analysis could not be read."],
   "scan-incomplete": ["blocker", "The record was not read in full."],
-  "record-changed": ["blocker", "What this check read has changed since, so it shows no level. Check progress again."],
+  "record-changed": ["blocker", "What this check read has changed since, so it shows no level."],
   "draft-unsaved": ["silent"],
   "floor-met": ["silent"],
   "no-reading": ["silent"],

@@ -74,7 +74,8 @@ const drift = z.object({
 const monitor = z.object({
   on: flag, episode: count, started_at: time, banner_due_at: time, deadline: time, confirm_by: time,
   visible: flag, last_end: z.object({ reason: text, at: number }).nullable(),
-  level: z.object({ level: text, at: number, reasons: strings, reason: text.optional().catch(undefined) }).partial().nullable(),
+  level: z.object({ level: text, at: number, reasons: strings,
+    floor_applied: flag.optional().catch(undefined), reason: text.optional().catch(undefined) }).partial().nullable(),
   label: text, destination: text.nullable(), notice_due: flag, disclosure: text.nullable(),
   model: text.nullable(), interval_sec: number, now: number,
 }).partial();

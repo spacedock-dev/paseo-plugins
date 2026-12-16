@@ -102,7 +102,9 @@ to ask the agent to continue in the composer, respond to a pending
 request or review the result of an ended session. The panel sends nothing.
 
 A level marked “Live monitor” comes from the Compass board. Viewing a
-session in Paseo does not keep the monitor running.
+session in Paseo does not keep the monitor running. If the live estimate
+raises the monitor’s level, the panel shows the estimate’s reasons when
+available. It omits the model’s explanation of the lower level.
 
 If Compass reports that goals are off, restart Compass without
 `--no-annotations` to turn them back on. If Compass cannot read the
