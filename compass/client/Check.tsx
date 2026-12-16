@@ -131,7 +131,8 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
         <Next>{blocked.next}</Next>
         {!result.estimate && <Text style={s.caption}>Last saved check</Text>}
       </>}
-      {result.estimate && <Text style={s.label}>{result.estimate}</Text>}
+      {result.sourceLine ? <Text style={s.small}>{result.sourceLine}</Text> :
+        result.estimate && <Text style={s.label}>{result.estimate}</Text>}
       {title && <Headline title={title} level={level} soFar={result.soFar} />}
       {result.answer === "absence" && result.lean && <Text style={s.why}>{result.lean}</Text>}
       {!!result.why && <Text style={s.why}>{result.why}</Text>}
@@ -151,7 +152,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
 }
 
 function boardReview(step: Reading["session"]["step"]) {
-  return step?.sentence.includes("keep the goal on the Compass board") ? step.sentence : undefined;
+  return !step?.kind && step?.sentence.includes("keep the goal on the Compass board") ? step.sentence : undefined;
 }
 
 function Steps({ data, edit }: Props) {
@@ -160,7 +161,8 @@ function Steps({ data, edit }: Props) {
   // Only replace the fallback wording. The validated offer alone enables Keep.
   const boardAdvice = boardReview(step);
   // Older boards can suggest a first check without naming a control.
-  const suggestsCheck = step?.control === "check-progress" || step?.sentence.startsWith("Check progress");
+  const suggestsCheck = step?.control === "check-progress" || step?.kind === "check-progress" ||
+    (!step?.kind && step?.sentence.startsWith("Check progress"));
   const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
     {!blocked && (unsettled || step || keep || keepError) && <Next>
@@ -229,7 +231,7 @@ function Body({ data, edit }: Props) {
       return <>
         <Text style={s.why}>Not checked yet.</Text>
         {steps}
-        <CheckButton data={data} again={false} />
+        {(!data.session.step?.kind || data.session.step.kind === "check-progress") && <CheckButton data={data} again={false} />}
       </>;
     case "stale":
       return <>

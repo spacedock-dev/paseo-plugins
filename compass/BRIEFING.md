@@ -69,6 +69,11 @@ board or session cannot inherit those words or the previous check's Cancel.
 Under "Can't tell", the panel shows which way the model leaned, with low
 confidence, only if every goal row says it can't tell and leans the same way.
 
+If the reader thought your goal looked done but cited only the agent’s
+messages, Compass explains why it still says “Can't tell”. Choose Edit
+goal to name a recorded result, such as a created issue, a merged pull
+request or a file. If the goal is an excerpt, fill in what done looks like.
+
 A cited departure stays visible even when Compass gives no level. The
 panel distinguishes “Too early to tell”, “Can't tell” and “Goal too vague
 to check”. If a check fails after the goal or work changes, the panel
@@ -84,6 +89,17 @@ If Compass cannot show every message in full, review them on the board.
 While a message is unsettled, the panel asks you to settle it first and
 hides Check progress. The daemon checks again before starting a check.
 If your message made a check out of date, the panel says so.
+
+Above On track, the panel shows why Compass chose the level and the
+board’s next step when available. A claim can contradict the record
+without being a departure. A live estimate uses test and build results
+and file paths. It does not read your goal.
+
+When only a passing check is missing, the board can offer a first
+Check progress under “Not checked yet”. If a check cannot start, the
+panel explains why. After a stopped turn, follow the board’s advice
+to ask the agent to continue in the composer, respond to a pending
+request or review the result of an ended session. The panel sends nothing.
 
 A level marked “Live monitor” comes from the Compass board. Viewing a
 session in Paseo does not keep the monitor running.
@@ -155,6 +171,13 @@ after a disconnect and shortly after a running agent goes idle. The
 citations by fact ID. A later entry adds to the count. A changed goal or a
 withdrawn check hides the level. Only the board's earlier level can appear
 under "Out of date". Codex never shows a level.
+
+The [reason table](client/reasons.ts) covers the board’s
+[published vocabulary](shared/levelReasons.ts). To compare it with a
+Compass checkout, set `COMPASS_VOCABULARY` to the absolute path of
+`frontend/test/fixtures/vocabulary.json` when running `npm run ci`.
+The board chooses the action in `next_step.kind`. Older boards can
+still send just the sentence and control.
 
 The [workspace row badge](client/Badge.tsx) shares one read for every row
 on a host. The [badge order and shared read](client/badges.ts) start when
@@ -297,6 +320,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Explained levels, unverified goals and the next step after a stopped turn.
 - Kept the Claude Code short ID note in technical details and removed it from the goal card.
 - Connected Running for and Files changed to the board's session data.
 - Added Copy and Put in composer for Steer back in Claude Code and Codex.

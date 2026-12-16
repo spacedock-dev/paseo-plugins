@@ -1,21 +1,12 @@
-import { earlierCheck, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { eligibilityStep, policyProblem, problem, time } from "./problems";
+import { reasonText } from "./reasons";
 import type { Check, Goal, Level, PanelData } from "./types";
 
 export type Snapshot = Extract<PanelEvent, { state: "panel" }>;
 export type Target = { workspaceId: string; agentId: string };
 const levels = new Map<string, Level>([
   ["none_or_low", "On track"], ["medium", "Slightly off course"], ["high", "Off course"], ["extreme", "Way off course"],
-]);
-const reasons = new Map([
-  ["later-direction", "A later direction of yours is unsettled."],
-  ["line-not-shown-by-a-check", "A check has not shown that part of your goal is done."],
-  ["goal-unclear", "The goal does not say what should be true when the work is done."],
-  ["scan-incomplete", "The record was not read in full."],
-  ["no-passing-check", "No check has passed yet."],
-  ["check-not-recorded", "A check ran and its result was not recorded."],
-  ["pass-older-than-read", "The last pass is older than the work it would show."],
-  ["outcome-not-reached", "The agent hasn't reached this part of the goal yet."],
 ]);
 
 function earlierLevel({ earlier_level: earlier }: Panel["drift_view"]) {
@@ -122,6 +113,20 @@ function estimateLabel(source?: string) {
   return source === "monitor" ? "Live monitor" : "Live estimate";
 }
 
+function sessionAdvice(kind?: string) {
+  return kind === "continue-session" || kind === "answer-session" || kind === "review-result";
+}
+
+function levelReason(p: Panel, token: string) {
+  if (token === "line-not-shown-by-a-check") {
+    if (!p.next_step?.kind) return "A check has not shown that part of your goal is done.";
+    if (p.next_step.kind === "name-result" || p.next_step.kind === "edit-goal") return "Your goal is not shown by any check.";
+  }
+  if (token === "outcome-not-reached" && !p.next_step?.kind) return "The agent hasn't reached this part of the goal yet.";
+  if (token === "goal-unclear" && !p.next_step?.kind) return "The goal does not say what should be true when the work is done.";
+  return reasonText(token);
+}
+
 function answer({ panel: p, stopped }: Snapshot): Check {
   const { session: s, drift_view: d, reading_job: job } = p;
   if (job) return running(job);
@@ -143,20 +148,27 @@ function answer({ panel: p, stopped }: Snapshot): Check {
 
   const soFar = d.so_far || d.pill?.so_far;
   const estimate = !codex && !d.reading && d.pill && d.pill.source !== "analysis";
+  const sourceLine = d.estimate?.source === "live" ? nonblank(d.estimate.source_line) : undefined;
   if (!d.reading && !estimate) {
+    if (p.next_step?.kind === "check-progress" || firstCheckRefused(p)) return { kind: "unchecked" };
     if (!codex && d.estimate?.level === "not_enough") {
       return { kind: "result", answer: "absence", word: "Too early to tell",
-        estimate: estimateLabel(d.estimate.source), soFar, why: "" };
+        estimate: estimateLabel(d.estimate.source), sourceLine, soFar, why: "" };
     }
     return { kind: "unchecked" };
   }
   const level = !codex && d.pill && (estimate || (d.pill.source === "analysis" && !d.analysis?.withheld))
     ? levels.get(d.pill.level) : undefined;
   const findings = departures(p);
-  const why = [...(d.analysis?.reasons ?? []).map(key => reasons.get(key)),
+  const tokens = estimate ? d.estimate?.reasons : d.analysis?.reasons;
+  const monitor = estimate && d.pill?.source === "monitor" && !tokens?.length ? p.live_monitor?.level?.reason : undefined;
+  const why = [monitor, ...(tokens ?? []).map(key => levelReason(p, key)),
     ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
-    kind: "result" as const, soFar, why: why || (level === "On track" ? "No departure found in what Compass read." : ""),
+    kind: "result" as const, soFar,
+    sourceLine: estimate && d.pill?.source === "live" ? sourceLine : undefined,
+    why: why || (level === "On track" ? "No departure found in what Compass read." :
+      level ? "Compass did not provide a reason for this level." : ""),
     checkedAgo,
     entriesSince: p.entries_since ?? undefined, revisionRead: p.revision_read ?? undefined,
     capacity: p.prompt_size ? { promptKB: Math.ceil(p.prompt_size.prompt_bytes / 1024),
@@ -164,10 +176,14 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   };
   // A pill is optional. The board publishes the finding and evidence separately.
   if (!level && !findings.length) {
+    if (p.goal_messages_only || d.goal_messages_only) {
+      return { ...result, answer: "absence", word: "Can't tell", retryBesideEdit: !retryBlocked(p),
+        why: p.explanation || "Compass’s reader thought your goal looked done. It cited only the agent’s messages, so Compass couldn’t verify the result." };
+    }
     const vague = d.analysis?.reasons.includes("goal-unclear") ||
       d.lines?.some(line => line.key === "goal" && line.result === "goal too vague to analyze against");
     if (vague) return { ...result, soFar: false, answer: "absence", word: "Goal too vague to check" };
-    if (d.analysis?.level === "not_enough" && d.analysis.reasons.includes("outcome-not-reached")) {
+    if (!sessionAdvice(p.next_step?.kind) && d.analysis?.level === "not_enough" && d.analysis.reasons.includes("outcome-not-reached")) {
       return { ...result, answer: "absence", word: "Too early to tell" };
     }
     if (!codex || d.lines?.some(line => line.state === "cant-tell")) {
@@ -204,6 +220,9 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
       next: eligibilityStep(s.reading_eligibility.reason) ?? "Check the session on the Compass board." } : undefined);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
   const step = check.kind === "job" || superseded && !d.stale ? undefined : p.next_step ?? undefined;
+  if (blocked && check.kind === "unchecked" && step &&
+      ((policy === "run-disabled" && step.kind === "restart-model-calls") ||
+       (policy === "model-calls-paused" && step.kind === "resume-ai"))) blocked.next = step.sentence;
   if (blocked && policy === "model-calls-paused" && step && (step.control === "resume-ai" || check.kind === "stopped")) {
     if (step.control !== "goal-editor" && step.control !== "check-progress") blocked.next = step.sentence;
   }
@@ -213,7 +232,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
-      return next && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
+      return next && next.sentence !== step?.sentence && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
         !(check.kind === "stale" && (check.stale !== "work" || check.reason)) ?
         [{ clause: line.clause || "Goal", sentence: next.sentence }] : [];
     }),

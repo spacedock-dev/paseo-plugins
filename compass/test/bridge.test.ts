@@ -1414,3 +1414,21 @@ it("The reader receives no unrelated retry time when the nested daily limit omit
   action = { status: 429, body: { reading: { reason: "daily-cap" }, retry_at: 1900000000 } };
   expect(await call("press", await bound())).toEqual({ state: "daily-cap" });
 });
+
+it("The reader gets optional board explanations and action kinds through the daemon", async () => {
+  const additions = { goal_messages_only: true, explanation: "Only messages.",
+    next_step: { kind: "name-result", sentence: "Name a result.", control: "goal-editor" },
+    drift_view: { ...claude.drift_view, estimate: { source: "live", source_line: "Live source.", reasons: ["failed-check"] } } };
+  read = { status: 200, body: { ...idle.body, ...additions } };
+  expect((await call()).panel).toMatchObject(additions);
+});
+
+it("The reader cannot start a first check after the board withdraws the offer", async () => {
+  const body = { ...idle.body, drift_view: { ...claude.drift_view, reading: false, pill: null } };
+  read = { status: 200, body: { ...body,
+    next_step: { kind: "check-progress", control: null, sentence: "Read the record." } } };
+  const input = await bound();
+  read = { status: 200, body: { ...body, next_step: { kind: "wait", control: null, sentence: "Unavailable in this build." } } };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});

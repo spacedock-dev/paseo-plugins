@@ -81,7 +81,10 @@ const unchecked = session({ kind: "unchecked" });
 
 export const states = {
   off: session(off),
-  slightly: session({ ...off, level: "Slightly off course" }),
+  slightly: session({
+    ...stored, entriesSince: 14, level: "Slightly off course", departures: [],
+    why: "The record contradicts what the agent said.",
+  }, { step: { control: "check-progress", sentence: "Ask the agent to back up what it said with a check, then check progress again." } }),
   way: session({ ...off, level: "Way off course" }),
   ontrack: session({ ...on, soFar: true }, early),
   unchecked,
