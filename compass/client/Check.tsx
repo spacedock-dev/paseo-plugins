@@ -1,7 +1,8 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Text, View } from "react-native";
-import type { Departure, Level, Reading, Result } from "./types";
-import { Button, Next, useStyles } from "./ui";
+import type { Check, Departure, Level, Reading, Result } from "./types";
+import { reviewAdvice } from "./problems";
+import { BoardDirection, Button, Next, useStyles } from "./ui";
 
 const levels = {
   "On track": [1, "statusSuccess"],
@@ -151,28 +152,29 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   );
 }
 
-function boardReview(step: Reading["session"]["step"]) {
-  return !step?.kind && step?.sentence.includes("keep the goal on the Compass board") ? step.sentence : undefined;
+function cardAdvice(check: Check, advice: (string | undefined)[]) {
+  return check.kind === "stopped" || check.kind === "stale" ? [...advice, check.reason] : advice;
 }
 
 function Steps({ data, edit }: Props) {
   const s = useStyles();
   const { step, lines, blocked, check, keep, keepError, goal, unsettled } = data.session;
-  // Only replace the fallback wording. The validated offer alone enables Keep.
-  const boardAdvice = boardReview(step);
+  if (blocked) return null;
   // Older boards can suggest a first check without naming a control.
   const suggestsCheck = step?.control === "check-progress" || step?.kind === "check-progress" ||
     (!step?.kind && step?.sentence.startsWith("Check progress"));
+  const shown = (unsettled && suggestsCheck) || (keep && step?.boardReview) ? undefined : step;
+  const visibleLines = unsettled ? [] : lines ?? [];
+  const review = !keep && (unsettled || keepError) && !shown?.boardReview ? reviewAdvice(shown, keepError) : undefined;
   const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
-    {!blocked && (unsettled || step || keep || keepError) && <Next>
+    {(unsettled || step || keep || keepError) && <Next>
       {unsettled && <Text style={s.small}>Settle your message first.
-        {!keep && !boardAdvice && !keepError && " Review the messages on the Compass board."}
+        {!keepError && review && " " + review}
       </Text>}
-      {step && !(unsettled && suggestsCheck) && !(keep && boardAdvice) &&
-        <Text style={s.small}>{step.sentence}</Text>}
+      {shown && !keepError?.includes(shown.sentence) && <Text style={s.small}>{shown.sentence}</Text>}
       {keepError && <Text style={s.why}>
-        {keepError}{!boardAdvice && " Review the messages on the Compass board."}
+        {keepError}{review && " " + review}
       </Text>}
       {keep && <>
         <Text style={s.small}>{keep.sentence}</Text>
@@ -190,10 +192,12 @@ function Steps({ data, edit }: Props) {
             label="Keep goal" onPress={data.actions?.keep} />}
         </View>)}
     </Next>}
-    {!blocked && !unsettled && lines?.map((line, index) => <View key={index} style={s.rule}>
+    {visibleLines.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>
       <Text style={s.small}>{line.sentence}</Text>
     </View>)}
+    {(shown?.destination || review || keepError || visibleLines.some(line => line.destination)) &&
+      <BoardDirection advice={cardAdvice(check, [shown?.sentence, keepError, ...visibleLines.map(line => line.sentence)])} />}
   </>;
 }
 
@@ -259,14 +263,17 @@ function Body({ data, edit }: Props) {
 
 export function CheckCard(props: Props) {
   const s = useStyles();
-  const { blocked, keepError, step } = props.data.session;
+  const { blocked, keepError, step, check } = props.data.session;
+  const review = blocked && keepError ? reviewAdvice(step, keepError) : undefined;
   return (
     <View style={s.card}>
       <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
       <Body {...props} />
       {blocked && keepError && <Next>
-        <Text style={s.why}>{keepError} {boardReview(step) ?? "Review the messages on the Compass board."}</Text>
+        <Text style={s.why}>{keepError}{review && " " + review}</Text>
       </Next>}
+      {blocked && (keepError || (check.kind !== "job" && blocked.destination)) &&
+        <BoardDirection advice={cardAdvice(check, [blocked.reason, blocked.next, keepError, review])} />}
     </View>
   );
 }

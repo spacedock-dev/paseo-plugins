@@ -17,7 +17,9 @@ type Follow = {
   title: string;
   state?: "Working" | "Quiet" | "Waiting on you" | "Ended";
 };
-export type Problem = { reason: string; next: string; paused?: boolean; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
+type BoardAdvice = { destination?: "board" };
+export type Step = NonNullable<Panel["next_step"]> & BoardAdvice & { boardReview?: boolean };
+export type Problem = BoardAdvice & { reason: string; next: string; paused?: boolean; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
 type Revision = { text: string; source: string; time: string };
 export type Goal =
   | { kind: "none" | "refused"; bindingWhy?: string }
@@ -57,10 +59,10 @@ export type Session = {
   numbered?: number;
   selected?: number;
   checksLeft?: number;
-  step?: NonNullable<Panel["next_step"]>;
+  step?: Step;
   keep?: Panel["keep_goal"];
   keepError?: string;
-  lines?: { clause: string; sentence: string }[];
+  lines?: (BoardAdvice & { clause: string; sentence: string })[];
   board: { port: number };
   goal: Goal;
   check: Check;

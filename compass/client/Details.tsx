@@ -48,10 +48,11 @@ export function Activity({ session }: { session: Session }) {
 function Facts({ data }: { data: Reading }) {
   const s = useStyles();
   const { board, route, workspace, sid, goal, check, reading } = data.session;
-  const rows = [
-    ["Board", `Port ${board.port} · newest healthy board`],
-    ["Check model", route.model],
-  ];
+  const { port } = board;
+  const rows = Number.isInteger(port) && port >= 1 && port <= 65535 ?
+    [["Board", `Port ${port} · newest healthy board`], ["Board address", `http://127.0.0.1:${port}`]] :
+    [["Board", "Port unavailable"]];
+  rows.push(["Check model", route.model]);
   const { agentId, resumeId, numbered, checksLeft } = data.session;
   if (route.signIn) rows.push(["Sign-in", route.signIn]);
   if (numbered != null) rows.push(["Numbered entries", String(numbered)]);
