@@ -63,7 +63,18 @@ describe("the instruction", () => {
     for (const word of ["code", "logs", "data files", "images", "config", "edit"]) expect(line).toContain(word);
   });
 
-  it("says a path uploads, and when to ask before it does", () => {
+  it("distinguishes first uploads from updates and reports only confirmed delivery", () => {
+    for (const text of [REVIEW_CARD_INSTRUCTIONS, showReviewTool.description]) {
+      expect(text).toContain("original link in this conversation");
+      expect(text).toContain("`expectedUrl`");
+      expect(text).toContain("`create: true`");
+      expect(text).toContain("Never turn an update into a new review");
+      expect(text).toContain("structured receipt");
+      expect(text).toContain("revised=true and the original shareUrl");
+    }
+  });
+
+  it("says when to ask before uploading", () => {
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/uploads the document to Spacedock Review, where anyone with the link can read it until it expires/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Before the first upload of a document, ask once, in one short line/);
     expect(REVIEW_CARD_INSTRUCTIONS).toMatch(/Do not ask again for revisions of that document/);

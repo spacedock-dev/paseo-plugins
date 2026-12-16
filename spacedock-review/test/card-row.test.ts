@@ -18,6 +18,21 @@ const SHARE = "https://review.spacedock.md/r/demo_row";
 afterEach(() => void vi.restoreAllMocks());
 
 describe("the card row", () => {
+  it("stops path alone before reading a file and rejects conflicting create inputs", async () => {
+    const path = "/demo.md";
+    const context = { agent: { id: "no-send" } } as never;
+    for (const args of [{ path }, { path, url: " " }, { path, url: "#fragment" }]) {
+      const result = await showReviewTool.execute(showReviewTool.input.parse(args), context);
+      expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/Nothing was sent.*expectedUrl/) });
+      expect(result).not.toHaveProperty("structuredContent");
+    }
+    expect(showReviewTool.input.parse({ path, create: true })).toEqual({ path, create: true });
+    for (const args of [{ create: true }, { path, create: true, url: SHARE }, { path, create: true, expectedUrl: SHARE }]) {
+      expect(await showReviewTool.execute(showReviewTool.input.parse(args), context)).toMatchObject({ isError: true });
+    }
+    await flushCards("no-send", async () => { throw new Error("Unexpected success card"); });
+  });
+
   it("accepts expectedUrl only with path and without url, while path plus url stays read-only", async () => {
     const context = { agent: { id: "read-only" } } as never;
     for (const args of [{ expectedUrl: SHARE }, { expectedUrl: SHARE, url: SHARE, path: "/demo.md" }]) {

@@ -76,6 +76,8 @@ interface Transaction {
   deviceId: string;
   /** Binds new saved requests to the original credential, target, key and packet. */
   proof?: string;
+  /** Only an intentional first send can be retried by the agent's create operation. */
+  explicitCreate?: true;
   roomId?: string;
   base?: { briefingId: string; version: number; shareUrl: string };
   /** From a Retry-After, saved before waiting: the request is not sent again before this time (ms since 1970). */
@@ -137,11 +139,12 @@ export async function readPublishRecords(): Promise<PublishRecord[]> {
   return readRecordsForChange().catch(() => []);
 }
 
-async function saveRecord(record: PublishRecord, expected?: PublishRecord): Promise<void> {
+async function saveRecord(record: PublishRecord, expected?: PublishRecord | null): Promise<void> {
   await withStore(async () => {
     const records = await readRecordsForChange();
     const matches = (r: PublishRecord) => r.origin === record.origin && r.path === record.path;
-    if (expected && !sameJson(records.filter(matches), [expected])) {
+    // null requires an unused path. Only the manual flow (undefined) can replace a mapping.
+    if (expected !== undefined && !sameJson(records.filter(matches), expected ? [expected] : [])) {
       throw new ReviewError("The local record changed during delivery. The request was kept. Check the original review before retrying.");
     }
     const others = records.filter((r) => !matches(r));
@@ -324,6 +327,7 @@ function packet(bytes: Buffer, documentName: string, question: string, briefingI
 function proof(txn: Transaction, credential: DeviceCredential, body: Buffer): string {
   const { origin, path, kind, roomId, base, deviceId, key, contentType } = txn;
   return createHmac("sha256", credential.secret)
+    .update(txn.explicitCreate ? "create" : "")
     .update(JSON.stringify([origin, path, kind, roomId, base, deviceId, key, contentType]))
     .update(body).digest("hex");
 }
@@ -336,12 +340,12 @@ async function prepare(
   bytes: Buffer,
   question: string,
   credential: DeviceCredential,
-  base?: PublishRecord,
+  base?: PublishRecord | null,
 ): Promise<Transaction> {
   const documentName = documentNameOf(path);
   const briefingId = `briefing:${randomBytes(16).toString("hex")}`;
   const boundary = `spacedock-review-${randomBytes(12).toString("hex")}`;
-  const { body, manifest, artifactSha256 } = packet(bytes, documentName, question, briefingId, boundary, base);
+  const { body, manifest, artifactSha256 } = packet(bytes, documentName, question, briefingId, boundary, base ?? undefined);
   const txn: Transaction = {
     id: randomBytes(12).toString("hex"),
     kind,
@@ -355,6 +359,7 @@ async function prepare(
     key: `pub_${randomBytes(32).toString("hex")}`,
     contentType: `multipart/form-data; boundary=${boundary}`,
     deviceId: credential.deviceId,
+    ...(base === null ? { explicitCreate: true as const } : {}),
     ...(base
       ? { roomId: base.roomId, base: { briefingId: base.briefingId, version: base.version, shareUrl: base.shareUrl } }
       : {}),
@@ -393,7 +398,7 @@ async function send<R extends { status: number; retryAfter: number | null }>(
   txn: Transaction,
   credential: DeviceCredential,
   call: (init: SendInit) => Promise<R>,
-  check?: BeforeRevise,
+  check?: BeforeSend,
 ): Promise<R | null> {
   const body = await readFile(join(txnDir(), `${txn.id}.bin`)).catch(() => {
     throw new ReviewError("Cannot read the saved upload. Its record was kept. Check the original review before retrying.");
@@ -481,6 +486,8 @@ async function acceptPublish(txn: Transaction, credential: DeviceCredential, rep
   if (
     a.briefingId !== txn.briefingId ||
     a.shareUrl !== shareUrl ||
+    (txn.explicitCreate && r.roomId !== undefined && r.roomId !== a.roomId) ||
+    (txn.explicitCreate && r.version !== undefined && r.version !== a.version) ||
     !isText(a.roomId) ||
     !/^room_[a-z2-7]+$/.test(a.roomId) ||
     a.version !== 1 ||
@@ -489,7 +496,7 @@ async function acceptPublish(txn: Transaction, credential: DeviceCredential, rep
   ) {
     throw new ReviewError(UNSURE);
   }
-  return recordOf(txn, shareUrl, a.roomId, 1, r.expiresAt);
+  return recordOf(txn, shareUrl, a.roomId, a.version, r.expiresAt);
 }
 
 /** Turns an accepted revise into the file's record. Throws when the answer does not fit the request. */
@@ -524,7 +531,7 @@ function answered<R extends { status: number; retryAfter: number | null }>(reply
 }
 
 /** Saves an accepted send's record and drops the saved request. */
-async function keep(txn: Transaction, record: PublishRecord, expected?: PublishRecord): Promise<PublishRecord> {
+async function keep(txn: Transaction, record: PublishRecord, expected?: PublishRecord | null): Promise<PublishRecord> {
   await saveRecord(record, expected);
   await dropTxn(txn);
   return record;
@@ -548,15 +555,16 @@ function refusal(txn: Transaction, credential: DeviceCredential, status: number,
 }
 
 /** Sends `txn` and settles it. Returns the record, or "gone" when a revise found its link no longer live. */
-async function complete(txn: Transaction, credential: DeviceCredential, guard?: RevisionGuard): Promise<PublishRecord | "gone"> {
+async function complete(txn: Transaction, credential: DeviceCredential, guard?: SendGuard): Promise<PublishRecord | "gone"> {
   if (txn.kind === "publish") {
-    if (guard) throw new ReviewError(PENDING);
-    const reply = answered(await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.briefing, init)));
-    if (reply.status === 200 || reply.status === 201) return keep(txn, await acceptPublish(txn, credential, reply));
+    if (guard?.target) throw new ReviewError(PENDING);
+    const reply = answered(await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.briefing, init), guard?.check));
+    if (reply.status === 200 || reply.status === 201) return keep(txn, await acceptPublish(txn, credential, reply), guard?.target);
     // A definite refusal: this request is not sent again.
     await dropTxn(txn);
     throw refusal(txn, credential, reply.status, errorCode(reply), errorSentence(reply));
   }
+  if (guard?.target === null) throw new ReviewError(PENDING);
   const reply = answered(
     await send(txn, credential, (init) => apiCall(txn.origin, "POST", PATHS.roomBriefing, init, { roomId: `${txn.roomId}` }), guard?.check),
   );
@@ -566,7 +574,7 @@ async function complete(txn: Transaction, credential: DeviceCredential, guard?: 
   if (reply.status === 409 && errorCode(reply) === "STALE_BASE") {
     const latest = isShape(reply.body) && names(reply.body, "latest") && isShape(reply.body.latest) ? reply.body.latest.version : null;
     throw new ReviewError(
-      `${txn.base!.shareUrl} has a newer version${isCount(latest) ? ` (version ${latest})` : ""} than the one ` +
+      `${txn.base!.shareUrl} has a newer version${!guard && isCount(latest) ? ` (version ${latest})` : ""} than the one ` +
         "this computer last sent, so nothing was sent and nothing was overwritten. Open the review to see the latest.",
     );
   }
@@ -581,6 +589,16 @@ export async function publishMarkdown(path: string, question?: string, origin: s
   if (expectedUrl !== undefined && !shareOk(origin, expectedUrl)) {
     throw new ReviewError("Give the full original share link from this publishing service.");
   }
+  return queueSend(path, question, origin, expectedUrl);
+}
+
+/** First publication only. The agent cannot use the manual publish-or-revise fallback. */
+export async function createMarkdown(path: string, question?: string, origin: string = REVIEW_ORIGIN): Promise<PublishResult> {
+  return queueSend(path, question, origin, null);
+}
+
+// A URL pins a revision, null requires a fresh path, undefined keeps the panel's automatic behavior.
+async function queueSend(path: string, question: string | undefined, origin: string, expectedUrl: string | null | undefined) {
   const real = isAbsolute(path) ? await realpath(path).catch(() => path) : path;
   const key = `${origin}\u0000${real}`;
   const run = (queues.get(key) ?? Promise.resolve())
@@ -611,17 +629,23 @@ async function withFileLock<T>(key: string, work: () => Promise<T>): Promise<T> 
 }
 
 const MISMATCH = "Cannot verify this file's original review. Check the original path and share link on the publishing computer.";
-type BeforeRevise = (txn: Transaction, body: Buffer) => Promise<void>;
-interface RevisionGuard {
-  target: PublishRecord;
-  check: BeforeRevise;
+type BeforeSend = (txn: Transaction, body: Buffer) => Promise<void>;
+interface SendGuard {
+  target: PublishRecord | null;
+  check: BeforeSend;
 }
 
-async function original(origin: string, path: string, expectedUrl: string): Promise<PublishRecord> {
+async function checkedTarget(origin: string, path: string, expectedUrl: string | null): Promise<PublishRecord | null> {
   const records = await readRecordsForChange().catch(() => {
     throw new ReviewError(MISMATCH);
   });
   const matches = records.filter((r) => r.origin === origin && r.path === path);
+  if (expectedUrl === null) {
+    if (matches.length) {
+      throw new ReviewError("This path already has a review. Find its original link in the conversation and use expectedUrl to update it.");
+    }
+    return null;
+  }
   const [record] = matches;
   if (matches.length !== 1 || record.shareUrl !== expectedUrl ||
       !/^room_[a-z2-7]+$/.test(record.roomId) || typeof record.briefingId !== "string" || !record.briefingId.trim() ||
@@ -632,30 +656,39 @@ async function original(origin: string, path: string, expectedUrl: string): Prom
   return record;
 }
 
-async function reviseOnly(
-  target: PublishRecord,
+function matchesTarget(txn: Transaction, target: PublishRecord | null): boolean {
+  if (!target) {
+    return txn.kind === "publish" && txn.explicitCreate === true && !!txn.proof &&
+      txn.roomId === undefined && txn.base === undefined;
+  }
+  return txn.kind === "revise" && !txn.explicitCreate && txn.roomId === target.roomId &&
+    txn.base?.briefingId === target.briefingId && txn.base.version === target.version && txn.base.shareUrl === target.shareUrl;
+}
+
+async function sendExplicit(
+  origin: string,
+  real: string,
+  target: PublishRecord | null,
   path: string,
   bytes: Buffer,
   wanted: string,
   credential: DeviceCredential,
   pending: Transaction | null,
 ): Promise<PublishResult> {
-  const { origin, path: real } = target;
-  // No path from here to publish, including a refused or previously unanswered revise.
+  // Pin the operation before inspecting any pending packet. Neither mode can fall back to the other.
+  const kind = target ? "revise" : "publish";
   const checkTarget = async () => {
     const current = await readSource(path, origin);
     const device = await loadCredential(origin);
     if (current.real !== real || !current.bytes.equals(bytes) || device?.deviceId !== credential.deviceId ||
-        device.secret !== credential.secret || !sameJson(await original(origin, real, target.shareUrl), target)) {
+        device.secret !== credential.secret || !sameJson(await checkedTarget(origin, real, target?.shareUrl ?? null), target)) {
       throw new ReviewError(MISMATCH);
     }
   };
   await checkTarget();
   if (
     pending && (
-      pending.kind !== "revise" || pending.deviceId !== credential.deviceId ||
-      pending.roomId !== target.roomId || pending.base?.briefingId !== target.briefingId ||
-      pending.base.version !== target.version || pending.base.shareUrl !== target.shareUrl ||
+      !matchesTarget(pending, target) || pending.deviceId !== credential.deviceId ||
       pending.artifactSha256 !== sha256(bytes) || pending.question !== wanted ||
       pending.documentName !== documentNameOf(real) || typeof pending.key !== "string" ||
       !/^pub_[a-f0-9]{64}$/.test(pending.key) || typeof pending.contentType !== "string" ||
@@ -664,13 +697,13 @@ async function reviseOnly(
   ) {
     throw new ReviewError(PENDING);
   }
-  const txn = pending ?? (await prepare("revise", origin, real, bytes, wanted, credential, target));
-  const check: BeforeRevise = async (saved, body) => {
+  const txn = pending ?? (await prepare(kind, origin, real, bytes, wanted, credential, target));
+  const check: BeforeSend = async (saved, body) => {
     const boundary = /^multipart\/form-data; boundary=(spacedock-review-[a-f0-9]{24})$/.exec(saved.contentType)?.[1];
     if (!boundary || (saved.proof !== undefined && proof(saved, credential, body) !== saved.proof)) {
       throw new ReviewError(PENDING);
     }
-    const expected = packet(bytes, saved.documentName, wanted, saved.briefingId, boundary, target);
+    const expected = packet(bytes, saved.documentName, wanted, saved.briefingId, boundary, target ?? undefined);
     if (!expected.body.equals(body) || !sameJson(expected.manifest, saved.manifest)) {
       throw new ReviewError(PENDING);
     }
@@ -679,7 +712,7 @@ async function reviseOnly(
   };
   const done = await complete(txn, credential, { target, check });
   if (done === "gone") throw new ReviewError("The original review is no longer available.");
-  return result(done, true);
+  return result(done, kind === "revise");
 }
 
 async function publishLocked(
@@ -687,11 +720,11 @@ async function publishLocked(
   question: string | undefined,
   origin: string,
   lockedPath: string,
-  expectedUrl?: string,
+  expectedUrl: string | null | undefined,
 ): Promise<PublishResult> {
   const { real, bytes } = await readSource(path, origin);
   if (real !== lockedPath) throw new ReviewError(MISMATCH);
-  const target = expectedUrl === undefined ? null : await original(origin, real, expectedUrl);
+  const target = expectedUrl === undefined ? undefined : await checkedTarget(origin, real, expectedUrl);
   let credential: DeviceCredential | null;
   try {
     credential = await loadCredential(origin);
@@ -718,8 +751,8 @@ async function publishLocked(
   // An earlier send of this file that was never settled comes first, and only as it was saved: the same bytes
   // and key, by the same device. It is never dropped on a guess (a 404 readback may only mean "not yet"); only
   // the service's answer settles it.
-  const pending = await pendingFor(origin, real, target !== null);
-  if (target) return reviseOnly(target, path, bytes, wanted, credential, pending);
+  const pending = await pendingFor(origin, real, target !== undefined);
+  if (target !== undefined) return sendExplicit(origin, real, target, path, bytes, wanted, credential, pending);
   if (pending) {
     if (pending.deviceId !== credential.deviceId) {
       throw new ReviewError(
