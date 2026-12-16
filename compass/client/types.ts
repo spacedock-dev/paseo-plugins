@@ -31,20 +31,21 @@ export type Result = {
   kind: "result";
   why: string;
   estimate?: boolean;
+  soFar?: boolean;
   checkedAgo?: string;
   entriesSince?: number;
   revisionRead?: number;
   entriesRead?: readonly number[];
   capacity?: { promptKB: number; maximumKB: number };
 } & (
-  | { answer: "absence"; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
+  | { answer: "absence"; lean?: string; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
   | { answer: "stored"; level?: Level; departures: Departure[]; steer?: string }
 );
 export type Check =
   | { kind: "unchecked" }
   | { kind: "job"; phase: string; notice?: string }
   | { kind: "stopped"; reason: string; action: "Refresh" | "Reload goal" | "retry" }
-  | { kind: "stale"; stale: Stale; checkedAgo?: string; reason?: string }
+  | { kind: "stale"; stale: Stale; checkedAgo?: string; reason?: string; earlierLevel?: string; departures?: Departure[]; steer?: string }
   | Result;
 
 export type Session = {

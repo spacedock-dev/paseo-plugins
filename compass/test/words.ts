@@ -1,21 +1,22 @@
 // Visible sections from the approved mockup, in reading order. Input values are tested separately.
 const follow = "This session · Build the address form Working";
 const goal = "Goal Edit goal Goal history · 2 Rebuild the checkout address form with the new country, region and postcode fields. Keep the payment API unchanged. Saved from your first message · 10:31";
-const off = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Steer back Please keep the payment API unchanged. Undo the rename of createPaymentIntent and restore the currency argument in src/api/payments.ts, then carry on with the address fields only. Put in composer Copy You edit and send it. Compass never sends a message to the agent. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
+const evidence = "Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Steer back Please keep the payment API unchanged. Undo the rename of createPaymentIntent and restore the currency argument in src/api/payments.ts, then carry on with the address fields only. Put in composer Copy You edit and send it. Compass never sends a message to the agent.";
+const off = "Is it on track? Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. " + evidence + " Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const glance = "At a glance";
 const tiles = "Running for 47 min Files changed 9 +212 −48";
 const happened = "What happened";
 const events = "Mockup only. Shown if Compass can read these events without a model call. 10:31 You set the goal in your first message 10:36 Read the existing form and the address schema 10:49 Added country, region and postcode fields 10:58 Renamed createPaymentIntent in the payments client 11:12 Test run: 47 passed, 1 failing (payments.spec.ts)";
 const technical = "Show technical details";
 const privacy = "A progress check sends your goal and session activity to Anthropic. What is sent";
-const slightly = "Is it on track? Slightly off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Steer back Please keep the payment API unchanged. Undo the rename of createPaymentIntent and restore the currency argument in src/api/payments.ts, then carry on with the address fields only. Put in composer Copy You edit and send it. Compass never sends a message to the agent. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
-const way = "Is it on track? Way off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Steer back Please keep the payment API unchanged. Undo the rename of createPaymentIntent and restore the currency argument in src/api/payments.ts, then carry on with the address fields only. Put in composer Copy You edit and send it. Compass never sends a message to the agent. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
+const slightly = "Is it on track? Slightly off course The address form is coming along, but the agent also changed the payment API you asked it to keep. " + evidence + " Checked 6 min ago · 14 new entries since Check progress again Uses AI";
+const way = "Is it on track? Way off course The address form is coming along, but the agent also changed the payment API you asked it to keep. " + evidence + " Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const ontrack = "Is it on track? On track The form fields, validation and tests all serve the address form. Nothing outside checkout was changed. Checked 6 min ago Check progress again Uses AI";
 const earlyEvents = "Mockup only. Shown if Compass can read these events without a model call. 10:31 You set the goal in your first message 10:36 Read the existing form and the address schema 10:49 Added country, region and postcode fields";
 const unchecked = "Is it on track? Not checked yet. Check progress Uses AI";
 const locked = "Goal Rebuild the checkout address form with the new country, region and postcode fields. Keep the payment API unchanged. Saved from your first message · 10:31";
 const checking = "Is it on track? Reading the session against your goal… Cancel";
-const canttell = "Is it on track? Can't tell The record so far is mostly setup and reading files. There is not enough work yet to compare against the goal. Next step Wait for the agent to finish a turn. Checked 6 min ago";
+const canttell = "Is it on track? Can't tell Leaning: in line with your goal · low confidence The record so far is mostly setup and reading files. There is not enough work yet to compare against the goal. Next step Wait for the agent to finish a turn. Checked 6 min ago";
 const noFiles = "Running for 47 min Files changed 0";
 const setupEvents = "Mockup only. Shown if Compass can read these events without a model call. 10:31 You set the goal in your first message 10:36 Read the existing form and the address schema";
 const quiet = "This session · Polish checkout copy Quiet";
@@ -25,7 +26,7 @@ const shortTiles = "Running for 9 min Files changed 3 +31 −27";
 const shortEvents = "Mockup only. Shown if Compass can read these events without a model call. 11:05 You set the goal in your first message 11:08 Edited button labels on the payment step 11:12 Changed 27 strings in locales/en.json";
 const newGoal = "Goal Edit goal Goal history · 3 Add country, region and postcode fields. Leave all payment files alone. Edited by you · just now";
 const stale = "Is it on track? Last saved check Out of date The goal changed after this check. Checked 6 min ago Check progress again Uses AI";
-const workStale = "Is it on track? Last saved check Out of date Compass marked this check out of date because the work has changed. Checked 6 min ago Check progress again Uses AI";
+const workStale = "Is it on track? Last saved check Out of date Earlier level: Off course · read 11:00 Compass marked this check out of date because the work has changed. From the earlier check " + evidence + " Check progress again Uses AI";
 const withdrawn = "Is it on track? Last saved check Out of date Compass withdrew this check. Checked 6 min ago Check progress again Uses AI";
 const codex = "Is it on track? Departs from your goal · 1 The address form is coming along, but the agent also changed the payment API you asked it to keep. \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Steer back Please keep the payment API unchanged. Undo the rename of createPaymentIntent and restore the currency argument in src/api/payments.ts, then carry on with the address fields only. Put in composer Copy You edit and send it. Compass never sends a message to the agent. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const openAI = "A progress check sends your goal and session activity to OpenAI. What is sent";
@@ -74,7 +75,7 @@ export const words = {
   "off": [follow, goal, off, glance, tiles, happened, events, technical, privacy],
   "slightly": [follow, goal, slightly, glance, tiles, happened, events, technical, privacy],
   "way": [follow, goal, way, glance, tiles, happened, events, technical, privacy],
-  "ontrack": [follow, goal, ontrack, glance, tiles, happened, earlyEvents, technical, privacy],
+  "ontrack": [follow, goal, ontrack.replace("On track", "So far: On track"), glance, tiles, happened, earlyEvents, technical, privacy],
   "unchecked": [follow, goal, unchecked, glance, tiles, happened, events, technical, privacy],
   "checking": [follow, locked, checking, glance, tiles, happened, events, technical, privacy],
   "canttell": [follow, goal, canttell, glance, noFiles, happened, setupEvents, technical, privacy],

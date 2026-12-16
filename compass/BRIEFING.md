@@ -65,10 +65,18 @@ typing and Save goal until the check ends.
 While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
+"So far" marks a provisional answer, even when the board gives no level.
+Under "Can't tell", the panel shows which way the model leaned, with low
+confidence, only if every goal row says it can't tell and leans the same way.
+
 A cited departure stays visible even when Compass gives no level. The
 panel distinguishes “Too early to tell”, “Can't tell” and “Goal too vague
 to check”. If a check fails after the goal or work changes, the panel
 shows the reason alongside “Out of date”.
+
+If new work alone makes a check out of date, the panel shows the earlier
+level and when Compass read it, if available. You can still read departures
+from that check and use Steer back, even without a level.
 
 If you sent more messages after saving your goal, read them in the panel.
 Choose Edit goal if they change what you want. Otherwise choose Keep goal.
@@ -131,7 +139,8 @@ is visible and Compass is active. A new watch reads immediately on return,
 after a disconnect and shortly after a running agent goes idle. The
 [view mapping](client/project.ts) uses Compass's session words and joins
 citations by fact ID. A later entry adds to the count. A changed goal or a
-stale or withdrawn check hides the level. Codex never shows a level.
+withdrawn check hides the level. Only the board's earlier level can appear
+under "Out of date". Codex never shows a level.
 
 The [workspace row badge](client/Badge.tsx) shares one read for every row
 on a host. The [badge order and shared read](client/badges.ts) start when
@@ -184,8 +193,8 @@ daemon's receipt for Codex. Registration opens the Codex hold on later
 user messages until the next successful stored check. The daemon verifies
 the board, agent, goal revision and check time. Before either preview or
 registration, it checks again for an out-of-date or withdrawn result.
-If the result is stale, the panel reads the board again. New entries alone
-leave the suggestion available. A second app can request a Codex preview
+A changed goal or withdrawn check makes the panel read the board again.
+New work alone leaves the suggestion available. A second app can request a Codex preview
 while the first app uses its receipt for that check.
 
 Each press requires HTTP 200 with `ok: true` and `registered: true`.

@@ -7,6 +7,7 @@ import contribute from "../index.client";
 import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
 import { LivePanel } from "../client/SteerBack";
+import { states } from "../design/states";
 import { type Panel, panel as panelSchema } from "../shared/compass";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
@@ -1344,11 +1345,11 @@ it.each([
   await press("Check progress again");
   await press("Show technical details");
   expect(view.root.findByType(RenderedPanel).props.data.actions.check).toBeUndefined();
-  expect(text()).toContain(reason + " Next step " + step + " Last saved check On track");
+  expect(text()).toContain(reason + " Next step " + step + " Last saved check So far: On track");
   expect(text()).not.toMatch(/Refresh|Uses AI|Edit goal|Daily checks/);
   p.reading_reason = state;
   emit(p);
-  expect(text()).toContain(reason + " Next step " + step + " Last saved check On track");
+  expect(text()).toContain(reason + " Next step " + step + " Last saved check So far: On track");
   emit(ready());
   expect(text()).toContain("Check progress again");
   expect(text()).not.toContain(reason);
@@ -1566,7 +1567,7 @@ it("The reader keeps the saved result when a pause replaces a busy message", asy
   invoke.mockResolvedValueOnce({ state: "in-flight" });
   await press("Check progress again");
   emit({ ...ready(), reading_reason: "model-calls-paused" });
-  expect(text()).toMatch(/AI use is paused.*Last saved check On track/);
+  expect(text()).toMatch(/AI use is paused.*Last saved check So far: On track/);
   expect(text()).not.toMatch(/busy|Refresh|Uses AI/);
 });
 
@@ -1697,7 +1698,7 @@ it("The reader sees only Reload goal for a refused draft during a pause", async 
 it("The reader gets the board's resume instruction with a saved result and no failure", () => {
   render();
   emit({ ...ready(), reading_reason: "model-calls-paused", next_step: { control: "resume-ai", sentence: "Resume on this board." } });
-  expect(text()).toContain("Next step Resume on this board. Last saved check On track");
+  expect(text()).toContain("Next step Resume on this board. Last saved check So far: On track");
 });
 
 it("The reader sees the published daily limit immediately after a pause refusal", async () => {
@@ -1751,7 +1752,7 @@ it("The reader keeps a published pause if a late press returns a generic error",
   await press("Check progress again");
   emit({ ...ready(), reading_reason: "model-calls-paused" });
   await act(async () => finish({ state: "failed" }));
-  expect(text()).toMatch(/paused.*Last saved check On track/);
+  expect(text()).toMatch(/paused.*Last saved check So far: On track/);
   expect(text()).not.toContain("couldn't start");
 });
 
@@ -1762,7 +1763,7 @@ it("The reader keeps the last saved check when a delayed busy reply follows a bo
   await press("Check progress again");
   emit({ ...ready(), reading_reason: "daily-cap" });
   await act(async () => finish({ state: "in-flight" }));
-  expect(text()).toMatch(/daily limit.*Last saved check On track/);
+  expect(text()).toMatch(/daily limit.*Last saved check So far: On track/);
   expect(text()).not.toContain("busy");
 });
 
@@ -1830,7 +1831,7 @@ it("The reader keeps the saved result if a press disconnects after a pause arriv
   await press("Check progress again");
   emit({ ...ready(), reading_reason: "model-calls-paused" });
   await act(async () => reject());
-  expect(text()).toMatch(/paused.*Last saved check On track/);
+  expect(text()).toMatch(/paused.*Last saved check So far: On track/);
   expect(text()).not.toContain("couldn't confirm");
 });
 
@@ -2353,4 +2354,157 @@ it("The reader cannot release Keep again between its reply and the next render",
     keep();
   });
   expect(invoke).toHaveBeenCalledOnce();
+});
+
+it.each([["consistent", "in line with"], ["departure", "away from"]])(
+  "The reader sees a unanimous %s lean under Can't tell", (lean, direction) => {
+    render();
+    const p = sample(12);
+    p.drift_view.lines = [
+      { key: "goal", state: "cant-tell", lean }, { key: "part", state: "cant-tell", lean },
+      { key: "claims", state: "consistent" },
+    ];
+    emit(panelSchema.parse(p));
+    expect(text()).toContain(`Can't tell Leaning: ${direction} your goal · low confidence`);
+  });
+
+it("The reader sees no lean for missing, mixed, unknown or answered criteria", () => {
+  render();
+  const p = sample(12);
+  const row = { key: "goal", state: "cant-tell", lean: "consistent" };
+  for (const lines of [[row, { state: "cant-tell" }], [row, { ...row, lean: "departure" }],
+    [{ ...row, lean: "unknown" }], [row, { ...row, state: "consistent" }], [{ ...row, key: "claims" }]]) {
+    p.drift_view.lines = lines;
+    emit(p);
+    expect(text()).toContain("Can't tell");
+    expect(text()).not.toContain("Leaning:");
+  }
+});
+
+it("The reader sees So far for either scope flag and plain words without them", () => {
+  render();
+  const p = ready();
+  const d = p.drift_view;
+  delete d.so_far;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("So far: On track");
+  delete d.pill!.so_far;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("On track");
+  expect(text()).not.toContain("So far:");
+  d.so_far = true;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("So far: On track");
+  emit(sample(12));
+  expect(text()).toContain("So far: Can't tell");
+});
+
+it("The reader sees the earlier level and cited departure only for newer work", () => {
+  render();
+  const p = ready();
+  const d = p.drift_view;
+  d.pill = null;
+  d.stale = { kind: "work", before: null };
+  d.departures = ["goal"];
+  d.lines = [{ key: "goal", clause: "Keep the API", cites: ["fact"] }];
+  p.citations = [{ fact_id: "fact", summary: "Renamed it.", number: "42", at: null }];
+  emit(panelSchema.parse(p));
+  expect(text()).not.toMatch(/Earlier level|So far:/);
+  expect(text()).toMatch(/Out of date.*From the earlier check.*Departs from your goal · 1.*Keep the API.*Renamed it/);
+  vi.setSystemTime(new Date(2026, 1, 2, 15));
+  d.earlier_level = { level: "high", read_at: new Date(2026, 1, 2, 14, 56).getTime() / 1000 };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Out of date Earlier level: Off course · read 14:56");
+  expect(text()).not.toMatch(/Checked at|So far:/);
+  vi.setSystemTime(new Date(2026, 1, 3));
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Earlier level: Off course · read 2026-02-02 14:56");
+  p.session.harness = "codex";
+  emit(p);
+  expect(text()).not.toContain("Earlier level");
+  expect(text()).toContain("Renamed it.");
+  p.session.harness = "claude";
+  for (const kind of ["intent", "withdrawn"]) {
+    d.stale.kind = kind;
+    emit(p);
+    expect(text()).not.toMatch(/Earlier level|Renamed it/);
+  }
+});
+
+it("The reader sees the earlier level without a departure and no invented level for an unknown token", () => {
+  render();
+  const p = ready();
+  const d = p.drift_view;
+  d.stale = { kind: "work", before: null };
+  d.pill = null;
+  d.earlier_level = { level: "none_or_low", read_at: Date.now() / 1000 };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Earlier level: On track · read");
+  expect(text()).not.toContain("From the earlier check");
+  d.earlier_level.read_at = 1e20;
+  emit(panelSchema.parse(p));
+  expect(text()).not.toContain("Earlier level");
+  d.earlier_level = { level: "unknown", read_at: Date.now() / 1000 };
+  emit(panelSchema.parse(p));
+  expect(text()).not.toContain("Earlier level");
+});
+
+it("The reader sees a vague goal without a provisional prefix", () => {
+  render();
+  const p = sample(12);
+  p.drift_view.so_far = true;
+  p.drift_view.analysis = { level: "not_enough", reasons: ["goal-unclear"], withheld: false };
+  emit(p);
+  expect(text()).toContain("Goal too vague to check");
+  expect(text()).not.toContain("So far:");
+});
+
+it.each(["failed", "withheld", "record-changed"])(
+  "The reader sees no lean when the check is %s", state => {
+    render();
+    const p = sample(12);
+    p.drift_view.lines = [{ key: "goal", state: "cant-tell", lean: "consistent" }];
+    p.drift_view.failed_check = state === "failed";
+    p.drift_view.analysis = { level: "not_enough", withheld: state === "withheld",
+      reasons: state === "record-changed" ? ["record-changed"] : [] };
+    emit(p);
+    expect(text()).toContain("Can't tell");
+    expect(text()).not.toContain("Leaning:");
+  });
+
+it.each(["omitted", "malformed"])("The reader keeps the check time when the earlier level is %s", state => {
+  render();
+  const p = ready();
+  p.drift_view.stale = { kind: "work", before: null };
+  delete p.drift_view.earlier_level;
+  if (state === "malformed") Object.assign(p.drift_view, { earlier_level: { level: "high" } });
+  const parsed = panelSchema.parse(p);
+  // The outer partial object masks a required field. Check the field's own wire format too.
+  const earlier = panelSchema.shape.drift_view.shape.earlier_level.unwrap();
+  expect(earlier.encode(parsed.drift_view.earlier_level)).toBeUndefined();
+  emit(parsed);
+  expect(text()).toMatch(/Out of date.*Checked at/);
+  expect(text()).not.toContain("Earlier level");
+});
+
+it("The reader sees an earlier level without a revision until a failed check supersedes it", () => {
+  render();
+  const p = ready();
+  p.revision_read = null;
+  p.drift_view.stale = { kind: "work", before: null };
+  p.drift_view.earlier_level = { level: "high", read_at: Date.now() / 1000 };
+  emit(p);
+  expect(text()).toContain("Earlier level: Off course");
+  emit(p, "failed");
+  expect(text()).toContain("Out of date");
+  expect(text()).not.toContain("Earlier level");
+});
+
+it("The reader can review earlier evidence without a steering offer while checks are blocked", () => {
+  const { session, ...follow } = states["work-stale"];
+  const data = { ...follow, session: { ...session, blocked: { reason: "AI use is paused.", next: "Resume AI." } } };
+  const theme = { colors: {} } as PluginWorkspacePanelProps["theme"];
+  act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
+  expect(text()).toContain("From the earlier check");
+  expect(text()).not.toContain("Steer back");
 });

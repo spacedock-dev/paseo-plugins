@@ -501,7 +501,7 @@ for (const provider of ["claude", "codex"]) {
         expect(text()).toContain(note);
       }
     });
-    it.each(["work", "intent", "withdrawn", "revision_read"])(
+    it.each(["work-revision", "intent", "withdrawn", "revision_read", "unsettled", "no-departures"])(
       `The reader cannot use ${label} for ${provider} after Compass marks the displayed check out of date (%s)`, async kind => {
         await open(provider);
         markStale(kind);
@@ -888,11 +888,17 @@ it("The reader ignores a timeline reply that arrives after leaving the panel", a
 });
 
 function markStale(kind: string) {
+  if (kind === "work-revision" || kind === "unsettled" || kind === "no-departures") {
+    if (kind === "work-revision") panel.revision_read = 0;
+    panel.drift_view.unsettled = kind === "unsettled";
+    if (kind === "no-departures") panel.drift_view.departures = [];
+    kind = "work";
+  }
   if (kind === "revision_read") panel.revision_read = 0;
   else panel.drift_view.stale = { kind, before: panel.checked_at };
 }
 
-it.each(["work", "intent", "withdrawn", "revision_read"])(
+it.each(["work-revision", "intent", "withdrawn", "revision_read", "unsettled", "no-departures"])(
   "The reader gets a fresh read instead of a stale preview (%s)", async kind => {
     const preview = rpc.get("correction")!;
     rpc.set("correction", input => {
@@ -1154,4 +1160,68 @@ it("The reader can still start a new check when the old one is out of date", asy
   await press("Check progress again");
   expect(posts("/api/reading")).toHaveLength(1);
   expect(button("Cancel").disabled).toBe(false);
+});
+
+it.each(["claude", "codex"])("The reader can preview and copy from an earlier %s check after new work", async provider => {
+  await open(provider, false, false);
+  markStale("work");
+  panel.drift_view.unsettled = false;
+  panel.drift_view.departures = ["goal"];
+  panel.drift_view.lines = [{ key: "goal", state: "departs", clause: "Keep the API" }];
+  await pollPanel();
+  expect(text()).toMatch(/Out of date.*From the earlier check.*Keep the API.*Steer back/);
+  expect(text()).toContain(starter);
+  await press("Copy");
+  expect(clipboard).toHaveBeenCalledWith(starter);
+  expect(posts()).toHaveLength(1);
+});
+
+it.each(["missing reading", "malformed", "withheld", "refused", "inaccurate"])(
+  "The reader cannot copy from an earlier check after Compass reports it as %s", async state => {
+    await open();
+    markStale("work");
+    switch (state) {
+      case "missing reading": panel.drift_view.reading = false; break;
+      case "malformed": panel.drift_view.malformed = "invalid"; break;
+      case "withheld": panel.drift_view.latest_check_withheld = true; break;
+      case "refused": panel.session.annotation_reading_refused = true; break;
+      case "inaccurate": panel.session.annotation_not_accurate = true; break;
+    }
+    await press("Copy");
+    expect(posts()).toEqual([]);
+    expect(clipboard).not.toHaveBeenCalled();
+    await pollPanel();
+    expect(text()).toContain("Out of date");
+    expect(text()).not.toContain("Steer back");
+  });
+
+it("The reader keeps the suggestion when new work arrives between preview and Copy", async () => {
+  await open();
+  markStale("work");
+  await pollPanel();
+  expect(text()).toMatch(/From the earlier check.*Steer back/);
+  expect(posts("/api/correction")).toHaveLength(1);
+  await press("Copy");
+  expect(clipboard).toHaveBeenCalledWith(starter);
+});
+
+it("The reader keeps the earlier level without a steering preview for an unsettled message", async () => {
+  await open();
+  markStale("unsettled");
+  panel.drift_view.earlier_level = { level: "high", read_at: Date.now() / 1000 };
+  await pollPanel();
+  expect(watchStarted).toHaveBeenCalledOnce();
+  expect(text()).toContain("Earlier level: Off course");
+  expect(text()).not.toContain("Steer back");
+});
+
+it("The reader gets Refresh without Check progress again after an earlier suggestion is refused", async () => {
+  await open();
+  markStale("work");
+  await pollPanel();
+  registered = { ok: false, registered: false };
+  await press("Copy");
+  expect(text()).toContain(refusal);
+  expect(button("Refresh").disabled).toBe(false);
+  expect(text()).not.toContain("Check progress again");
 });
