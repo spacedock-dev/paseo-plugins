@@ -14,6 +14,7 @@ const problems = new Map<string, [string, string]>([
   ["changed", ["The session, board or check settings changed.", "When the panel reloads, review What is sent before pressing Check progress again."]],
   ["unavailable", ["Compass is unavailable.", "Compass will read the session again shortly."]],
   ["invalid-request", ["Compass couldn't identify this session.", "Check the session on the Compass board."]],
+  ["goals-off", ["Goals are off for this Compass run.", "Restart Compass without --no-annotations to turn goals back on."]],
   ["goal", ["Saved goal unavailable", "Check that Compass can read its saved goals."]],
   ["model-calls-paused", ["AI use is paused.", "Resume AI use on the Compass board."]],
   ["daily-cap", ["You reached the daily limit for checks.", "Wait until tomorrow for another check."]],
@@ -27,10 +28,24 @@ export function problem(state: string): Problem {
   return state === "home-missing" || state === "no-board" ? { reason, next, setup: state } : { reason, next };
 }
 
-export function policyProblem(reason: string | null) {
+export function time(seconds?: number | null) {
+  if (seconds == null) return;
+  const d = new Date(seconds * 1000);
+  if (!Number.isFinite(d.getTime())) return;
+  return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+}
+
+export function policyProblem(reason: string | null, retryAt?: number) {
   switch (reason) {
     case "model-calls-paused": return { ...problem(reason), paused: true };
-    case "daily-cap":
+    case "daily-cap": {
+      const clock = time(retryAt);
+      if (!clock || retryAt == null) return problem(reason);
+      const at = new Date(retryAt * 1000);
+      const now = new Date();
+      const day = at > now && at.toDateString() !== now.toDateString() ? " tomorrow" : "";
+      return { ...problem(reason), next: `You can check progress again at ${clock}${day}.` };
+    }
     case "store-unavailable":
     case "run-disabled":
       return problem(reason);

@@ -30,7 +30,7 @@ export type Departure = {
 export type Result = {
   kind: "result";
   why: string;
-  estimate?: boolean;
+  estimate?: "Live estimate" | "Live monitor";
   soFar?: boolean;
   checkedAgo?: string;
   entriesSince?: number;
@@ -45,7 +45,7 @@ export type Check =
   | { kind: "unchecked" }
   | { kind: "job"; phase: string; notice?: string }
   | { kind: "stopped"; reason: string; action: "Refresh" | "Reload goal" | "retry" }
-  | { kind: "stale"; stale: Stale; checkedAgo?: string; reason?: string; earlierLevel?: string; departures?: Departure[]; steer?: string }
+  | { kind: "stale"; stale: Stale; laterMessage?: boolean; checkedAgo?: string; reason?: string; earlierLevel?: string; departures?: Departure[]; steer?: string }
   | Result;
 
 export type Session = {
@@ -66,7 +66,7 @@ export type Session = {
   route: { signIn?: string; destination: string; model: string; disclosure: string };
   reading?: { limit: number; used: number };
   blocked?: Problem;
-  liveOn?: boolean;
+  unsettled?: boolean;
   runningFor: string;
   startToLastActivity?: string;
   files: { count: number | string; additions?: number; deletions?: number };

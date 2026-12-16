@@ -1,23 +1,26 @@
 import { isDeepStrictEqual } from "node:util";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import {
-  cancelRpc, correction, correctionRpc, job, keepRpc, notice, pressRpc, registerRpc, retryBlocked, revision, saveRpc, sessionBinding,
+  cancelRpc, correction, correctionRpc, failure, job, keepRpc, notice, pressRpc, registerRpc, retryBlocked, revision, saveRpc, sessionBinding,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
 import { resolveCancel, type resolvePanel, type Context } from "./session";
 
 type Current = Awaited<ReturnType<typeof resolvePanel>>;
 type Input = RpcInput<typeof pressRpc>;
-const policy = (reason: unknown) => {
+const policy = (reason: unknown, retry_at: unknown) => {
   if (reason === "daily-cap" || reason === "model-calls-paused" ||
-      reason === "store-unavailable" || reason === "run-disabled") throw new Refusal(reason);
+      reason === "store-unavailable" || reason === "run-disabled") {
+    return failure.parse({ state: reason, retry_at: reason === "daily-cap" ? retry_at : undefined });
+  }
 };
 
 export async function press(input: Input, { result, board, key }: Current): Promise<RpcOutput<typeof pressRpc>> {
   if (input.binding !== result.binding) throw new Refusal("changed");
   const { reading_route: route, draft, session } = result.panel;
-  policy(result.panel.reading_reason);
-  if (!result.panel.annotate || result.panel.annotate_unreadable || session.annotation_goal_unreadable ||
+  const blocked = policy(result.panel.reading_reason, result.panel.retry_at);
+  if (blocked) return blocked;
+  if (result.panel.goals_off || !result.panel.annotate || result.panel.annotate_unreadable || session.annotation_goal_unreadable ||
       !route?.disclosure?.trim() || (route.provider !== "claude" && route.provider !== "codex") ||
       (route.provider === "claude" && !route.model)) throw new Refusal("unavailable");
   if (session.reading_eligibility?.ok === false || retryBlocked(result.panel)) throw new Refusal("changed");
@@ -38,7 +41,9 @@ export async function press(input: Input, { result, board, key }: Current): Prom
     return { state: "running", job: running.data, ...(answer.notice != null && { notice: notice.parse(answer.notice) }) };
   }
   const reason = answer.reason;
-  policy(object(answer.reading).reason ?? reason);
+  const reading = object(answer.reading);
+  const refusal = reading.reason == null ? policy(reason, answer.retry_at) : policy(reading.reason, reading.retry_at);
+  if (refusal) return refusal;
   if (status === 409 && reason === "in-flight") return { state: "in-flight", ...(running.success && { job: running.data }) };
   if (status === 409 && reason === "revision-changed") throw new Refusal("revision-changed");
   if (reason === "provider-changed" || reason === "destination-changed") throw new Refusal("changed");

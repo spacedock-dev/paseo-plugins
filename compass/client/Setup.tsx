@@ -32,7 +32,7 @@ export function Setup({ problem }: { problem: Problem }) {
   return <>
     <View style={s.card}>
       <Text style={s.question}>{reason}</Text>
-      <Next>{next}</Next>
+      {next && <Next>{next}</Next>}
       {!selected && problem.setup === "home-missing" &&
         <Text style={s.caption}>Compass home defaults to COMPASS_HOME or ~/.compass on the daemon machine.</Text>}
       {!selected && problem.setup === "no-board" &&

@@ -1,5 +1,5 @@
-import { earlierCheck, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
-import { eligibilityStep, policyProblem, problem } from "./problems";
+import { earlierCheck, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { eligibilityStep, policyProblem, problem, time } from "./problems";
 import type { Check, Goal, Level, PanelData } from "./types";
 
 export type Snapshot = Extract<PanelEvent, { state: "panel" }>;
@@ -17,13 +17,6 @@ const reasons = new Map([
   ["pass-older-than-read", "The last pass is older than the work it would show."],
   ["outcome-not-reached", "The agent hasn't reached this part of the goal yet."],
 ]);
-
-function time(seconds?: number | null) {
-  if (seconds == null) return;
-  const d = new Date(seconds * 1000);
-  if (!Number.isFinite(d.getTime())) return;
-  return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
-}
 
 function earlierLevel({ earlier_level: earlier }: Panel["drift_view"]) {
   if (!earlier) return;
@@ -125,6 +118,10 @@ export function running(job: Job, already = false): Extract<Check, { kind: "job"
   return { kind: "job", phase: job.cancelling ? "Cancelling…" : (already ? "A check is already running. " : "") + phase };
 }
 
+function estimateLabel(source?: string) {
+  return source === "monitor" ? "Live monitor" : "Live estimate";
+}
+
 function answer({ panel: p, stopped }: Snapshot): Check {
   const { session: s, drift_view: d, reading_job: job } = p;
   if (job) return running(job);
@@ -138,6 +135,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (stale) {
     const earlier = !reason && earlierCheck(p);
     return { kind: "stale", stale, checkedAgo, reason,
+      laterMessage: stale === "work" && d.stale?.before != null && hasOpenMessages(d),
       earlierLevel: earlier && !codex ? earlierLevel(d) : undefined,
       departures: earlier ? departures(p) : undefined };
   }
@@ -147,7 +145,8 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const estimate = !codex && !d.reading && d.pill && d.pill.source !== "analysis";
   if (!d.reading && !estimate) {
     if (!codex && d.estimate?.level === "not_enough") {
-      return { kind: "result", answer: "absence", word: "Too early to tell", estimate: true, soFar, why: "" };
+      return { kind: "result", answer: "absence", word: "Too early to tell",
+        estimate: estimateLabel(d.estimate.source), soFar, why: "" };
     }
     return { kind: "unchecked" };
   }
@@ -178,7 +177,8 @@ function answer({ panel: p, stopped }: Snapshot): Check {
         retryBesideEdit: !retryBlocked(p) };
     }
   }
-  return { ...result, answer: "stored", level, departures: findings, estimate: !!estimate };
+  return { ...result, answer: "stored", level, departures: findings,
+    estimate: estimate ? estimateLabel(d.pill?.source) : undefined };
 }
 
 export function project(snapshot: Snapshot, target: Target, title: string): PanelData {
@@ -190,12 +190,14 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     state: ended ? "Ended" : s.state === "needs_input" ? "Waiting on you" :
       s.state === "working" ? "Working" : s.state === "idle" ? "Quiet" : undefined,
   } as const;
+  if (p.goals_off) return { ...follow, problem: problem("goals-off") };
+  if (p.annotate_unreadable.trim()) return { ...follow, problem: { reason: p.annotate_unreadable, next: "" } };
   if (!p.annotate || p.annotate_unreadable || s.annotation_goal_unreadable || d.state === "unavailable") {
     return { ...follow, problem: problem("goal") };
   }
   const check = answer(snapshot);
   const disclosure = nonblank(route?.disclosure);
-  const blocked = policyProblem(policy) ?? (
+  const blocked = policyProblem(policy, p.retry_at) ?? (
     !s.annotation_goal && !p.draft ? undefined :
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
@@ -207,7 +209,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   }
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,
-    board: { port }, goal: goal(p), check, blocked, liveOn: d.live_on, step,
+    board: { port }, goal: goal(p), check, blocked, unsettled: hasOpenMessages(d), step,
     keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];

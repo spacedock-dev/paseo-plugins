@@ -600,7 +600,7 @@ const setup = {
 };
 const blocked = {
   paused:['AI use is paused.', 'Resume AI use on the Compass board.'],
-  'daily-cap':["You reached the daily limit for checks.", 'Wait until tomorrow for another check.'],
+  'daily-cap':["You reached the daily limit for checks.", 'You can check progress again at 14:35.'],
   'store-unavailable':["Compass can't show the number of daily checks left.", 'Check that Compass can read its saved settings.'],
   'run-disabled':['Checks are turned off for this run.', 'Restart Compass with checks enabled.'],
 };
@@ -711,6 +711,7 @@ function checkCard(s){
   const title=codex && !absent ? (r.departs?'Departs from your goal · 1':'No departure found in what Compass read') : word;
   const limited=Object.hasOwn(blocked,mode);
   let body=limited?`<p class="why">${blocked[mode][0]}</p>${next(blocked[mode][1])}<div class="when">Last saved check</div>`:'';
+  if(mode==='live') body+='<div class="lbl">Live monitor</div>';
   body+=`<div class="lvl"><span class="word" style="color:var(--${codex?'fg':tone})">${title}</span>
     ${n&&!codex?meter(n,'var(--'+tone+')'):''}</div><p class="why">${r.why}</p>`;
   if(absent) body+=s.vague?next(action('goal-edit','Edit goal')):next(r.next);
@@ -770,7 +771,6 @@ function sessionBody(s){
   const count=mode==='daily-cap'?0:94;
   const hideCount=['unknown','store-unavailable','run-disabled'].includes(mode);
   return `${goalCard(s)}
-    ${mode==='live'?'<div class="privacy">Live monitor is on. Compass checks progress while you view this session.</div>':''}
     ${checkCard(s)}
     <div class="section-h">At a glance</div>
     <div class="glance">${s.glance.map(([k,v])=>`<div class="gl"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}</div>

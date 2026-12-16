@@ -81,6 +81,16 @@ from that check and use Steer back, even without a level.
 If you sent more messages after saving your goal, read them in the panel.
 Choose Edit goal if they change what you want. Otherwise choose Keep goal.
 If Compass cannot show every message in full, review them on the board.
+While a message is unsettled, the panel asks you to settle it first and
+hides Check progress. The daemon checks again before starting a check.
+If your message made a check out of date, the panel says so.
+
+A level marked “Live monitor” comes from the Compass board. Viewing a
+session in Paseo does not keep the monitor running.
+
+If Compass reports that goals are off, restart Compass without
+`--no-annotations` to turn them back on. If Compass cannot read the
+goal store, the panel shows the board’s recovery instructions when available.
 
 When a check shows a departure, Steer back can suggest a message. Choose
 Copy or Put in composer. The draft goes into that agent's composer on
@@ -118,6 +128,10 @@ the last saved check and shows one next step. For an out-of-date check,
 the panel explains why and shows when it ran. If the board gives no
 time, the panel says “Check time unavailable”.
 When AI use is paused, the resume step follows that summary.
+At the daily limit, the panel shows the next check time in your local
+time, including when you reach the limit as you press Check progress.
+If the limit lifts the next day, the time includes “tomorrow”.
+Older boards that omit the time keep the “Wait until tomorrow” message.
 
 A failed or cancelled check shows the board's advice when available.
 Only you can start another check. If a check is already running, you
