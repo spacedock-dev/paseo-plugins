@@ -1,4 +1,3 @@
-import { problem as panelProblem } from "../client/problems";
 import type { Check, PanelData, Problem, Reading, Result, Session } from "../client/types";
 
 // Synthetic route disclosures from the approved mockup.
@@ -139,8 +138,10 @@ export const states = {
   "board-old": problem("This version of Compass is too old for the plugin.", "Update Compass on the computer running Paseo."),
   "plugin-old": problem("This board needs a newer plugin.", "Update the Compass plugin in Paseo."),
   starting: problem("The agent is starting.", "Compass will look for the session when the agent is ready."),
-  missing: { ...follow, problem: panelProblem("not-found") },
-  paused: session(off, { blocked: panelProblem("model-calls-paused"), reading: base.reading }),
+  missing: { ...follow, problem: { reason: "Compass has not found this session.",
+    next: "Check that this session appears on the Compass board.", destination: "board" } },
+  paused: session(off, { blocked: { reason: "AI use is paused.",
+    next: "Resume AI use on the Compass board.", destination: "board" }, reading: base.reading }),
   "daily-cap": blocked("You reached the daily limit for checks.", "You can check progress again at 14:35.", { limit: 100, used: 100 }),
   failed: stopped("The check timed out."),
   cancelled: stopped("Check cancelled."),
