@@ -184,7 +184,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const level = !codex && d.pill && (estimate || (d.pill.source === "analysis" && !d.analysis?.withheld))
     ? levels.get(d.pill.level) : undefined;
   const findings = departures(p);
-  const summary = d.reading ? departureSentence(p, soFar) : undefined;
+  const summary = d.reading ? departureSentence(p, d.so_far) : undefined;
   const tokens = estimate ? d.estimate?.reasons :
     d.analysis?.reasons.filter(token => !summary || token !== "departure");
   const verdict = p.live_monitor?.level;

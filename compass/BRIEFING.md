@@ -70,6 +70,8 @@ While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
 "So far" marks a provisional answer, even when the board gives no level.
+A running session can show “So far” on the level while the departure
+sentence describes a completed check.
 Under "Can't tell", the panel shows which way the model leaned, with low
 confidence, only if every goal row says it can't tell and leans the same way.
 
