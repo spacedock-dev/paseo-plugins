@@ -117,25 +117,34 @@ function sessionAdvice(kind?: string) {
   return kind === "continue-session" || kind === "answer-session" || kind === "review-result";
 }
 
+const numberedLine = /^line_[1-9]\d*$/;
+
 function hasOutcomeLine(d: Panel["drift_view"]) {
-  return d.lines?.some(({ key }) => key === "output" || /^line_[1-9]\d*$/.test(key ?? ""));
+  return d.lines?.some(({ key }) => key === "output" || numberedLine.test(key ?? ""));
 }
 
-// DriftLevelView chooses a single explanation before considering missing evidence.
-function readingReason({ drift_view: d, next_step }: Panel, vague: boolean) {
+// DriftLevelView.tsx absence() selects one summary. drift/level.ts retains independent reasons.
+const summaryTokens = new Set([
+  "record-changed", "later-direction", "goal-unclear", "outcome-not-reached", "line-not-shown-by-a-check",
+]);
+
+function readingReason({ drift_view: d, next_step, line_steps }: Panel, vague: boolean) {
   const reasons = d.analysis?.level === "not_enough" ? d.analysis.reasons : [];
   for (const token of ["record-changed", "later-direction"]) {
     if (reasons.includes(token)) return reasonText(token);
   }
   if (vague) return "Give the goal a specific outcome Compass can check.";
   if (reasons.includes("outcome-not-reached")) {
+    // Without a step kind only the blocker in drift/sentences.ts BLOCKER_LINES is known.
+    if (!next_step?.kind) return reasonText("outcome-not-reached");
     return sessionAdvice(next_step?.kind) && reasons.length === 1 && !d.failed_check
       ? "The last check didn’t reach your goal."
       : "The record has too little work to check progress yet.";
   }
   if (reasons.includes("line-not-shown-by-a-check")) {
     // The Paseo view publishes the excerpt step, but not the reading's raw coverage.
-    return reasons.length === 1 && !hasOutcomeLine(d) && !d.failed_check && next_step?.kind !== "edit-goal"
+    const goalOnly = d.lines && !hasOutcomeLine(d) && !Object.keys(line_steps).some(key => numberedLine.test(key));
+    return reasons.length === 1 && goalOnly && !d.failed_check && next_step?.kind !== "edit-goal"
       ? "Compass could not verify a recorded result for your goal."
       : "The record did not give Compass enough evidence to place the work on the scale.";
   }
@@ -181,9 +190,11 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const vague = d.analysis?.reasons.includes("goal-unclear") ||
     !!d.lines?.some(line => line.key === "goal" && line.result === "goal too vague to analyze against");
   const explanation = !level && d.reading ? readingReason(p, vague) : undefined;
-  const sentences = explanation ? [explanation] : (tokens ?? []).map(token =>
-    token === "line-not-shown-by-a-check" && d.reading && !hasOutcomeLine(d)
-      ? "Your goal is not shown by any check." : reasonText(token));
+  const sentences = explanation
+    ? [explanation, ...new Set(tokens?.filter(token => !summaryTokens.has(token)).map(reasonText))]
+    : (tokens ?? []).map(token =>
+      token === "line-not-shown-by-a-check" && d.reading && !hasOutcomeLine(d)
+        ? "Your goal is not shown by any check." : reasonText(token));
   const why = [monitor, ...sentences, ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
     kind: "result" as const, soFar,

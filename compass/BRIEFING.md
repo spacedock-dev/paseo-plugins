@@ -184,7 +184,10 @@ under "Out of date". Codex never shows a level.
 
 When Compass withholds a level, the panel uses the board's explanation.
 A changed record takes priority over an unsettled direction. Either
-takes priority over missing evidence for the goal. The board supplies
+takes priority over missing evidence for the goal. The panel also shows
+independent reasons, such as an incomplete scan, once each. It refers
+to the goal alone only when the board lists the rows and neither the
+rows nor the steps indicate a saved outcome line. The board supplies
 the next step and any advice for individual lines.
 
 The [reason table](client/reasons.ts) covers the board’s

@@ -315,8 +315,11 @@ it("The reader sees published card and line steps without a board-only control o
   const stale = settledSample(11);
   emit(stale);
   expect(text()).toMatch(/Out of date.*earlier work.*Check progress again for a reading.*Run a check that shows/);
-  emit(sample(12));
-  expect(text()).toMatch(/Can't tell.*Next step Settle your message first. You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
+  const mixed = sample(12);
+  expect(mixed.drift_view.analysis!.withheld).toBe(false);
+  emit(mixed);
+  // DriftLevelView.tsx withheldReason() via sentences.ts BLOCKER_LINES
+  expect(text()).toMatch(/Can't tell A later direction of yours is unsettled\. Next step Settle your message first. You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
   expect(text()).not.toContain("Settle the direction");
   expect(text()).not.toMatch(/uncited|later-direction/);
   expect(view.root.findAllByProps({ accessibilityLabel: "Check progress again" })).toHaveLength(0);
@@ -2723,14 +2726,16 @@ it.each([
   p.drift_view.analysis = { level: "not_enough", reasons: ["outcome-not-reached"], withheld: true };
   p.next_step = { kind, control: null, sentence };
   emit(panelSchema.parse(p));
-  expect(text()).toContain("Can't tell");
-  expect(text()).toContain(sentence);
+  // DriftLevelView.tsx absence() missed()
+  expect(text()).toContain("Can't tell The last check didn’t reach your goal. Next step " + sentence);
   expect(text()).toContain("Checked at");
   expect(text()).not.toMatch(/Too early|Put in composer|Check progress again/);
   expect(invoke).not.toHaveBeenCalled();
   delete p.next_step.kind;
   emit(panelSchema.parse(p));
-  expect(text()).toContain("Too early to tell");
+  // drift/sentences.ts BLOCKER_LINES
+  expect(text()).toContain("Work against your intent was not reached at this stop. Next step " + sentence);
+  expect(text()).not.toContain("too little work");
 });
 
 it("The reader sees the restart instruction supplied for a disabled run", () => {
@@ -2839,9 +2844,16 @@ it("The reader gets recorded-result advice for both a saved line and the goal al
   emit(panelSchema.parse(p));
   expect(text()).toContain("The record did not give Compass enough evidence to place the work on the scale.");
   expect(text()).toContain(p.next_step.sentence);
-  delete p.drift_view.lines;
+  p.drift_view.lines.pop();
+  p.line_steps = { line_1: { sentence: "Check this line.", control: null } };
+  // DriftLevelView.tsx noEvidence()
+  const generic = "The record did not give Compass enough evidence to place the work on the scale.";
   emit(panelSchema.parse(p));
-  expect(text()).toContain("Compass could not verify a recorded result for your goal.");
+  expect(text()).toContain(generic);
+  delete p.drift_view.lines;
+  p.line_steps = {};
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(generic);
   expect(text()).not.toContain("Your goal is not shown");
 });
 
@@ -2931,16 +2943,27 @@ it("The reader keeps the board’s blocker when the analysis has a level", () =>
   }
 });
 
+it.each([["later-direction"], ["outcome-not-reached", "later-direction"]])(
+  "The reader sees the unsettled direction even with %s", (...reasons) => {
+    render();
+    const p = sample(12);
+    p.drift_view.analysis!.reasons = reasons;
+    emit(p);
+    // DriftLevelView.tsx withheldReason() via sentences.ts BLOCKER_LINES
+    expect(text()).toContain("A later direction of yours is unsettled. Next step");
+  },
+);
+
 const missingLine = "line-not-shown-by-a-check";
 it.each([
   // DriftLevelView.tsx noEvidence()
   { reasons: [missingLine], sentence: "Compass could not verify a recorded result for your goal." },
   // DriftLevelView.tsx noEvidence()
   { reasons: [missingLine], failed: true, sentence: "The record did not give Compass enough evidence to place the work on the scale." },
-  // DriftLevelView.tsx noEvidence()
-  { reasons: [missingLine, "no-passing-check"], sentence: "The record did not give Compass enough evidence to place the work on the scale." },
-  // DriftLevelView.tsx absence()
-  { reasons: ["outcome-not-reached", "no-passing-check"], kind: "continue-session", sentence: "The record has too little work to check progress yet." },
+  // DriftLevelView.tsx noEvidence() and drift/sentences.ts BLOCKER_LINES
+  { reasons: [missingLine, "no-passing-check"], sentence: "The record did not give Compass enough evidence to place the work on the scale. No check has passed yet." },
+  // DriftLevelView.tsx absence() and drift/sentences.ts BLOCKER_LINES
+  { reasons: ["outcome-not-reached", "no-passing-check"], kind: "continue-session", sentence: "The record has too little work to check progress yet. No check has passed yet." },
   // DriftLevelView.tsx absence()
   { reasons: ["outcome-not-reached"], kind: "continue-session", failed: true, sentence: "The record has too little work to check progress yet." },
   // DriftLevelView.tsx withheldReason() via sentences.ts BLOCKER_LINES
@@ -2948,12 +2971,18 @@ it.each([
   // DriftLevelView.tsx withheldToken() via sentences.ts BLOCKER_LINES, retry comes from next_step
   { reasons: [missingLine, "later-direction", "record-changed"], sentence: "What this check read has changed since, so it shows no level." },
   // DriftLevelView.tsx absence()
-  { reasons: ["outcome-not-reached"], sentence: "The record has too little work to check progress yet." },
+  { reasons: ["outcome-not-reached"], kind: "wait", sentence: "The record has too little work to check progress yet." },
   // DriftLevelView.tsx absence() missed()
   { reasons: ["outcome-not-reached"], kind: "continue-session", sentence: "The last check didn’t reach your goal." },
   // DriftLevelView.tsx absence()
   { reasons: ["goal-unclear"], sentence: "Give the goal a specific outcome Compass can check." },
-])("The reader sees only $sentence for $reasons", ({ reasons, sentence, kind, failed }) => {
+  // DriftLevelView.tsx noEvidence() and drift/sentences.ts REASON_LINES
+  { reasons: ["claim-not-shown", missingLine], sentence: "The record did not give Compass enough evidence to place the work on the scale. The record read does not show what the agent said." },
+  // DriftLevelView.tsx noEvidence() and drift/sentences.ts BLOCKER_LINES
+  { reasons: ["scan-incomplete", missingLine], sentence: "The record did not give Compass enough evidence to place the work on the scale. The record was not read in full." },
+  // DriftLevelView.tsx absence() and drift/sentences.ts BLOCKER_LINES
+  { reasons: ["scan-incomplete", "outcome-not-reached", "scan-incomplete"], kind: "wait", sentence: "The record has too little work to check progress yet. The record was not read in full." },
+])("The reader sees $sentence for $reasons", ({ reasons, sentence, kind, failed }) => {
   render();
   const p = ready();
   p.drift_view.pill = null;
