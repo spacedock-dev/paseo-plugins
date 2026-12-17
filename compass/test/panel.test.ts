@@ -3094,6 +3094,33 @@ it.each([
   plainBoardHelp(direction);
 });
 
+it("The reader sees limit advice for an empty goal only after the job ends", () => {
+  render();
+  const step = { control: "prompt-size", sentence: "Adjust the limit." };
+  const p = { ...sample(2), draft: null, next_step: step };
+  emit({ ...p, reading_job: sample().reading_job });
+  expect(text()).not.toContain(step.sentence);
+  expect(text()).not.toContain(direction);
+
+  emit(p);
+  expect(text()).toContain(step.sentence);
+  plainBoardHelp(direction);
+});
+
+it("The reader sees limit advice again once the reading matches the revised goal", () => {
+  render();
+  const p = ready();
+  p.next_step = { control: "prompt-size", sentence: "Adjust the limit." };
+  p.session.annotation_revision = 2;
+  emit(p);
+  expect(text()).not.toContain(p.next_step.sentence);
+  expect(text()).not.toContain(direction);
+
+  emit({ ...p, revision_read: p.session.annotation_revision });
+  expect(text()).toContain(p.next_step.sentence);
+  plainBoardHelp(direction);
+});
+
 it("The reader sees the board location for an empty goal, route, policy and eligibility refusal", () => {
   render();
   emit({ ...sample(2), draft: null, next_step: { control: "prompt-size", sentence: "Adjust the limit." } });

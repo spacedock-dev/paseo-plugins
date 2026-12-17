@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { reasons } from "../client/reasons";
+import { reasons, reasonText } from "../client/reasons";
 import { levelReasons } from "../shared/levelReasons";
 
 it("The reader has a disposition for every reason Compass publishes", () => {
@@ -12,7 +12,7 @@ it("The reader has a disposition for every reason Compass publishes", () => {
 
 // Board sentences without entry numbers. The card separately supplies the retry action.
 it("The reader gets the board's sentences, blockers and deliberate silences", () => {
-  expect(reasons).toEqual({
+  const expected = {
     // drift/sentences.ts REASON_LINES
     "failed-check": ["sentence", "A check failed."],
     // Without published departure keys the reason supports no count.
@@ -65,5 +65,9 @@ it("The reader gets the board's sentences, blockers and deliberate silences", ()
     "reading-malformed": ["blocker", "Part of the stored analysis could not be read."],
     // drift/sentences.ts BLOCKER_LINES
     "record-changed": ["blocker", "What this check read has changed since, so it shows no level."],
-  });
+  };
+  expect(reasons).toEqual(expected);
+  for (const [token, [, sentence]] of Object.entries(expected)) {
+    expect(reasonText(token), token).toBe(sentence);
+  }
 });
