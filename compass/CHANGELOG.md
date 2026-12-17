@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.3](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.2...compass-v0.1.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **compass:** explain each level in the board's words and name the step the reader can take ([#92](https://github.com/spacedock-dev/paseo-plugins/issues/92)) ([1b0e093](https://github.com/spacedock-dev/paseo-plugins/commit/1b0e0937eeb0e38938d4370845cf90a10a20eca3))
+* **compass:** explain progress readings in the board's words ([#94](https://github.com/spacedock-dev/paseo-plugins/issues/94)) ([234ed56](https://github.com/spacedock-dev/paseo-plugins/commit/234ed566256b1ea2a5111383a8b6513038afe797))
+* **compass:** give a step the reader can take at the daily limit, with an open message and with goals off ([#91](https://github.com/spacedock-dev/paseo-plugins/issues/91)) ([f55a43d](https://github.com/spacedock-dev/paseo-plugins/commit/f55a43dd97938bf94ea1089d42d8fd79c3fb8087))
+* **compass:** require a shown disclosure and name only the route's destination ([#87](https://github.com/spacedock-dev/paseo-plugins/issues/87)) ([a43b625](https://github.com/spacedock-dev/paseo-plugins/commit/a43b62531b1c191d1aa9cb0c4ee5a915de1b6911))
+* **compass:** say where the Compass board is wherever the panel sends the reader there ([#93](https://github.com/spacedock-dev/paseo-plugins/issues/93)) ([b022bf1](https://github.com/spacedock-dev/paseo-plugins/commit/b022bf152fe653a715f2e5ff75ab3291c6ddcc03))
+* **compass:** show the lean, So far and the earlier level, as the Compass board does ([#90](https://github.com/spacedock-dev/paseo-plugins/issues/90)) ([a9ffb9c](https://github.com/spacedock-dev/paseo-plugins/commit/a9ffb9c0f6cfc8b20a84de05e05d600401c2ce6f))
+* **compass:** word a departure the way the board does ([#95](https://github.com/spacedock-dev/paseo-plugins/issues/95)) ([213b85b](https://github.com/spacedock-dev/paseo-plugins/commit/213b85b107b2095dcce0a7d190e1ca13c0689f40))
+
 ## [0.1.2](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.1...compass-v0.1.2) (2026-12-15)
 
 
