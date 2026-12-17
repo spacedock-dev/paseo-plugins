@@ -48,7 +48,7 @@ export type Check =
   | { kind: "unchecked" }
   | { kind: "job"; phase: string; notice?: string }
   | { kind: "stopped"; reason: string; action: "Refresh" | "Reload goal" | "retry" }
-  | { kind: "stale"; stale: Stale; laterMessage?: boolean; checkedAgo?: string; reason?: string; earlierLevel?: string; departures?: Departure[]; steer?: string }
+  | { kind: "stale"; stale: Stale; checkedAgo?: string; reason?: string; earlierLevel?: string; departures?: Departure[]; steer?: string }
   | Result;
 
 export type Session = {

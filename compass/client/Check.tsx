@@ -10,12 +10,6 @@ const levels = {
   "Off course": [3, "statusDanger"],
   "Way off course": [4, "statusDanger"],
 } as const;
-const staleReasons = {
-  intent: "The goal changed after this check.",
-  work: "Compass marked this check out of date because the work has changed.",
-  withdrawn: "Compass withdrew this check.",
-};
-
 function Headline({ title, level, soFar }: { title: string; level?: Level; soFar?: boolean }) {
   const s = useStyles();
   const color = level ? s.c[levels[level][1]] :
@@ -243,8 +237,8 @@ function Body({ data, edit }: Props) {
         <Text style={s.caption}>Last saved check</Text>
         <Headline title="Out of date" />
         {check.earlierLevel && <Text style={s.why}>{check.earlierLevel}</Text>}
-        <Text style={s.why}>{check.laterMessage ?
-          "Compass marked this check out of date because you sent a later message." : staleReasons[check.stale]}</Text>
+        <Text style={s.why}>{check.stale === "withdrawn" ?
+          "This check was withdrawn." : "This check describes earlier work or an earlier goal."}</Text>
         {check.reason && <Text style={s.why}>{check.reason}</Text>}
         {!check.earlierLevel && <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>}
         {!!check.departures?.length && <>

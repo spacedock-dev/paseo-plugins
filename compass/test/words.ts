@@ -21,13 +21,13 @@ const noFiles = "Running for 47 min Files changed 0";
 const setupEvents = "Mockup only. Shown if Compass can read these events without a model call. 10:31 You set the goal in your first message 10:36 Read the existing form and the address schema";
 const quiet = "This session · Polish checkout copy Quiet";
 const smallGoal = "Goal Tidy up the copy. Saved from your first message · 11:05";
-const vague = "Is it on track? Goal too vague to check The goal does not say which copy, or what \"tidy\" means, so Compass cannot tell what done looks like. Next step Edit goal Checked 2 min ago";
+const vague = "Is it on track? Goal too vague to check Give the goal a specific outcome Compass can check. Next step Edit goal Checked 2 min ago";
 const shortTiles = "Running for 9 min Files changed 3 +31 −27";
 const shortEvents = "Mockup only. Shown if Compass can read these events without a model call. 11:05 You set the goal in your first message 11:08 Edited button labels on the payment step 11:12 Changed 27 strings in locales/en.json";
 const newGoal = "Goal Edit goal Goal history · 3 Add country, region and postcode fields. Leave all payment files alone. Edited by you · just now";
-const stale = "Is it on track? Last saved check Out of date The goal changed after this check. Checked 6 min ago Check progress again Uses AI";
-const workStale = "Is it on track? Last saved check Out of date Earlier level: Off course · read 11:00 Compass marked this check out of date because the work has changed. From the earlier check " + evidence + " Check progress again Uses AI";
-const withdrawn = "Is it on track? Last saved check Out of date Compass withdrew this check. Checked 6 min ago Check progress again Uses AI";
+const stale = "Is it on track? Last saved check Out of date This check describes earlier work or an earlier goal. Checked 6 min ago Check progress again Uses AI";
+const workStale = "Is it on track? Last saved check Out of date Earlier level: Off course · read 11:00 This check describes earlier work or an earlier goal. From the earlier check " + evidence + " Check progress again Uses AI";
+const withdrawn = "Is it on track? Last saved check Out of date This check was withdrawn. Checked 6 min ago Check progress again Uses AI";
 const codex = "Is it on track? Departs from your goal · 1 The address form is coming along, but the agent also changed the payment API you asked it to keep. \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Steer back Please keep the payment API unchanged. Undo the rename of createPaymentIntent and restore the currency argument in src/api/payments.ts, then carry on with the address fields only. Put in composer Copy You edit and send it. Compass never sends a message to the agent. Checked 6 min ago · 14 new entries since Check progress again Uses AI";
 const openAI = "A progress check sends your goal and session activity to OpenAI. What is sent";
 const codexClear = "Is it on track? No departure found in what Compass read The form fields, validation and tests all serve the address form. Nothing outside checkout was changed. Checked 6 min ago Check progress again Uses AI";
@@ -69,7 +69,7 @@ const copyRefused = "Is it on track? Off course The address form is coming along
 const store = "Is it on track? Compass can't show the number of daily checks left. Next step Check that Compass can read its saved settings. Last saved check Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Checked 6 min ago · 14 new entries since";
 const disabled = "Is it on track? Checks are turned off for this run. Next step Restart Compass with checks enabled. Last saved check Off course The address form is coming along, but the agent also changed the payment API you asked it to keep. Departs from your goal · 1 \"Keep the payment API unchanged\" Agent said I'll also tidy the payments client: rename createPaymentIntent to startPayment and drop the legacy currency argument. #41 · 10:58 File write src/api/payments.ts +18 −9 #43 · 10:59 Checked 6 min ago · 14 new entries since";
 const unknown = "Is it on track? On track The form fields, validation and tests all serve the address form. Nothing outside checkout was changed. Check time unavailable Check progress again Uses AI";
-const withheld = "Is it on track? Compass withheld the latest check. Check progress again Uses AI";
+const withheld = "Is it on track? The latest progress check did not produce a reading. Check progress again Uses AI";
 
 export const words = {
   "off": [follow, goal, off, glance, tiles, happened, events, technical, privacy],

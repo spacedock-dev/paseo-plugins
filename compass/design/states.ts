@@ -98,7 +98,7 @@ export const states = {
   vague: {
     ...session({
       kind: "result", answer: "absence", word: "Goal too vague to check", checkedAgo: "2 min ago",
-      why: 'The goal does not say which copy, or what "tidy" means, so Compass cannot tell what done looks like.',
+      why: 'Give the goal a specific outcome Compass can check.',
       next: { edit: true },
     }, {
       sid: "a3-7f3c2e", goal: { ...goal, text: "Tidy up the copy.", time: "11:05", history: [], revision: 1 },
@@ -162,5 +162,5 @@ export const states = {
   "store-unavailable": blocked("Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."),
   "run-disabled": blocked("Checks are turned off for this run.", "Restart Compass with checks enabled."),
   unknown: session({ kind: "result", answer: "stored", level: "On track", why: on.why, departures: [] }, { ...early, reading: undefined }),
-  withheld: stopped("Compass withheld the latest check."),
+  withheld: stopped("The latest progress check did not produce a reading."),
 } satisfies Record<string, PanelData>;

@@ -92,7 +92,8 @@ Choose Edit goal if they change what you want. Otherwise choose Keep goal.
 If Compass cannot show every message in full, review them on the board.
 While a message is unsettled, the panel asks you to settle it first and
 hides Check progress. The daemon checks again before starting a check.
-If your message made a check out of date, the panel says so.
+For a changed goal or later work, the panel says the check describes
+earlier work or an earlier goal. A withdrawn check has its own notice.
 
 Above On track, the panel shows why Compass chose the level and the
 board’s next step when available. A claim can contradict the record
@@ -180,6 +181,14 @@ after a disconnect and shortly after a running agent goes idle. The
 citations by fact ID. A later entry adds to the count. A changed goal or a
 withdrawn check hides the level. Only the board's earlier level can appear
 under "Out of date". Codex never shows a level.
+
+When Compass withholds a level, the panel uses the board's explanation.
+A changed record takes priority over an unsettled direction. Either
+takes priority over missing evidence for the goal. The panel also shows
+independent reasons, such as an incomplete scan, once each. It refers
+to the goal alone only when the board lists the rows and neither the
+rows nor the steps indicate a saved outcome line. The board supplies
+the next step and any advice for individual lines.
 
 The [reason table](client/reasons.ts) covers the board’s
 [published vocabulary](shared/levelReasons.ts). To compare it with a
