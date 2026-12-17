@@ -94,6 +94,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const refresh = useCallback(() => setGeneration(++stream.current), []);
   const current = useRef<Identity | undefined>(undefined);
   const [event, setEvent] = useState<PanelEvent>();
+  const reviewScope = useRef<string | undefined>(undefined);
   const [privacy, setPrivacy] = useState({ binding: "", open: false, changed: false });
   const [edit, setEdit] = useState<Edit>();
   const [override, setOverride] = useState<ActionMessage>();
@@ -143,8 +144,12 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       incoming.jobId || settled) ? undefined : old);
     current.current = incoming;
     setEvent(next);
+    // A changed press clears the active identity, but the reload still
+    // needs to compare disclosures for the same session.
+    const reviewing = incoming && incoming.scope === reviewScope.current;
+    if (incoming) reviewScope.current = undefined;
     if (next.state === "panel") setPrivacy(old => {
-      if (!same) return { binding: next.binding, open: false, changed: false };
+      if (!same && !reviewing) return { binding: next.binding, open: false, changed: false };
       return old.binding === next.binding ? old : { ...old, binding: next.binding, changed: true };
     });
     const watched = next.state === "panel" && next.panel.reading_job;
@@ -259,7 +264,10 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       } else {
         const policy = policyProblem(answer.state, answer.retry_at);
         if (policy) setOverride({ attempt, kind: "policy", problem: policy });
-        else applyEvent(answer);
+        else {
+          if (answer.state === "changed") reviewScope.current = attempt.scope;
+          applyEvent(answer);
+        }
       }
     }
 

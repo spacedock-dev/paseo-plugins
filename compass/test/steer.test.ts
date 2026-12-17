@@ -324,6 +324,59 @@ it.each(["open", "closed", "closing"])("The reader sees a CI reading change befo
   expect(posts("/api/reading")).toHaveLength(1);
 });
 
+it.each(["race", "scripted409", "missing", "beforeRead"])(
+  "The reader reviews newly enabled CI before retrying a refused check (%s)", async mode => {
+    await open("claude", false, false);
+    const enabled = structuredClone(panel.reading_route!);
+    disableCi();
+    if (mode === "missing") delete panel.reading_route!.consent_token;
+    else panel.reading_route!.consent_token = "a".repeat(64);
+    await pollPanel();
+    await press("What is sent");
+    expect(text()).toContain(panel.reading_route!.disclosure);
+    expect(text()).not.toContain("GitHub or GitLab:");
+    await press("What is sent");
+
+    const fallback = fake.answer;
+    fake.answer = path => {
+      if (path !== "/api/reading") return fallback(path);
+      panel.reading_route = enabled;
+      const requests = posts(path);
+      const token = requests.at(-1).consent_token;
+      if (!token) return { status: 400, body: { reason: "page-outdated" } };
+      if (mode === "scripted409" ? requests.length === 1 : token !== enabled.consent_token) {
+        return { status: 409, body: { reason: "send-settings-changed" } };
+      }
+      return { status: 202, body: { ok: true, job: examples[1].body.reading_job } };
+    };
+    if (mode === "beforeRead") panel.reading_route = enabled;
+    await press("Check progress again");
+    expect(text()).toContain("When the panel reloads");
+    const count = mode === "beforeRead" ? 0 : 1;
+    expect(posts("/api/reading")).toHaveLength(count);
+    await pollPanel();
+    await press("Check progress again");
+    expect(posts("/api/reading")).toHaveLength(count);
+    expect(text()).toContain("Check settings changed. Review What is sent");
+    expect(text()).toContain("GitHub or GitLab:");
+    await press("Check progress again");
+    expect(posts("/api/reading")).toHaveLength(count + 1);
+    expect(posts("/api/reading").at(-1).consent_token).toBe(enabled.consent_token);
+  },
+);
+
+it("The reader leaves a refused check's disclosure behind when switching boards", async () => {
+  await open("claude", false, false);
+  await press("What is sent");
+  disableCi();
+  await press("Check progress again");
+  expect(text()).toContain("When the panel reloads");
+  const other = await rpc.get("panel")!(target) as typeof snapshot;
+  act(() => push({ ...other, port: other.port + 1 }));
+  expect(text()).not.toContain("Check settings changed");
+  expect(text()).not.toContain(other.panel.reading_route!.disclosure);
+});
+
 it.each(["Copy", "Put in composer"])("The reader can use %s after CI reading changes before the next poll", async label => {
   await open("codex");
   disableCi();

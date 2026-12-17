@@ -270,6 +270,9 @@ it("The reader cannot act on a stale workspace, route, revision, board or sessio
 });
 it.each(([
   [403, null, "forbidden"], [400, null, "invalid-request"],
+  [403, { reason: "page-outdated" }, "forbidden"],
+  [400, { reason: "send-settings-changed" }, "invalid-request"],
+  [409, { reason: "unrelated" }, "failed"],
   [403, { reading: { reason: "model-calls-paused" } }, "model-calls-paused"],
   [429, { reading: { reason: "daily-cap" } }, "daily-cap"],
   [503, { reading: { reason: "store-unavailable" } }, "store-unavailable"],
