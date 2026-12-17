@@ -100,7 +100,7 @@ export async function resolvePanel(who: Who, context: Context) {
   // Bind what the reader agreed to, independent of whether the notice is still due.
   const pressDigest = digest([
     route?.provider, route?.model, route?.destination, route?.words_destination,
-    route?.ci_read, route?.tool_output, route?.disclosure, route?.disclosure_parts, draft,
+    route?.consent_token, route?.ci_read, route?.tool_output, route?.disclosure, route?.disclosure_parts, draft,
   ]);
   const binding = pressDigest + sessionDigest(board, who, pair, session.sid);
   const reason = session.annotation_reading_withheld_reason;

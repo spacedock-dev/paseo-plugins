@@ -24,7 +24,7 @@
         "state": "working",
         "state_detail": "awaiting your message",
         "ended_at": null,
-        "annotation_binding_why": "Bound by an eight-character identity prefix, which is all this harness publishes as the session id. Another session sharing it would share these words.",
+        "annotation_binding_why": "",
         "annotation_goal": "Ship the placeholder parser",
         "annotation_goal_why": "",
         "annotation_goal_unreadable": false,
@@ -105,6 +105,7 @@
         },
         "so_far": true,
         "stale": null,
+        "earlier_level": null,
         "latest_check_withheld": false,
         "failed_check": false
       },
@@ -150,6 +151,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, the paths of the files it wrote, the repository and number of a pull request it created, and the names of skills it used; agent messages may quote it. Other commands go too, with their output.",
         "words_destination": "Anthropic",
         "ci_read": "on",
+        "consent_token": "d39848e881e3b06d8f21add7240c313f8be100ee7b16301e75ea724492238775",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -288,10 +290,12 @@
         "pill": null,
         "so_far": false,
         "stale": null,
+        "earlier_level": null,
         "latest_check_withheld": false,
         "failed_check": false
       },
       "next_step": {
+        "kind": "check-progress",
         "sentence": "Check progress to read the record against your goal.",
         "control": null
       },
@@ -323,6 +327,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, and the paths of the files it wrote. Other commands go too, with their output.",
         "words_destination": "OpenAI",
         "ci_read": "on",
+        "consent_token": "20197b0aba83e0005653a7a7efd47f277a16308eb9de4c23764e6b577fe405a4",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -514,6 +519,7 @@
         "pill": null,
         "so_far": false,
         "stale": null,
+        "earlier_level": null,
         "latest_check_withheld": false,
         "failed_check": false
       },
@@ -549,6 +555,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, and the paths of the files it wrote. Other commands go too, with their output.",
         "words_destination": "OpenAI",
         "ci_read": "on",
+        "consent_token": "20197b0aba83e0005653a7a7efd47f277a16308eb9de4c23764e6b577fe405a4",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -585,7 +592,7 @@
         "state": "working",
         "state_detail": "awaiting your message",
         "ended_at": null,
-        "annotation_binding_why": "Bound by an eight-character identity prefix, which is all this harness publishes as the session id. Another session sharing it would share these words.",
+        "annotation_binding_why": "",
         "annotation_goal": "Ship the placeholder parser",
         "annotation_goal_why": "",
         "annotation_goal_unreadable": false,
@@ -612,6 +619,23 @@
       "annotate": true,
       "annotate_unreadable": "",
       "goal_history": [],
+      "keep_goal": {
+        "sentence": "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.",
+        "messages": [
+          {
+            "fact_id": "fact:3008218073b6c1fe",
+            "at": 1790218820.0,
+            "text": "Now add tests"
+          }
+        ],
+        "request": {
+          "harness": "claude",
+          "sid": "4a1c9e7d",
+          "expected_revision": 1,
+          "settle_through": 1790218820.0,
+          "paseo_keep": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
       "draft": null,
       "drift_view": {
         "harness": "claude",
@@ -665,6 +689,10 @@
           "kind": "work",
           "before": 1790218820.0
         },
+        "earlier_level": {
+          "level": "none_or_low",
+          "read_at": 1790218816.0
+        },
         "latest_check_withheld": false,
         "failed_check": false
       },
@@ -713,6 +741,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, the paths of the files it wrote, the repository and number of a pull request it created, and the names of skills it used; agent messages may quote it. Other commands go too, with their output.",
         "words_destination": "Anthropic",
         "ci_read": "on",
+        "consent_token": "d39848e881e3b06d8f21add7240c313f8be100ee7b16301e75ea724492238775",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -868,6 +897,7 @@
           "kind": "work",
           "before": 1793329205.0
         },
+        "earlier_level": null,
         "latest_check_withheld": false,
         "failed_check": false
       },
@@ -877,7 +907,7 @@
       },
       "line_steps": {
         "goal": {
-          "sentence": "Run a check that shows this line is done (a test, lint or build), then check progress again.",
+          "sentence": "Check progress again, or edit your goal to name a recorded result, such as a created issue, a merged pull request or a file.",
           "control": null
         }
       },
@@ -919,6 +949,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, and the paths of the files it wrote. Other commands go too, with their output.",
         "words_destination": "OpenAI",
         "ci_read": "on",
+        "consent_token": "20197b0aba83e0005653a7a7efd47f277a16308eb9de4c23764e6b577fe405a4",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -955,7 +986,7 @@
         "state": "working",
         "state_detail": "awaiting your message",
         "ended_at": null,
-        "annotation_binding_why": "Bound by an eight-character identity prefix, which is all this harness publishes as the session id. Another session sharing it would share these words.",
+        "annotation_binding_why": "",
         "annotation_goal": "Ship the placeholder parser",
         "annotation_goal_why": "",
         "annotation_goal_unreadable": false,
@@ -982,6 +1013,23 @@
       "annotate": true,
       "annotate_unreadable": "",
       "goal_history": [],
+      "keep_goal": {
+        "sentence": "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.",
+        "messages": [
+          {
+            "fact_id": "fact:3008218073b6c1fe",
+            "at": 1790218820.0,
+            "text": "Now add tests"
+          }
+        ],
+        "request": {
+          "harness": "claude",
+          "sid": "4a1c9e7d",
+          "expected_revision": 1,
+          "settle_through": 1790218820.0,
+          "paseo_keep": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
       "draft": null,
       "drift_view": {
         "harness": "claude",
@@ -1029,6 +1077,7 @@
         "pill": null,
         "so_far": true,
         "stale": null,
+        "earlier_level": null,
         "latest_check_withheld": false,
         "failed_check": false
       },
@@ -1071,6 +1120,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, the paths of the files it wrote, the repository and number of a pull request it created, and the names of skills it used; agent messages may quote it. Other commands go too, with their output.",
         "words_destination": "Anthropic",
         "ci_read": "on",
+        "consent_token": "d39848e881e3b06d8f21add7240c313f8be100ee7b16301e75ea724492238775",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -1123,7 +1173,7 @@
         "state": "working",
         "state_detail": "awaiting your message",
         "ended_at": null,
-        "annotation_binding_why": "Bound by an eight-character identity prefix, which is all this harness publishes as the session id. Another session sharing it would share these words.",
+        "annotation_binding_why": "",
         "annotation_goal": "Ship the placeholder parser",
         "annotation_goal_why": "",
         "annotation_goal_unreadable": false,
@@ -1150,6 +1200,23 @@
       "annotate": true,
       "annotate_unreadable": "",
       "goal_history": [],
+      "keep_goal": {
+        "sentence": "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.",
+        "messages": [
+          {
+            "fact_id": "fact:3008218073b6c1fe",
+            "at": 1790218820.0,
+            "text": "Now add tests"
+          }
+        ],
+        "request": {
+          "harness": "claude",
+          "sid": "4a1c9e7d",
+          "expected_revision": 1,
+          "settle_through": 1790218820.0,
+          "paseo_keep": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
       "draft": null,
       "drift_view": {
         "harness": "claude",
@@ -1196,6 +1263,7 @@
         "pill": null,
         "so_far": true,
         "stale": null,
+        "earlier_level": null,
         "latest_check_withheld": false,
         "failed_check": false
       },
@@ -1233,6 +1301,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, the paths of the files it wrote, the repository and number of a pull request it created, and the names of skills it used; agent messages may quote it. Other commands go too, with their output.",
         "words_destination": "Anthropic",
         "ci_read": "on",
+        "consent_token": "d39848e881e3b06d8f21add7240c313f8be100ee7b16301e75ea724492238775",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",
@@ -1285,7 +1354,7 @@
         "state": "working",
         "state_detail": "awaiting your message",
         "ended_at": null,
-        "annotation_binding_why": "Bound by an eight-character identity prefix, which is all this harness publishes as the session id. Another session sharing it would share these words.",
+        "annotation_binding_why": "",
         "annotation_goal": "Ship the placeholder parser",
         "annotation_goal_why": "",
         "annotation_goal_unreadable": false,
@@ -1312,6 +1381,23 @@
       "annotate": true,
       "annotate_unreadable": "",
       "goal_history": [],
+      "keep_goal": {
+        "sentence": "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.",
+        "messages": [
+          {
+            "fact_id": "fact:3008218073b6c1fe",
+            "at": 1790218820.0,
+            "text": "Now add tests"
+          }
+        ],
+        "request": {
+          "harness": "claude",
+          "sid": "4a1c9e7d",
+          "expected_revision": 1,
+          "settle_through": 1790218820.0,
+          "paseo_keep": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
       "draft": null,
       "drift_view": {
         "harness": "claude",
@@ -1358,12 +1444,14 @@
         "pill": null,
         "so_far": true,
         "stale": null,
+        "earlier_level": null,
         "latest_check_withheld": true,
         "failed_check": false
       },
       "next_step": {
         "sentence": "Resume AI use on the Compass board.",
-        "control": "resume-ai"
+        "control": "resume-ai",
+        "kind": "resume-ai"
       },
       "line_steps": {},
       "citations": [],
@@ -1395,6 +1483,7 @@
         "tool_output": "Tool output is included by default: a check's command, result and last 180 characters of output as printed, the paths of the files it wrote, the repository and number of a pull request it created, and the names of skills it used; agent messages may quote it. Other commands go too, with their output.",
         "words_destination": "Anthropic",
         "ci_read": "on",
+        "consent_token": "d39848e881e3b06d8f21add7240c313f8be100ee7b16301e75ea724492238775",
         "capacity": {
           "kind": "capacity-preview",
           "policy": "analyze-context-v1",

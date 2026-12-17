@@ -49,7 +49,7 @@ const capacity = z.object({
 }).partial();
 const route = z.object({
   label: text, vendor: text, reason: text, note: text, disclosure: text, disclosure_parts: strings,
-  fallback: flag, destination: text, tool_output: text, words_destination: text, ci_read: text,
+  fallback: flag, destination: text, tool_output: text, words_destination: text, ci_read: text, consent_token: text,
   capacity, notice_due: flag, learned_context: z.object({ limit_tokens: number, learned_at: number }),
 }).partial().extend({ harness, provider: text.nullable(), model: text.nullable() });
 const line = z.object({
