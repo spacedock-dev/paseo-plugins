@@ -1,5 +1,6 @@
 import { earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { boardStep, eligibilityStep, policyProblem, problem, time } from "./problems";
+import { departureSentence } from "./departureSentence";
 import { reasonText } from "./reasons";
 import type { Check, Goal, Level, PanelData } from "./types";
 
@@ -183,7 +184,9 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const level = !codex && d.pill && (estimate || (d.pill.source === "analysis" && !d.analysis?.withheld))
     ? levels.get(d.pill.level) : undefined;
   const findings = departures(p);
-  const tokens = estimate ? d.estimate?.reasons : d.analysis?.reasons;
+  const summary = d.reading ? departureSentence(p, d.so_far) : undefined;
+  const tokens = estimate ? d.estimate?.reasons :
+    d.analysis?.reasons.filter(token => !summary || token !== "departure");
   const verdict = p.live_monitor?.level;
   const monitor = estimate && d.pill?.source === "monitor" && !tokens?.length && !verdict?.floor_applied
     ? verdict?.reason : undefined;
@@ -195,7 +198,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
     : (tokens ?? []).map(token =>
       token === "line-not-shown-by-a-check" && d.reading && !hasOutcomeLine(d)
         ? "Your goal is not shown by any check." : reasonText(token));
-  const why = [monitor, ...sentences, ...findings.map(line => line.detail)].filter(Boolean).join(" ");
+  const why = [monitor, summary, ...sentences, ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
     kind: "result" as const, soFar,
     sourceLine: estimate && d.pill?.source === "live" ? sourceLine : undefined,

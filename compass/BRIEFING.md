@@ -70,6 +70,8 @@ While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
 "So far" marks a provisional answer, even when the board gives no level.
+A running session can show “So far” on the level while the departure
+sentence describes a completed check.
 Under "Can't tell", the panel shows which way the model leaned, with low
 confidence, only if every goal row says it can't tell and leans the same way.
 
@@ -114,6 +116,12 @@ available. It omits the model’s explanation of the lower level.
 If Compass reports that goals are off, restart Compass without
 `--no-annotations` to turn them back on. If Compass cannot read the
 goal store, the panel shows the board’s recovery instructions when available.
+
+When a check finds departures, the panel gives the board’s count and
+names up to two cited entries with their local times when available.
+For more entries, it gives the number cited and a time range if every
+entry has a time. The reading’s detail follows. If Compass gives only
+the reason, the panel reports a departure without a count.
 
 When a check shows a departure, Steer back can suggest a message. Choose
 Copy or Put in composer. The draft goes into that agent's composer on

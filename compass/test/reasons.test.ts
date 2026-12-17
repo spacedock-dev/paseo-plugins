@@ -15,8 +15,8 @@ it("The reader gets the board's sentences, blockers and deliberate silences", ()
   expect(reasons).toEqual({
     // drift/sentences.ts REASON_LINES
     "failed-check": ["sentence", "A check failed."],
-    // drift/sentences.ts REASON_LINES
-    departure: ["sentence", "The model assessed a departure from your intent."],
+    // Without published departure keys the reason supports no count.
+    departure: ["sentence", "Compass found a departure."],
     // drift/sentences.ts REASON_LINES
     "pass-then-command": ["sentence", "A check passed, then a command ran after it."],
     // drift/sentences.ts REASON_LINES

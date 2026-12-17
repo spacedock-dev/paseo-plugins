@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement, useEffect } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
 import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.client";
 import { Panel as RenderedPanel } from "../client/Panel";
 import { CompassPanel } from "../client/data";
@@ -3332,4 +3332,161 @@ it.each([
   const theme = { colors: {} } as PluginWorkspacePanelProps["theme"];
   act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
   expect(text().split(direction).length - 1).toBe(count);
+});
+
+// Compass frontend/src/drift/result.ts verdictLine (plain) and entryPhrase,
+// called by ReadingResult. frontend/src/observed/values.ts clock uses local time.
+describe("board departure sentence", () => {
+  function reading(...rows: string[][]) {
+    const p = ready();
+    const at = new Date(2026, 1, 2, 9, 49).getTime() / 1000;
+    p.checked_at = at + 900;
+    const d = p.drift_view;
+    d.reading = true;
+    d.so_far = false;
+    d.pill = { source: "analysis", level: "medium" };
+    d.analysis = { level: "medium", reasons: ["departure"], withheld: false };
+    d.lines = rows.map((cites, i) => ({ key: String(i), clause: "Keep the API", detail: "Renamed a method.", cites }));
+    d.departures = d.lines.map(line => line.key!);
+    p.citations = [
+      { fact_id: "a", type: "agent_message", at: at + 300 },
+      { fact_id: "u", type: "user_message", at },
+      { fact_id: "w", subject: "write", at: at + 600 },
+    ];
+    return p;
+  }
+
+  it("The reader sees one departure with both messages in citation order", () => {
+    render();
+    const p = reading(["missing", "u", "a"]);
+    p.drift_view.lines!.push({ key: "claims", cites: ["w"] });
+    emit(p);
+    expect(text()).toContain("Slightly off course Compass found 1 departure, at your message at 09:49 and the agent's message at 09:54.");
+  });
+
+  it("The reader sees a provisional level without qualifying a completed reading", () => {
+    render();
+    const p = reading(["u", "a"]);
+    p.session.state = "working";
+    p.drift_view.pill!.so_far = true;
+    emit(p);
+    expect(text()).toContain("So far: Slightly off course Compass found 1 departure, at your message at 09:49 and the agent's message at 09:54.");
+  });
+
+  it.each([0, -1])("The reader sees no message time for timestamp %i", at => {
+    render();
+    const p = reading(["a"]);
+    p.citations[0].at = at;
+    emit(p);
+    expect(text()).toContain("Compass found 1 departure, at the agent's message.");
+  });
+
+  it.each([
+    ["check", "failed", "a failed test or build"],
+    ["check", "", "a recorded test or build"],
+    ["pr", "", "a pull request created"],
+    ["skill", "", "a skill used"],
+    ["ci_command", "FAILED", "a failed ci check"],
+    ["ci_command", "", "a recorded ci check"],
+    ["command", "passed", "a command that exited 0"],
+    ["command", "failed", "a command that exited non-zero"],
+    ["command", "", "a command, status not recorded"],
+    ["other", "", "an entry"],
+  ])("The reader sees the board label for %s %s", (subject, result, label) => {
+    render();
+    const p = reading(["w"]);
+    p.citations[2] = { fact_id: "w", type: "tool_report", subject, result, at: p.citations[2].at };
+    emit(p);
+    expect(text()).toContain(`Compass found 1 departure, at ${label} at 09:59.`);
+  });
+
+  it("The reader sees one departure for a repeated key and no count for an empty key", () => {
+    render();
+    const p = reading(["a"]);
+    p.drift_view.departures = ["0", "", "0"];
+    emit(p);
+    expect(text()).toContain("Compass found 1 departure, at the agent's message at 09:54.");
+  });
+
+  it("The reader still sees a failed check alongside the departure", () => {
+    render();
+    const p = reading(["a"]);
+    p.drift_view.analysis!.reasons.push("failed-check");
+    emit(p);
+    expect(text()).toContain("Compass found 1 departure, at the agent's message at 09:54. A check failed.");
+  });
+
+  it("The reader sees the live estimate's reason without a reading summary", () => {
+    render();
+    const p = reading(["a"]);
+    const d = p.drift_view;
+    d.reading = false;
+    d.analysis = null;
+    d.pill = { source: "live", level: "medium" };
+    d.estimate = { source: "live", level: "medium", reasons: ["failed-check"] };
+    emit(p);
+    expect(text()).toContain("A check failed.");
+    expect(text()).not.toContain("Compass found");
+  });
+
+  it("The reader sees the detail immediately after the departure sentence", () => {
+    render();
+    emit(reading(["missing"]));
+    expect(text()).toContain("Compass found 1 departure. Renamed a method.");
+  });
+
+  it("The reader sees both departures at the same message only once", () => {
+    render();
+    emit(reading(["a"], ["a"]));
+    expect(text()).toContain("Compass found 2 departures, both at the agent's message at 09:54.");
+  });
+
+  it("The reader sees only the recorded message time when the other is missing", () => {
+    render();
+    const p = reading(["missing", "u", "a"]);
+    p.citations[0].at = null;
+    emit(p);
+    expect(text()).toContain("Compass found 1 departure, at your message at 09:49 and the agent's message.");
+  });
+
+  it("The reader sees a time span only for fully timed sets of more than two entries", () => {
+    render();
+    const p = reading(["a", "w"], ["u", "a"]);
+    p.drift_view.so_far = true;
+    emit(p);
+    expect(text()).toContain("So far, Compass found 2 departures, citing 3 entries from 09:49 to 09:59.");
+    for (const at of [0, null]) {
+      p.citations[1].at = at;
+      emit(p);
+      expect(text()).toContain("So far, Compass found 2 departures, citing 3 entries.");
+    }
+  });
+
+  it("The reader sees no claim that both departures cite the only available entry", () => {
+    render();
+    emit(reading(["w"], ["missing"]));
+    expect(text()).toContain("Compass found 2 departures, at a file write at 09:59.");
+  });
+
+  it("The reader sees all three departures even without a level reason", () => {
+    render();
+    const p = reading(["u"], ["u"], ["u"]);
+    p.drift_view.analysis!.reasons = [];
+    emit(p);
+    expect(text()).toContain("Compass found 3 departures, all at your message at 09:49.");
+  });
+
+  it("The reader never sees a helper start time presented as its finish", () => {
+    render();
+    const p = reading(["w"]);
+    p.citations[2].subject = "helper";
+    emit(p);
+    expect(text()).toContain("Compass found 1 departure, at a helper finishing.");
+  });
+
+  it("The reader gets no invented count when the reason alone is published", () => {
+    render();
+    emit(reading());
+    expect(text()).toContain("Compass found a departure.");
+  });
 });
