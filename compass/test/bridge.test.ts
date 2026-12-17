@@ -8,10 +8,11 @@ import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ZodType } from "zod";
+import { problem } from "../client/problems";
 import contribute from "../index.server";
 import { board, unchangedCopy, type Reply } from "./board";
 
-// spacedock-dev/compass 6d056424fe6330b81e05d68163751d7863a252f6
+// spacedock-dev/compass 0d2c5a11a908e7d46dc9b49629bbd9e7775ceb0e
 const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url));
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
@@ -110,7 +111,7 @@ afterEach(async () => {
 });
 
 it("The reader gets the 15 pinned board answers, including the two forbidden query refusals", async () => {
-  expect(createHash("sha256").update(source).digest("hex")).toBe("c95227d985af26b5b67d3f22067bb2f10de609937cdb894ff3f61105543b2fe5");
+  expect(createHash("sha256").update(source).digest("hex")).toBe("2d253ef725c5e66529d27ecfc114feb50f666eb2e59aee403a7debf11577873a");
   expect(examples).toHaveLength(15);
   for (const example of examples) {
     read = example;
@@ -124,8 +125,14 @@ it("The reader gets the 15 pinned board answers, including the two forbidden que
     // Replay invalid-request without ever sending the forbidden flag.
     expect(fake.requests.at(-1)?.path).toBe(example.path.replace(/&(refresh|observer_model)=1$/, ""));
     if (example.status !== 200) expect(result).toEqual({ state: example.body.reason });
-    else if (!batch) expect(result).toMatchObject({ state: "panel", panel: example.body, port: fake.port });
-    else expect(result).toEqual({ state: "badges", checks: example.body.checks.map(
+    else if (!batch) {
+      const panel = structuredClone(example.body);
+      if (panel.reading_job) {
+        delete panel.keep_goal;
+        expect(result).not.toHaveProperty("panel.keep_goal");
+      }
+      expect(result).toMatchObject({ state: "panel", panel, port: fake.port });
+    } else expect(result).toEqual({ state: "badges", checks: example.body.checks.map(
       ({ session: _session, sid: _sid, ...check }: Record<string, unknown>, i: number) =>
         ({ ...check, agentId: String(i), workspaceId: "work" + i })) });
   }
@@ -200,11 +207,36 @@ it("The reader gets only stored answers in batches of at most fifty", async () =
   expect(await call("badges", {})).toEqual({ state: "unavailable" });
 });
 
+it("The reader sends the consent token from the displayed route with a check", async () => {
+  const token = "b".repeat(64);
+  read = { status: 200, body: { ...idle.body, reading_route: { ...claude.reading_route, consent_token: token } } };
+  expect((await call("press", await bound())).state).toBe("running");
+  expect(posts()[0][1]).toHaveProperty("consent_token", token);
+});
+
+it("The reader can check progress without sending a token on an older board", async () => {
+  const route = { ...claude.reading_route };
+  delete route.consent_token;
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  expect((await call("press", await bound())).state).toBe("running");
+  expect(posts()[0][1]).not.toHaveProperty("consent_token");
+});
+
+it.each([[400, "page-outdated"], [409, "send-settings-changed"]] as const)(
+  "The reader is asked to review What is sent after a %i %s refusal", async (status, reason) => {
+    action = { status, body: { reason } };
+    const result = await call("press", await bound());
+    expect(result.state).toBe("changed");
+    expect(problem(String(result.state)).next).toBe("When the panel reloads, review What is sent before pressing Check progress again.");
+    expect(posts()).toHaveLength(1);
+  },
+);
+
 it("The reader starts one job with the board key, route and displayed revision", async () => {
   const input = await bound();
   expect(await call("press", input)).toEqual({ state: "running", job, notice: job.notice });
   expect(posts()).toEqual([["/api/reading", { harness: "claude", sid: "4a1c9e7d", provider: "claude",
-    model: claude.reading_route.model, press: true, observer_model: 1, expected_revision: 1 }]]);
+    model: claude.reading_route.model, consent_token: claude.reading_route.consent_token, press: true, observer_model: 1, expected_revision: 1 }]]);
 });
 it("The reader adopts exactly the Codex draft, even on a different check provider", async () => {
   agents = [agent("codex", codex.session.sid)];
@@ -213,7 +245,7 @@ it("The reader adopts exactly the Codex draft, even on a different check provide
     expect((await call("press", { ...await bound(), revision: 0, adopt: true })).state).toBe("running");
     expect(posts().at(-1)).toEqual(["/api/reading", {
       harness: "codex", sid: codex.session.sid, press: true, observer_model: 1, expected_revision: 0,
-      provider, ...(provider === "claude" && { model: codex.reading_route.model }),
+      consent_token: codex.reading_route.consent_token, provider, ...(provider === "claude" && { model: codex.reading_route.model }),
       adopt: "first-prompt", expected_prompt: "Review the queue", expected_prompt_at: codex.draft.at, prompt_fact: "u1",
     }]);
   }
@@ -238,6 +270,9 @@ it("The reader cannot act on a stale workspace, route, revision, board or sessio
 });
 it.each(([
   [403, null, "forbidden"], [400, null, "invalid-request"],
+  [403, { reason: "page-outdated" }, "forbidden"],
+  [400, { reason: "send-settings-changed" }, "invalid-request"],
+  [409, { reason: "unrelated" }, "failed"],
   [403, { reading: { reason: "model-calls-paused" } }, "model-calls-paused"],
   [429, { reading: { reason: "daily-cap" } }, "daily-cap"],
   [503, { reading: { reason: "store-unavailable" } }, "store-unavailable"],
@@ -889,6 +924,7 @@ it.each([
   ["the model", { model: "another" }],
   ["the destination", { destination: "other" }],
   ["the destination for words", { words_destination: "other" }],
+  ["the consent token", { consent_token: "a".repeat(64) }],
   ["CI reading", { ci_read: "on" }],
   ["tool output", { tool_output: "Tool output is excluded." }],
   ["the disclosure", { disclosure: "Only the goal is sent." }],

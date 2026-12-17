@@ -314,7 +314,7 @@ it("The reader sees published card and line steps without a board-only control o
   render();
   const stale = settledSample(11);
   emit(stale);
-  expect(text()).toMatch(/Out of date.*earlier work.*Check progress again for a reading.*Run a check that shows/);
+  expect(text()).toMatch(/Out of date.*earlier work.*Check progress again for a reading.*Check progress again, or edit your goal/);
   const mixed = sample(12);
   expect(mixed.drift_view.analysis!.withheld).toBe(false);
   emit(mixed);
@@ -601,6 +601,7 @@ it("The reader sees the published advice once, including a board-only step durin
   expect(text().split("Resume AI use")).toHaveLength(2);
   expect(text()).toContain("Then return here.");
   const q = sample(12);
+  delete q.keep_goal;
   for (const control of ["direction", "prompt-size", "add-line", null]) {
     q.next_step = { sentence: "Check this on the Compass board.", control };
     emit(q);
@@ -665,7 +666,8 @@ it.each(["saved", "empty"])("The reader sees the Claude Code binding note only i
   render();
   const p = ready();
   if (kind === "empty") p.session.annotation_goal = "";
-  const note = p.session.annotation_binding_why!;
+  const note = states.binding.session.goal.bindingWhy!;
+  p.session.annotation_binding_why = note;
   emit(p);
   expect(text()).not.toMatch(/same short ID|Check that the goal belongs to this session/);
   expect(text()).not.toContain(note);
@@ -676,7 +678,7 @@ it.each(["saved", "empty"])("The reader sees the Claude Code binding note only i
 it("The reader sees a Claude Code draft's binding note only in technical details", async () => {
   render();
   const p = sample(2);
-  const note = sample().session.annotation_binding_why!;
+  const note = states.binding.session.goal.bindingWhy!;
   p.session = { ...p.session, harness: "claude", sid: sample().session.sid, annotation_binding_why: note };
   emit(p);
   expect(text()).toContain("Checking saves this draft");
@@ -689,7 +691,7 @@ it("The reader sees a Claude Code draft's binding note only in technical details
 it("The reader sees only the current session's binding note in technical details after a refused draft check", async () => {
   render();
   const p = sample(2);
-  const note = sample().session.annotation_binding_why!;
+  const note = states.binding.session.goal.bindingWhy!;
   p.session = { ...p.session, harness: "claude", sid: sample().session.sid, annotation_binding_why: note };
   emit(p);
   invoke.mockResolvedValueOnce({ state: "adoption-refused" });
@@ -879,6 +881,7 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     render();
     const p = sample(answer === "Goal too vague to check" ? 13 : 12);
     if (answer === "Too early to tell") {
+      delete p.keep_goal;
       p.drift_view.analysis!.reasons = ["outcome-not-reached"];
       p.next_step = { control: "check-progress", sentence: "Check after another turn." };
     }

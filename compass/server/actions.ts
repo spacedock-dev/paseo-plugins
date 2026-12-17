@@ -29,6 +29,7 @@ export async function press(input: Input, { result, board, key }: Current): Prom
 
   const { status, body } = await board.post("/api/reading", {
     ...key, press: true, observer_model: 1, expected_revision: input.revision, provider: route.provider,
+    ...(route.consent_token !== undefined && { consent_token: route.consent_token }),
     ...(route.provider === "claude" && { model: route.model }),
     ...(input.adopt && draft && {
       adopt: draft.source, expected_prompt: draft.text, expected_prompt_at: draft.at,
@@ -46,6 +47,8 @@ export async function press(input: Input, { result, board, key }: Current): Prom
   if (refusal) return refusal;
   if (status === 409 && reason === "in-flight") return { state: "in-flight", ...(running.success && { job: running.data }) };
   if (status === 409 && reason === "revision-changed") throw new Refusal("revision-changed");
+  if ((status === 400 && reason === "page-outdated") ||
+      (status === 409 && reason === "send-settings-changed")) throw new Refusal("changed");
   if (reason === "provider-changed" || reason === "destination-changed") throw new Refusal("changed");
   if (status === 422) throw new Refusal("adoption-refused");
   if (reason === "no annotated session by that name") throw new Refusal("not-found");
