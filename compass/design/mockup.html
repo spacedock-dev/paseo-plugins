@@ -488,7 +488,7 @@ const SESSIONS = [
       off:{why:'The copy changes are in checkout, but the agent also renamed translation keys used elsewhere.',
         departs:{rule:'Tidy up the copy', quotes:[{who:'File write',text:'locales/en.json  +31 −27',n:12,at:'11:12'}]},
         steer:'Please keep the existing translation keys and only change the English strings.'},
-      canttell:{why:'The goal does not say which copy, or what "tidy" means, so Compass cannot tell what done looks like.',
+      canttell:{why:'Give the goal a specific outcome Compass can check.',
         next:'Say what done looks like, for example which screens and what tone, then check progress again.', vague:true},
     },
     checkedAgo:'2 min ago', newSince:0,
@@ -607,15 +607,15 @@ const blocked = {
 const stopped = {
   failed:'The check timed out.',
   cancelled:'Check cancelled.',
-  withheld:'Compass withheld the latest check.',
+  withheld:'The latest progress check did not produce a reading.',
   'revision-changed':'The goal changed before the check started.',
   'cancel-race':'The check already stopped.',
   busy:'Compass is busy with another check.',
 };
 const outdated = {
-  stale:'The goal changed after this check.',
-  'work-stale':'Compass marked this check out of date because the work has changed.',
-  withdrawn:'Compass withdrew this check.',
+  stale:'This check describes earlier work or an earlier goal.',
+  'work-stale':'This check describes earlier work or an earlier goal.',
+  withdrawn:'This check was withdrawn.',
 };
 function setScene(){
   const s=SESSIONS[active], u=ui[s.id];

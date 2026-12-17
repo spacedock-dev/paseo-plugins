@@ -267,15 +267,16 @@ it("The reader sees only current levels and never mistakes a withheld or live es
   p.session.ended_at = 100;
   p.session.annotation_revision = 2;
   emit(p);
-  expect(text()).toMatch(/Ended.*Out of date.*goal changed/);
+  expect(text()).toMatch(/Ended.*Out of date.*earlier goal/);
   p.revision_read = 2;
   p.drift_view.stale = { kind: "withdrawn", before: null };
   emit(p);
-  expect(text()).toContain("withdrew");
+  expect(text()).toContain("This check was withdrawn.");
   p.drift_view.stale = null;
   p.drift_view.latest_check_withheld = true;
   emit(p);
-  expect(text()).toContain("withheld");
+  // DriftLevelView.tsx absence()
+  expect(text()).toContain("The latest progress check did not produce a reading.");
   expect(text()).not.toContain("On track");
   p.drift_view.latest_check_withheld = false;
   p.drift_view.reading = false;
@@ -296,7 +297,7 @@ it.each([true, false])("The reader sees the time of an out-of-date check or lear
     p.next_step = { control: "resume-ai", sentence: "Resume on this board." };
   }
   emit(p);
-  expect(text()).toMatch(/Last saved check Out of date.*work has changed.*Checked at 14:37/);
+  expect(text()).toMatch(/Last saved check Out of date.*earlier work.*Checked at 14:37/);
   if (paused) {
     expect(text()).toContain("Checked at 14:37 AI use is paused. Next step Resume on this board.");
     expect(text().match(/Next step/g)).toHaveLength(1);
@@ -313,7 +314,7 @@ it("The reader sees published card and line steps without a board-only control o
   render();
   const stale = settledSample(11);
   emit(stale);
-  expect(text()).toMatch(/Out of date.*work has changed.*Check progress again for a reading.*Run a check that shows/);
+  expect(text()).toMatch(/Out of date.*earlier work.*Check progress again for a reading.*Run a check that shows/);
   emit(sample(12));
   expect(text()).toMatch(/Can't tell.*Next step Settle your message first. You sent a later message\. If it changes your goal, edit the goal to include it\..*Edit goal/);
   expect(text()).not.toContain("Settle the direction");
@@ -914,7 +915,7 @@ it("The reader sees uncertainty and the next step before the time for either har
     p.drift_view.lines![0].result = "goal too vague to analyze against";
     p.next_step = sample(13).next_step;
     emit(p);
-    expect(text()).toMatch(/Goal too vague to check.*Next step.*Edit goal.*Checked at/);
+    expect(text()).toMatch(/Goal too vague to check Give the goal a specific outcome Compass can check.*Next step.*Edit goal.*Checked at/);
     expect(text()).not.toMatch(/No departure|Uses AI/);
   }
 });
@@ -2292,7 +2293,7 @@ it("The reader settles a later message before checking stale work, even without 
   p.reading_reason = "";
   p.reading_job = null;
   emit(p);
-  expect(text()).toMatch(/Out of date.*because you sent a later message.*Settle your message first.*Edit goal Keep goal/);
+  expect(text()).toMatch(/Out of date.*earlier work.*Settle your message first.*Edit goal Keep goal/);
   expect(text()).not.toMatch(/work has changed|Check progress again for|Run a check that shows|Uses AI/);
   expect(view.root.findByType(LivePanel).props.data.actions.check).toBeUndefined();
   invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "Still open." });
@@ -2580,12 +2581,12 @@ it("The reader can review earlier evidence without a steering offer while checks
   expect(text()).not.toContain("Steer back");
 });
 
-it("The reader sees changed work as the cause when an open message predates the check", () => {
+it("The reader sees the stale explanation when an open message predates the check", () => {
   render();
   const p = reviewPanel();
   p.drift_view.stale = { kind: "work", before: null };
   emit(p);
-  expect(text()).toMatch(/Out of date.*because the work has changed.*Settle your message first/);
+  expect(text()).toMatch(/Out of date.*earlier work.*Settle your message first/);
   expect(text()).not.toMatch(/because you sent a later message|Uses AI/);
 });
 
@@ -2598,6 +2599,7 @@ it("The reader sees tomorrow when the daily limit lifts across local midnight", 
 });
 
 const sourceLine = "Live estimate: reads test and build results and file paths, not what your goal says.";
+// DriftLevelView.tsx noEvidence()
 const explanation = "Compass’s reader thought your goal looked done. It cited only the agent’s messages, so Compass couldn’t verify the result.";
 
 function livePanel(): Panel {
@@ -2679,12 +2681,12 @@ it("The reader sees the excerpt step and no verdict inferred from a missing flag
   p.drift_view.analysis = { level: "not_enough", reasons: ["line-not-shown-by-a-check"], withheld: true };
   p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: "Edit the goal. The saved goal is only an excerpt." };
   emit(panelSchema.parse({ ...p, explanation }));
-  expect(text()).toContain("Your goal is not shown by any check.");
+  expect(text()).toContain("The record did not give Compass enough evidence to place the work on the scale.");
   expect(text()).toContain(p.next_step.sentence);
   expect(text()).not.toContain(explanation);
   p.next_step = { control: "goal-editor", sentence: "Older advice." };
   emit(panelSchema.parse(p));
-  expect(text()).toMatch(/that part of your goal.*Older advice/);
+  expect(text()).toMatch(/verify a recorded result.*Older advice/);
 });
 
 it("The reader gets one first press when the board offers it, even if the wording changes", () => {
@@ -2805,7 +2807,7 @@ it("The reader sees only the reason for the raised monitor level", () => {
   }
 });
 
-it("The reader sees which part lacks evidence even when editing an excerpt", () => {
+it("The reader gets the board’s evidence summary when editing an excerpt", () => {
   render();
   const p = ready();
   p.drift_view.pill = null;
@@ -2818,7 +2820,7 @@ it("The reader sees which part lacks evidence even when editing an excerpt", () 
   ];
   p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: "Edit the goal. The saved goal is only an excerpt." };
   emit(panelSchema.parse(p));
-  expect(text()).toContain("A line of your intent is not shown by any check.");
+  expect(text()).toContain("The record did not give Compass enough evidence to place the work on the scale.");
   expect(text()).not.toContain("Your goal is not shown");
   expect(text()).toContain(p.next_step.sentence);
 });
@@ -2832,14 +2834,14 @@ it("The reader gets recorded-result advice for both a saved line and the goal al
   p.next_step = { kind: "name-result", control: "goal-editor", sentence: "Name a recorded result." };
   p.drift_view.lines = [{ key: "goal", state: "cant-tell", cites: ["a", "b"] }];
   emit(panelSchema.parse(p));
-  expect(text()).toContain("Your goal is not shown by any check.");
+  expect(text()).toContain("Compass could not verify a recorded result for your goal.");
   p.drift_view.lines.push({ key: "line_1", state: "cant-tell" });
   emit(panelSchema.parse(p));
-  expect(text()).toContain("A line of your intent is not shown by any check.");
+  expect(text()).toContain("The record did not give Compass enough evidence to place the work on the scale.");
   expect(text()).toContain(p.next_step.sentence);
   delete p.drift_view.lines;
   emit(panelSchema.parse(p));
-  expect(text()).toContain("A check has not shown that part of your goal is done.");
+  expect(text()).toContain("Compass could not verify a recorded result for your goal.");
   expect(text()).not.toContain("Your goal is not shown");
 });
 
@@ -2912,20 +2914,72 @@ it("The reader gets review guidance even when a typed step mentions keeping the 
   expect(text()).not.toContain("Review the messages on the Compass board.");
 });
 
+it("The reader keeps the board’s blocker when the analysis has a level", () => {
+  render();
+  const p = ready();
+  p.drift_view.analysis!.reasons = ["line-not-shown-by-a-check"];
+  for (const withheld of [false, true]) {
+    p.drift_view.analysis!.withheld = withheld;
+    emit(p);
+    // drift/level.ts goalAloneBlockers() via sentences.ts GOAL_NOT_SHOWN
+    expect(text()).toContain("Your goal is not shown by any check.");
+    p.drift_view.lines!.push({ key: "output" });
+    emit(p);
+    // drift/sentences.ts BLOCKER_LINES
+    expect(text()).toContain("A line of your intent is not shown by any check.");
+    p.drift_view.lines!.pop();
+  }
+});
+
+const missingLine = "line-not-shown-by-a-check";
 it.each([
-  ["outcome-not-reached", "Work against your intent was not reached at this stop.", "The agent hasn't reached this part of the goal yet."],
-  ["goal-unclear", "This goal is too vague to analyze against.", "The goal does not say what should be true when the work is done."],
-])("The reader sees current and older wording for %s", (reason, current, legacy) => {
+  // DriftLevelView.tsx noEvidence()
+  { reasons: [missingLine], sentence: "Compass could not verify a recorded result for your goal." },
+  // DriftLevelView.tsx noEvidence()
+  { reasons: [missingLine], failed: true, sentence: "The record did not give Compass enough evidence to place the work on the scale." },
+  // DriftLevelView.tsx noEvidence()
+  { reasons: [missingLine, "no-passing-check"], sentence: "The record did not give Compass enough evidence to place the work on the scale." },
+  // DriftLevelView.tsx absence()
+  { reasons: ["outcome-not-reached", "no-passing-check"], kind: "continue-session", sentence: "The record has too little work to check progress yet." },
+  // DriftLevelView.tsx absence()
+  { reasons: ["outcome-not-reached"], kind: "continue-session", failed: true, sentence: "The record has too little work to check progress yet." },
+  // DriftLevelView.tsx withheldReason() via sentences.ts BLOCKER_LINES
+  { reasons: [missingLine, "later-direction"], sentence: "A later direction of yours is unsettled." },
+  // DriftLevelView.tsx withheldToken() via sentences.ts BLOCKER_LINES, retry comes from next_step
+  { reasons: [missingLine, "later-direction", "record-changed"], sentence: "What this check read has changed since, so it shows no level." },
+  // DriftLevelView.tsx absence()
+  { reasons: ["outcome-not-reached"], sentence: "The record has too little work to check progress yet." },
+  // DriftLevelView.tsx absence() missed()
+  { reasons: ["outcome-not-reached"], kind: "continue-session", sentence: "The last check didn’t reach your goal." },
+  // DriftLevelView.tsx absence()
+  { reasons: ["goal-unclear"], sentence: "Give the goal a specific outcome Compass can check." },
+])("The reader sees only $sentence for $reasons", ({ reasons, sentence, kind, failed }) => {
   render();
   const p = ready();
   p.drift_view.pill = null;
-  p.drift_view.analysis = { level: "not_enough", reasons: [reason], withheld: true };
-  p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: "Edit your goal." };
-  emit(panelSchema.parse(p));
-  expect(text()).toContain(current);
-  delete p.next_step.kind;
-  emit(panelSchema.parse(p));
-  expect(text()).toContain(legacy);
+  p.drift_view.failed_check = !!failed;
+  p.drift_view.analysis = { level: "not_enough", reasons, withheld: true };
+  p.next_step = { kind, control: null, sentence: "Board advice." };
+  emit(p);
+  expect(text()).toContain(sentence + " Next step Board advice.");
+  expect(text()).not.toMatch(/that part of your goal|not shown by any check/);
+  if (reasons.includes("later-direction")) expect(text()).not.toMatch(/verify a recorded result|enough evidence/);
+  if (reasons.includes("record-changed")) expect(text()).not.toContain("unsettled.");
+});
+
+it.each([
+  // DriftLevelView.tsx absence()
+  ["work", "This check describes earlier work or an earlier goal."],
+  // DriftLevelView.tsx absence()
+  ["intent", "This check describes earlier work or an earlier goal."],
+  // DriftLevelView.tsx absence() via result.ts resultStale()
+  ["withdrawn", "This check was withdrawn."],
+])("The reader sees the board’s explanation for a stale check (%s)", (kind, sentence) => {
+  render();
+  const p = ready();
+  p.drift_view.stale = { kind, before: null };
+  emit(p);
+  expect(text()).toContain(sentence);
 });
 
 it("The reader gets the board's custom pause guidance only for the matching first check", () => {

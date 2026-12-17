@@ -117,20 +117,28 @@ function sessionAdvice(kind?: string) {
   return kind === "continue-session" || kind === "answer-session" || kind === "review-result";
 }
 
-function levelReason(p: Panel, token: string) {
-  if (token === "line-not-shown-by-a-check") {
-    const lines = p.drift_view.lines;
-    if (p.next_step?.kind && p.drift_view.reading && lines) {
-      if (lines.some(({ key }) => key === "output" || /^line_[1-9]\d*$/.test(key ?? ""))) return reasonText(token);
-      if (lines.some(row => row.key === "goal") && lines.every(row => row.key === "goal" || row.key === "claims")) {
-        return "Your goal is not shown by any check.";
-      }
-    }
-    return "A check has not shown that part of your goal is done.";
+function hasOutcomeLine(d: Panel["drift_view"]) {
+  return d.lines?.some(({ key }) => key === "output" || /^line_[1-9]\d*$/.test(key ?? ""));
+}
+
+// DriftLevelView chooses a single explanation before considering missing evidence.
+function readingReason({ drift_view: d, next_step }: Panel, vague: boolean) {
+  const reasons = d.analysis?.level === "not_enough" ? d.analysis.reasons : [];
+  for (const token of ["record-changed", "later-direction"]) {
+    if (reasons.includes(token)) return reasonText(token);
   }
-  if (token === "outcome-not-reached" && !p.next_step?.kind) return "The agent hasn't reached this part of the goal yet.";
-  if (token === "goal-unclear" && !p.next_step?.kind) return "The goal does not say what should be true when the work is done.";
-  return reasonText(token);
+  if (vague) return "Give the goal a specific outcome Compass can check.";
+  if (reasons.includes("outcome-not-reached")) {
+    return sessionAdvice(next_step?.kind) && reasons.length === 1 && !d.failed_check
+      ? "The last check didn’t reach your goal."
+      : "The record has too little work to check progress yet.";
+  }
+  if (reasons.includes("line-not-shown-by-a-check")) {
+    // The Paseo view publishes the excerpt step, but not the reading's raw coverage.
+    return reasons.length === 1 && !hasOutcomeLine(d) && !d.failed_check && next_step?.kind !== "edit-goal"
+      ? "Compass could not verify a recorded result for your goal."
+      : "The record did not give Compass enough evidence to place the work on the scale.";
+  }
 }
 
 function answer({ panel: p, stopped }: Snapshot): Check {
@@ -138,7 +146,8 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (job) return running(job);
   if (stopped === "cancelled") return { kind: "stopped", reason: "Check cancelled.", action: "retry" };
   const reason = stopped || d.latest_check_withheld || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate
-    ? s.annotation_reading_withheld || "Compass withheld the latest check." : undefined;
+    ? s.annotation_reading_withheld || (d.latest_check_withheld
+      ? "The latest progress check did not produce a reading." : "Compass withheld the latest check.") : undefined;
   const checked = time(p.checked_at);
   const checkedAgo = checked && "at " + checked;
   const stale = staleReason(p);
@@ -146,7 +155,6 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   if (stale) {
     const earlier = !reason && earlierCheck(p);
     return { kind: "stale", stale, checkedAgo, reason,
-      laterMessage: stale === "work" && d.stale?.before != null && hasOpenMessages(d),
       earlierLevel: earlier && !codex ? earlierLevel(d) : undefined,
       departures: earlier ? departures(p) : undefined };
   }
@@ -170,8 +178,13 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const verdict = p.live_monitor?.level;
   const monitor = estimate && d.pill?.source === "monitor" && !tokens?.length && !verdict?.floor_applied
     ? verdict?.reason : undefined;
-  const why = [monitor, ...(tokens ?? []).map(key => levelReason(p, key)),
-    ...findings.map(line => line.detail)].filter(Boolean).join(" ");
+  const vague = d.analysis?.reasons.includes("goal-unclear") ||
+    !!d.lines?.some(line => line.key === "goal" && line.result === "goal too vague to analyze against");
+  const explanation = !level && d.reading ? readingReason(p, vague) : undefined;
+  const sentences = explanation ? [explanation] : (tokens ?? []).map(token =>
+    token === "line-not-shown-by-a-check" && d.reading && !hasOutcomeLine(d)
+      ? "Your goal is not shown by any check." : reasonText(token));
+  const why = [monitor, ...sentences, ...findings.map(line => line.detail)].filter(Boolean).join(" ");
   const result = {
     kind: "result" as const, soFar,
     sourceLine: estimate && d.pill?.source === "live" ? sourceLine : undefined,
@@ -188,8 +201,6 @@ function answer({ panel: p, stopped }: Snapshot): Check {
       return { ...result, answer: "absence", word: "Can't tell", retryBesideEdit: !retryBlocked(p),
         why: p.explanation || "Compass’s reader thought your goal looked done. It cited only the agent’s messages, so Compass couldn’t verify the result." };
     }
-    const vague = d.analysis?.reasons.includes("goal-unclear") ||
-      d.lines?.some(line => line.key === "goal" && line.result === "goal too vague to analyze against");
     if (vague) return { ...result, soFar: false, answer: "absence", word: "Goal too vague to check" };
     if (!sessionAdvice(p.next_step?.kind) && d.analysis?.level === "not_enough" && d.analysis.reasons.includes("outcome-not-reached")) {
       return { ...result, answer: "absence", word: "Too early to tell" };
