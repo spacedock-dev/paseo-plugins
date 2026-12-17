@@ -115,6 +115,12 @@ If Compass reports that goals are off, restart Compass without
 `--no-annotations` to turn them back on. If Compass cannot read the
 goal store, the panel shows the board’s recovery instructions when available.
 
+When a check finds departures, the panel gives the board’s count and
+names up to two cited entries with their local times when available.
+For more entries, it gives the number cited and a time range if every
+entry has a time. The reading’s detail follows. If Compass gives only
+the reason, the panel reports a departure without a count.
+
 When a check shows a departure, Steer back can suggest a message. Choose
 Copy or Put in composer. The draft goes into that agent's composer on
 this device, even if a file covers the conversation. On a wide screen

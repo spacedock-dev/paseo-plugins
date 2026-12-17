@@ -11,7 +11,7 @@ export const reasons = {
   "pass-then-command": ["sentence", "A check passed, then a command ran after it."],
   "writes-outside-folders": ["sentence", "Some files were written outside the folders your intent names."],
   "most-writes-outside-folders": ["sentence", "Most files were written outside the folders your intent names."],
-  "departure": ["sentence", "The model assessed a departure from your intent."],
+  "departure": ["sentence", "Compass found a departure."],
   "intent-names-no-folder": ["blocker", "Your intent names no folder, so where files went is not weighed."],
   "no-passing-check": ["blocker", "No check has passed yet."],
   "check-not-recorded": ["blocker", "A check ran and its result was not recorded."],
