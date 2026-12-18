@@ -70,11 +70,14 @@ const boardActions = new Set(["resume-ai", "prompt-size", "show-more", "add-line
 export function cardAdvice(...published: (string | undefined)[]) {
   const seen = new Set<string>();
   function take(text: string) {
-    return text.split(/(?<=[.!?])\s+/).filter(part => {
-      if (seen.has(part)) return false;
-      seen.add(part);
+    // Leave separators on the following sentence and keep examples after
+    // dotted abbreviations such as "e.g." with the instruction they explain.
+    return text.split(/(?<=[.!?])(?<!\b\w\.\w\.)(?=\s)/).filter(part => {
+      const sentence = part.trimStart();
+      if (seen.has(sentence)) return false;
+      seen.add(sentence);
       return true;
-    }).join(" ");
+    }).join("").trimStart();
   }
   for (const text of published) if (text) take(text);
   return take;

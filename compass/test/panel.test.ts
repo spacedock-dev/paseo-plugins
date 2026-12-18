@@ -3824,3 +3824,23 @@ it("The reader sees no empty reason when the labeled next step already explains 
   expect(text()).toContain("Next step " + sentence);
   expect(textRows()).not.toContain("");
 });
+
+it("The reader sees the board's paragraph break between instructions", () => {
+  render();
+  const sentence = "First do this.\n\nThen do that.";
+  emit({ ...ready(), next_step: { control: null, sentence } });
+  expect(textRows()).toContain(sentence);
+});
+
+it("The reader sees the complete example in two distinct instructions that use e.g.", () => {
+  render();
+  const p = ready();
+  const first = "Name a result, e.g. a created issue.";
+  const second = "Name a test, e.g. a created issue.";
+  p.next_step = { control: null, sentence: first };
+  p.drift_view.lines = [{ key: "line_1", clause: "Totals", state: "cant-tell" }];
+  p.line_steps.line_1 = { control: null, sentence: second };
+  emit(p);
+  expect(textRows()).toContain(first);
+  expect(textRows()).toContain(second);
+});
