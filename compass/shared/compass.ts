@@ -174,10 +174,22 @@ export function staleReason({ drift_view, revision_read, session }: Panel) {
   if (revision_read != null && revision_read !== session.annotation_revision) return "intent";
 }
 
+function usableReading({ session, drift_view: d }: Panel) {
+  return d.reading && !d.malformed && !d.latest_check_withheld &&
+    !session.annotation_reading_refused && !session.annotation_not_accurate;
+}
+
 // Only new work leaves the same goal and its saved evidence usable.
-export function earlierCheck({ session, revision_read, drift_view: d }: Panel) {
+export function earlierCheck(panel: Panel) {
+  const { session, revision_read, drift_view: d } = panel;
   return d.stale?.kind === "work" && (revision_read == null || revision_read === session.annotation_revision) &&
-    d.reading && !d.malformed && !d.latest_check_withheld && !session.annotation_reading_refused && !session.annotation_not_accurate;
+    usableReading(panel);
+}
+
+export function canSteer(panel: Panel) {
+  if (!staleReason(panel)) return usableReading(panel);
+  const { departures, unsettled } = panel.drift_view;
+  return earlierCheck(panel) && !!departures?.length && !unsettled;
 }
 
 export const badge = z.discriminatedUnion("status", [

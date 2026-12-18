@@ -19,7 +19,11 @@ const claude = examples[1].body;
 const codex = examples[2].body;
 const claudeProof = { expected_resume_id: claude.session.resume_id };
 const claudeCheck = { revision: claude.session.annotation_revision, checked_at: claude.checked_at };
-const codexCheck = { revision: codex.session.annotation_revision ?? 0, checked_at: codex.checked_at };
+const storedCodex = examples[11].body;
+const checkedCodex = { status: 200, body: { ...storedCodex,
+  drift_view: { ...storedCodex.drift_view, stale: null, unsettled: false, unsettled_count: 0 },
+} };
+const codexCheck = { revision: storedCodex.session.annotation_revision, checked_at: storedCodex.checked_at };
 const job = claude.reading_job;
 const idle = { status: 200, body: { ...claude, reading_job: null } };
 const target = { agentId: "a", workspaceId: "w" };
@@ -396,9 +400,17 @@ it.each([
   expect(await call("register", input)).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(2);
 });
-it("The reader needs both confirmations for Codex and never receives the board receipt", async () => {
+it("The reader cannot steer from a Codex draft with no check time or reading", async () => {
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
+  const who = { ...target, revision: 0, checked_at: null, binding: (await call()).binding };
+  expect(await call("correction", { ...who, ...clock })).toEqual({ state: "out-of-date" });
+  expect(await call("register", who)).toEqual({ state: "out-of-date" });
+  expect(posts()).toHaveLength(0);
+});
+it("The reader needs both confirmations for Codex and never receives the board receipt", async () => {
+  agents = [agent("codex", codex.session.sid)];
+  read = checkedCodex;
   const who = { ...target, ...codexCheck, binding: (await call()).binding };
   expect((await call("register", who)).state).toBe("registration-refused");
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "a".repeat(64) } };
@@ -503,7 +515,7 @@ it("The reader cannot cancel a replacement job or reuse a stale correction recei
   expect(await call("register", { ...who, ...claudeCheck })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
   agents = [agent("codex", codex.session.sid)];
-  read = examples[2];
+  read = checkedCodex;
   const next = { ...target, ...codexCheck, binding: (await call()).binding };
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "b".repeat(64) } };
   await call("correction", { ...next, ...clock });
@@ -583,7 +595,7 @@ it("The reader cannot substitute the draft or send an invalid clock", async () =
   expect((await call("press", input)).state).toBe("failed");
   read = { status: 200, body: { ...codex, draft: { ...codex.draft, text: "Changed" } } };
   expect((await call("press", { ...input, adopt: true })).state).toBe("changed");
-  const who = { ...target, ...codexCheck, binding: input.binding };
+  const who = { ...input, checked_at: codex.checked_at };
   for (const utc_offset_minutes of [-961, 961, 1.1]) {
     await expect(call("correction", { ...who, ...clock, utc_offset_minutes })).rejects.toThrow();
   }
@@ -613,7 +625,7 @@ it.each(["save", "register"])("The reader's %s never leaves after the verified s
   read = idle;
   if (name === "register") {
     agents = [agent("codex", codex.session.sid)];
-    read = examples[2];
+    read = checkedCodex;
   }
   const who = { ...target, binding: (await call()).binding };
   if (name === "register") {
@@ -976,7 +988,7 @@ it("The reader sees no running job when Compass sends a job but refuses the pres
 
 it("The reader cannot register a malformed Codex receipt", async () => {
   agents = [agent("codex", codex.session.sid)];
-  read = examples[2];
+  read = checkedCodex;
   const who = { ...target, ...codexCheck, binding: (await call()).binding };
   for (const copy_receipt of ["a".repeat(63), "a".repeat(65), "z".repeat(64), 7]) {
     action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt } };
@@ -987,7 +999,7 @@ it("The reader cannot register a malformed Codex receipt", async () => {
 });
 
 it("The reader can register only the hundred most recent Codex corrections", async () => {
-  read = examples[2];
+  read = checkedCodex;
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "a".repeat(64) } };
   const views = [];
   for (let i = 0; i <= 100; i++) {

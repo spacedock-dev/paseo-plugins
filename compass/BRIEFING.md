@@ -255,11 +255,12 @@ displayed revision.
 clock. Each press registers the displayed words for Claude Code or the
 daemon's receipt for Codex. Registration opens the Codex hold on later
 user messages until the next successful stored check. The daemon verifies
-the board, agent, goal revision and check time. Before either preview or
-registration, it checks again for an out-of-date or withdrawn result.
-A changed goal or withdrawn check makes the panel read the board again.
-New work alone leaves the suggestion available. A second app can request a Codex preview
-while the first app uses its receipt for that check.
+the board, agent, goal revision and check time. Before preview or registration,
+it checks the reading again. If the reading is missing, malformed, withheld,
+refused or marked inaccurate, the panel reloads without changing your clipboard
+or composer. A changed goal or withdrawn check also makes the panel reload.
+New work alone leaves the suggestion available. A second app can request a
+Codex preview while the first app uses its receipt for that check.
 
 Each press requires HTTP 200 with `ok: true` and `registered: true`.
 For Claude Code, Compass can also confirm that the exact words are still
