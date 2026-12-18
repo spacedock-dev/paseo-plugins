@@ -3686,3 +3686,45 @@ it("The reader sees no empty next step when the failure already gives the instru
   expect(text().split(recovery)).toHaveLength(2);
   plainBoardHelp(direction);
 });
+
+const reviewMessages = "Review the messages on the Compass board.";
+const resumeAI = "Resume AI use on the Compass board.";
+
+// Check the actual rows before text() normalizes whitespace and joins them.
+function textRows() {
+  return view.root.findAll(node => String(node.type) === "Text").map(node => [node.props.children].flat().join(""));
+}
+
+it("The reader sees the prerequisite before the recheck when Keep repeats part of the step", async () => {
+  render();
+  const p = reviewPanel();
+  const recheck = "Then check progress again.";
+  p.next_step!.sentence = boardEdit + " " + recheck;
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "The list changed. " + boardEdit });
+  await press("Keep goal");
+  const seen = text();
+  for (const words of ["The list changed.", boardEdit, recheck, direction]) expect(seen.split(words)).toHaveLength(2);
+  expect(seen.indexOf(boardEdit)).toBeLessThan(seen.indexOf(recheck));
+});
+
+it.each(["failure", "pause", "review"])(
+  "The reader sees one unpadded review and no blank row when the %s covers the Keep refusal", async source => {
+    render();
+    const p = reviewPanel();
+    p.next_step = null;
+    emit(p);
+    const reason = source === "pause" ? resumeAI : source === "review" ? reviewMessages : boardEdit;
+    invoke.mockResolvedValueOnce({ state: "keep-refused", reason });
+    await press("Keep goal");
+    if (source === "pause") emit({ ...p, reading_reason: "model-calls-paused" });
+    else {
+      p.session.annotation_reading_withheld = reason;
+      emit(p, "failed");
+    }
+    expect(text().split(reason)).toHaveLength(2);
+    expect(text().split(reviewMessages)).toHaveLength(2);
+    const rows = textRows();
+    expect(rows).toContain(reviewMessages);
+    expect(rows).not.toContain("");
+  });

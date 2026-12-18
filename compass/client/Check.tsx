@@ -160,8 +160,9 @@ function Steps({ data, edit }: Props) {
   const shown = (unsettled && suggestsCheck) || (keep && step?.boardReview) ? undefined : step;
   const reason = failure(check);
   const take = cardAdvice(reason);
-  const refusal = keepError && take(keepError);
+  // Keep a prerequisite with its follow-up when the refusal repeats it.
   const instruction = shown && take(shown.sentence);
+  const refusal = keepError && take(keepError);
   const offer = keep ? take(keep.sentence) : undefined;
   const visibleLines = unsettled ? [] : (lines ?? []).map(line => ({ ...line, sentence: take(line.sentence) }));
   const fallback = !keep && (unsettled || keepError) && !shown?.boardReview ? reviewAdvice(shown, keepError) : undefined;
@@ -173,9 +174,7 @@ function Steps({ data, edit }: Props) {
         {!keepError && review && " " + review}
       </Text>}
       {instruction && <Text style={s.small}>{instruction}</Text>}
-      {keepError && <Text style={s.why}>
-        {refusal}{review && " " + review}
-      </Text>}
+      {keepError && (refusal || review) && <Text style={s.why}>{[refusal, review].filter(Boolean).join(" ")}</Text>}
       {keep && <>
         {offer && <Text style={s.small}>{offer}</Text>}
         {keep.messages.map(message => <View key={message.fact_id} style={s.rule}>
@@ -280,7 +279,7 @@ export function CheckCard(props: Props) {
       <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
       <Body {...props} data={data} />
       {blocked && (refusal || review) && <Next>
-        <Text style={s.why}>{refusal}{review && " " + review}</Text>
+        <Text style={s.why}>{[refusal, review].filter(Boolean).join(" ")}</Text>
       </Next>}
       {blocked && <BoardDirection required={!!(keepError || guidance?.destination)}
         advice={[failure(visible), guidance?.reason, guidance?.next, refusal, review]} />}
