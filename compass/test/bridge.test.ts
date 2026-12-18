@@ -1,3 +1,4 @@
+import { project, type Snapshot } from "../client/project";
 import fs from "node:fs/promises";
 import { nodeSignal } from "../server/request";
 import { createHash } from "node:crypto";
@@ -1506,4 +1507,29 @@ it("The reader keeps the board step when optional explanations and sources are m
 it("The reader gets the fallback when the board explanation is blank", async () => {
   read = { status: 200, body: { ...idle.body, explanation: "  " } };
   expect((await call()).panel).toMatchObject({ explanation: undefined });
+});
+
+it.each([false, true])("The reader gets only the selected first refusal until all gates pass (high monitor %s)", async monitor => {
+  const body = { ...idle.body, checked_at: null, revision_read: null,
+    drift_view: { ...claude.drift_view, reading: false, analysis: null, lines: [],
+      pill: monitor ? { source: "monitor", level: "high", so_far: true } : null,
+      estimate: monitor ? { source: "monitor", level: "high" } : null } };
+  for (const sentence of [
+    "Progress checks are unavailable in this build because the required accuracy check has not been recorded. It waits on a later release. Nothing in this panel lifts it.",
+    "Reading availability has not been read, so no reading can be offered. Compass asks again with the next update.",
+  ]) {
+    read = { status: 200, body: { ...body,
+      session: { ...claude.session, reading_eligibility: { ok: false, reason: null, until: null, sentence } },
+      next_step: { kind: "wait", control: null, sentence } } };
+    const snapshot = await call() as Snapshot;
+    expect(project(snapshot, target, "Alpha")).toMatchObject({ session: { blocked: { reason: sentence, next: "" } } });
+    expect(await call("press", await bound())).toEqual({ state: "changed" });
+    expect(posts()).toEqual([]);
+  }
+  // The route clears the expired hold when every gate passes.
+  read = { status: 200, body: { ...body, next_step: { kind: "check-progress", control: null,
+    sentence: "Check progress to read the record against your goal." } } };
+  expect(project(await call() as Snapshot, target, "Alpha")).toMatchObject({ session: { blocked: undefined } });
+  await call("press", await bound());
+  expect(posts()).toHaveLength(1);
 });

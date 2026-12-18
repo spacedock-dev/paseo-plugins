@@ -80,6 +80,14 @@ messages, Compass explains why it still says “Can't tell”. Choose Edit
 goal to name a recorded result, such as a created issue, a merged pull
 request or a file. If the goal is an excerpt, fill in what done looks like.
 
+“Quiet · Helper working” means the session itself is idle while a linked
+helper is active. The next step applies to the parent session.
+
+If Compass cannot run a first check, the panel shows why. You can see a
+short wait alongside the instruction to resume AI use or the local time
+when the daily limit lifts. If the latest check produced no reading,
+the panel shows that summary with any additional detail from Compass.
+
 A cited departure stays visible even when Compass gives no level. The
 panel distinguishes “Too early to tell”, “Can't tell” and “Goal too vague
 to check”. If a check fails after the goal or work changes, the panel

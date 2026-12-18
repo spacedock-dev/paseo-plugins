@@ -15,7 +15,7 @@ export type BadgeBatch = {
 type Follow = {
   provider: string;
   title: string;
-  state?: "Working" | "Quiet" | "Waiting on you" | "Ended";
+  state?: "Working" | "Quiet · Helper working" | "Quiet" | "Waiting on you" | "Ended";
 };
 type BoardAdvice = { destination?: "board" };
 export type Step = NonNullable<Panel["next_step"]> & BoardAdvice & { boardReview?: boolean };

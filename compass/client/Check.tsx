@@ -123,7 +123,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
     <>
       {blocked && <>
         {blocked.reason && <Text style={s.why}>{blocked.reason}</Text>}
-        <Next>{blocked.next}</Next>
+        {!!blocked.next && <Next>{blocked.next}</Next>}
         {!result.estimate && <Text style={s.caption}>Last saved check</Text>}
       </>}
       {result.sourceLine ? <Text style={s.small}>{result.sourceLine}</Text> :
@@ -207,7 +207,7 @@ function Body({ data, edit }: Props) {
   const steps = <Steps data={data} edit={edit} />;
   const guidance = blocked && <>
     {blocked.reason && <Text style={s.why}>{blocked.reason}</Text>}
-    <Next>{blocked.next}</Next>
+    {!!blocked.next && <Next>{blocked.next}</Next>}
   </>;
   if (blocked && check.kind !== "job" && check.kind !== "result" && check.kind !== "stale") return <>
     {guidance}
