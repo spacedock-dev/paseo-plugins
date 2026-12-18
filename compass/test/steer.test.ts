@@ -215,6 +215,61 @@ function answerSave(body: object, status = 200) {
   fake.answer = path => path === "/api/annotate" ? { status, body } : fallback(path);
 }
 
+function expectSetupWithoutCheck() {
+  expect(text()).toContain("Choose a CLI provider on the Compass board");
+  expect(view.root.findAll(n => n.props.accessibilityRole === "button" &&
+    n.props.accessibilityLabel.startsWith("Check progress"))).toHaveLength(0);
+  expect(posts("/api/reading")).toHaveLength(0);
+}
+
+async function loseDestination() {
+  Object.assign(panel.reading_route!, { words_destination: undefined, destination: undefined,
+    disclosure: "Compass cannot name the destination." });
+  await pollPanel();
+  expectSetupWithoutCheck();
+}
+
+it.each(["saved goal", "draft"])("The reader can edit and save a %s after the destination disappears", async kind => {
+  panel = structuredClone(examples[kind === "draft" ? 2 : 1].body);
+  panel.reading_job = null;
+  snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+  await display();
+  await loseDestination();
+  await press("Edit goal");
+  act(() => goalEditor().onChangeText("Keep this goal"));
+  answerSave({ ok: true, persisted: true, outcome: "stored", saved_revision: 2 });
+  await press("Save goal");
+  expect(posts("/api/annotate")).toMatchObject([{ goal: "Keep this goal" }]);
+  panel.session.annotation_goal = "Keep this goal";
+  panel.session.annotation_revision = 2;
+  panel.draft = null;
+  await pollPanel();
+  expectSetupWithoutCheck();
+});
+
+it("The reader can keep a fully reviewed goal after the destination disappears", async () => {
+  panel = structuredClone(examples[12].body);
+  panel.keep_goal = JSON.parse(readFileSync(new URL("./fixtures/keep-goal.json", import.meta.url), "utf8"));
+  panel.drift_view.unsettled_count = panel.keep_goal!.messages.length;
+  snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+  await display();
+  await loseDestination();
+  answerSave({ ok: true, persisted: true, outcome: "stored" });
+  await press("Keep goal");
+  expect(posts("/api/annotate")).toEqual([panel.keep_goal!.request]);
+  await pollPanel();
+  expectSetupWithoutCheck();
+});
+
+it.each(["Copy", "Put in composer"])("The reader can use %s after the destination disappears", async label => {
+  await open();
+  await loseDestination();
+  await press(label);
+  expect(label === "Copy" ? clipboard : composer.insertText).toHaveBeenCalledWith(starter);
+  expect(posts()).toHaveLength(1);
+  expectSetupWithoutCheck();
+});
+
 it.each(["claude", "codex"])("The reader saves the first %s goal with proof only for Claude Code", async harness => {
   const id = harness === "claude" ? examples[1].body.session.resume_id : examples[11].body.session.sid;
   const save = vi.fn(rpc.get("save")!);

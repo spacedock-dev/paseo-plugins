@@ -126,6 +126,17 @@ export const panel = z.object({
 });
 export type Panel = z.infer<typeof panel>;
 
+export function nonblank(value?: string) {
+  return value?.trim() ? value : "";
+}
+
+// A vendor can serve several destinations. Use only the names bound to the press.
+export function routeDestination(route: Panel["reading_route"]) {
+  // Ignore formatting, controls, whitespace and blank glyphs when looking for a name.
+  const visible = /[^\p{Cf}\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]/u;
+  return [route?.words_destination, route?.destination].find(name => name && visible.test(name)) ?? "";
+}
+
 // Technical details and the press must agree even when the board omits the label.
 export function cliProvider(route: Panel["reading_route"]) {
   return route?.label || route?.provider || undefined;

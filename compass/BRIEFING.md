@@ -47,9 +47,9 @@ for either value the board omits or withholds. A count of zero means
 the board found no writes.
 
 Check progress uses AI. Open What is sent to see what Compass shares and
-with whom. If Compass can't name the destination, the panel says “the
-selected AI provider”. If the disclosure is missing or contains only
-whitespace, neither the panel nor a paired app can start a check.
+with whom. If Compass can't name the destination, the panel shows how to
+set up a CLI provider on the Compass board. Neither the panel nor a paired
+app can start a check without a named destination and a nonblank disclosure.
 
 The first check keeps its original notice while it runs, even if you
 change whether future checks read CI results or include tool output.

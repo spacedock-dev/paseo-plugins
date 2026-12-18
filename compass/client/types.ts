@@ -69,6 +69,7 @@ export type Session = {
   route: { cliProvider?: string; destination: string; model: string; disclosure: string };
   reading?: { limit: number; used: number };
   blocked?: Problem;
+  destinationSetup?: Problem;
   unsettled?: boolean;
   runningFor: string;
   startToLastActivity?: string;

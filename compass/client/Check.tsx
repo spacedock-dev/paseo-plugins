@@ -33,7 +33,7 @@ function Headline({ title, level, soFar }: { title: string; level?: Level; soFar
 
 function CheckButton({ again = true, data, edit }: { again?: boolean; data: Reading; edit?: () => void }) {
   const s = useStyles();
-  if (data.session.unsettled) return null;
+  if (data.session.unsettled || data.session.destinationSetup) return null;
   return <>
     {data.session.goal.kind === "draft" && <Text style={s.why}>Checking saves this draft as your goal.</Text>}
     {data.privacyChanged && <Text style={s.why}>Check settings changed. Review What is sent before pressing Check progress again.</Text>}
@@ -152,23 +152,27 @@ function failure(check: Check) {
 
 function Steps({ data, edit }: Props) {
   const s = useStyles();
-  const { step, lines, blocked, check, keep, keepError, goal, unsettled } = data.session;
+  const { step, lines, blocked, check, keep, keepError, goal, unsettled, destinationSetup } = data.session;
   if (blocked) return null;
   // Older boards can suggest a first check without naming a control.
   const suggestsCheck = step?.control === "check-progress" || step?.kind === "check-progress" ||
     (!step?.kind && step?.sentence.startsWith("Check progress"));
-  const shown = (unsettled && suggestsCheck) || (keep && step?.boardReview) ? undefined : step;
+  const shown = destinationSetup || (unsettled && suggestsCheck) || (keep && step?.boardReview) ? undefined : step;
   const reason = failure(check);
   const take = cardAdvice(reason);
   // Keep a prerequisite with its follow-up when the refusal repeats it.
   const instruction = shown && take(shown.sentence);
   const refusal = keepError && take(keepError);
   const offer = keep ? take(keep.sentence) : undefined;
-  const visibleLines = unsettled ? [] : (lines ?? []).map(line => ({ ...line, sentence: take(line.sentence) }));
+  const visibleLines = unsettled || destinationSetup ? [] : (lines ?? []).map(line => ({ ...line, sentence: take(line.sentence) }));
   const fallback = !keep && (unsettled || keepError) && !shown?.boardReview ? reviewAdvice(shown, keepError) : undefined;
   const review = fallback && take(fallback);
-  const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
+  const retry = !destinationSetup && !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
+    {destinationSetup && <>
+      <Text style={s.why}>{destinationSetup.reason}</Text>
+      <Next>{destinationSetup.next}</Next>
+    </>}
     {(unsettled || instruction || keep || refusal || review || step?.control === "goal-editor") && <Next>
       {unsettled && <Text style={s.small}>Settle your message first.
         {!keepError && review && " " + review}
@@ -195,7 +199,7 @@ function Steps({ data, edit }: Props) {
       <Text style={s.label}>{line.clause}</Text>
       {line.sentence && <Text style={s.small}>{line.sentence}</Text>}
     </View>)}
-    <BoardDirection required={!!(shown?.destination || review || keepError || visibleLines.some(line => line.destination))}
+    <BoardDirection required={!!(destinationSetup?.destination || shown?.destination || review || keepError || visibleLines.some(line => line.destination))}
       advice={[reason, instruction, refusal, offer, review, ...visibleLines.map(line => line.sentence)]} />
   </>;
 }

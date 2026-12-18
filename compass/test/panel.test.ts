@@ -1053,7 +1053,8 @@ it("The reader gets no spend control without a Claude model or eligibility and n
   expect(text()).not.toContain("Settle the direction");
 });
 
-const missingNames = ["", undefined, " \t\n "];
+const missingNames = ["", undefined, " \t\n ", "\u200b", "\u2060", "\u200c", "\u200d", "\u200c\u200d", "\u00ad",
+  " \u0085\u202e ", "\u2800", "\u3164"];
 
 it.each(missingNames)("The reader sees the route destination when the words destination is %j", words_destination => {
   render();
@@ -1061,6 +1062,7 @@ it.each(missingNames)("The reader sees the route destination when the words dest
   p.reading_route = { ...p.reading_route!, words_destination, destination: "Amazon Bedrock", vendor: "Anthropic" };
   emit(p);
   expect(text()).toContain("A progress check sends your goal and session activity to Amazon Bedrock.");
+  expect(button("Check progress again").disabled).toBe(false);
 });
 
 it.each(missingNames)("The reader sees the matching running disclosure when the words destination is %j", words_destination => {
@@ -1081,16 +1083,31 @@ it("The reader sees the running disclosure when the words destination matches an
   expect(text()).toContain(p.reading_route!.disclosure);
 });
 
-it.each(missingNames)("The reader sees no vendor named as the destination when both names are %j", async name => {
+it.each(missingNames)("The reader gets setup instead of another check when both destination names are %j", async name => {
   render();
   const p = ready();
   const disclosure = "Compass cannot name where your settings send your goal and messages.";
   p.reading_route = { ...p.reading_route!, words_destination: name, destination: name, vendor: "Anthropic", disclosure };
   emit(p);
-  expect(text()).toContain("A progress check sends your goal and session activity to the selected AI provider.");
+  expect(text()).toContain("Compass can't start a check because it can't name the destination for your goal and messages.");
+  expect(text()).toContain("Choose a CLI provider on the Compass board or follow the board's setup instructions.");
+  plainBoardHelp(direction);
+  expect(text()).not.toMatch(/Check progress|Uses AI|A progress check sends/);
+  expect(view.root.findByType(LivePanel).props.data.actions.check).toBeUndefined();
   await press("What is sent");
   expect(text()).toContain(disclosure);
   expect(text()).not.toContain("activity to Anthropic");
+});
+
+it("The reader gets setup before checking a draft when the disclosure names no destination", () => {
+  focus = "b";
+  render();
+  const p = sample(2);
+  p.reading_route = { ...p.reading_route!, words_destination: undefined, destination: undefined,
+    disclosure: "Compass cannot name the destination." };
+  emit(p);
+  expect(text()).toContain("Choose a CLI provider on the Compass board");
+  expect(text()).not.toMatch(/Check progress|Checking saves this draft|Uses AI/);
 });
 
 it.each(missingNames)("The reader sees the running check's own destination when only the vendor matches and both names are %j", name => {
@@ -1937,6 +1954,16 @@ it("The reader can retry a saved Can't tell beside Edit without changing the goa
   await press("Check progress again");
   expect(invoke).toHaveBeenCalledWith("press", { ...target, binding, revision: 1 });
   expect(text()).toContain("Cancel");
+});
+
+it("The reader can still edit a goal when destination setup replaces the retry beside Edit", () => {
+  render();
+  const p = uncertain();
+  p.reading_route = { ...p.reading_route!, words_destination: "", destination: "" };
+  emit(p);
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(text()).toContain("Choose a CLI provider on the Compass board");
+  expect(text()).not.toMatch(/Check progress|Uses AI/);
 });
 
 it("The reader cannot retry a draft, pause, ineligible check or unsettled direction beside Edit", () => {
