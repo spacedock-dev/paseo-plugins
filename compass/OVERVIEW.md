@@ -65,10 +65,11 @@ activity is your messages, on Claude Code the agent's messages, and commands wit
 their results, some output and the paths of files the agent wrote. By default the
 destination is Anthropic through your Claude Code CLI and its sign-in, or OpenAI
 through your Codex CLI and its sign-in. Your Claude Code settings can send it to
-Amazon Bedrock, Google Vertex AI or a host you configured instead. When Compass
-cannot name where your settings send it, What is sent says so, and a check still
-sends your goal and messages but no tool output, though on Claude Code the agent's
-messages may quote it. The Claude Code CLI also sends its working directory and
+Amazon Bedrock, Google Vertex AI or a host you configured instead. If Compass
+cannot name the destination, the check won't start. Choose a CLI provider on the
+Compass board or follow the board's setup instructions.
+
+The Claude Code CLI also sends its working directory and
 device details and, under a Claude account sign-in, your email address and account
 ID. A check spends your capacity and counts toward Compass's daily limit. Compass
 gives that model no tools through Claude Code and a read-only sandbox through Codex.

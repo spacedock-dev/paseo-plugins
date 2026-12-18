@@ -971,6 +971,24 @@ it.each(["", undefined, "   ", " \t\n "])("The reader cannot start a check with 
   expect(result).toEqual({ state: "unavailable" });
 });
 
+it.each([undefined, "", " \t\n "])("The reader cannot start a check with a disclosure alone when both destination names are %j", async name => {
+  const route = { ...claude.reading_route, words_destination: name, destination: name,
+    disclosure: "Compass cannot name where your settings send your goal and messages." };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  const result = await call("press", await bound());
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
+it.each(["words_destination", "destination"])("The reader can start one check when only %s names the recipient", async field => {
+  const route = { ...claude.reading_route, words_destination: " ", destination: " ", [field]: "Anthropic" };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  const snapshot = await call() as Snapshot;
+  expect(project(snapshot, target, "Alpha")).toMatchObject({ session: { blocked: undefined, route: { destination: "Anthropic" } } });
+  expect((await call("press", { ...target, binding: snapshot.binding, revision: 1 })).state).toBe("running");
+  expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
+});
+
 it("The reader cannot spend without a goal, a known provider and a Claude model", async () => {
   for (const change of [{ provider: "other" }, { model: null }]) {
     read = { status: 200, body: { ...claude, reading_route: { ...claude.reading_route, ...change } } };

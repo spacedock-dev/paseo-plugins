@@ -126,6 +126,15 @@ export const panel = z.object({
 });
 export type Panel = z.infer<typeof panel>;
 
+export function nonblank(value?: string) {
+  return value?.trim() ? value : "";
+}
+
+// A vendor can serve several destinations. Use only the names bound to the press.
+export function routeDestination(route: Panel["reading_route"]) {
+  return nonblank(route?.words_destination) || nonblank(route?.destination);
+}
+
 // Technical details and the press must agree even when the board omits the label.
 export function cliProvider(route: Panel["reading_route"]) {
   return route?.label || route?.provider || undefined;

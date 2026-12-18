@@ -1,4 +1,7 @@
-import { cliProvider, earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import {
+  cliProvider, earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, nonblank,
+  retryBlocked, routeDestination, staleReason, type PanelEvent, type Panel,
+} from "../shared/compass";
 import { boardStep, eligibilityStep, policyProblem, problem, time } from "./problems";
 import { departureSentence } from "./departureSentence";
 import { reasonText } from "./reasons";
@@ -84,15 +87,6 @@ function departures({ drift_view: drift, citations }: Panel) {
 }
 
 type Job = NonNullable<Panel["reading_job"]>;
-
-function nonblank(value?: string) {
-  return value?.trim() ? value : "";
-}
-
-// A vendor can serve several destinations. Use only the names bound to the press.
-function routeDestination(route: Panel["reading_route"]) {
-  return nonblank(route?.words_destination) || nonblank(route?.destination);
-}
 
 export function jobNotice(job: Job, route: Panel["reading_route"]) {
   if (!job.notice) return;
@@ -265,6 +259,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   }
   const check = answer(snapshot);
   const disclosure = nonblank(route?.disclosure);
+  const destination = routeDestination(route);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
   const step = p.next_step && check.kind !== "job" && !(superseded && !d.stale) ? boardStep(p.next_step) : undefined;
   // A first check can be refused alongside an independent monitor level.
@@ -290,6 +285,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   const blocked = guidance ?? (
     !s.annotation_goal && !p.draft ? undefined :
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
+    !destination ? problem("destination") :
     eligibility?.ok === false ? { reason: specific || "Compass can't check yet.",
       ...(wait && eligibility.reason === null && held === wait ? { next: "" } : eligibilityAdvice(eligibility.reason)) } : undefined);
   if (blocked && check.kind === "unchecked" && step &&
@@ -311,8 +307,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
         !(check.kind === "stale" && (check.stale !== "work" || check.reason)) ?
         [{ clause: line.clause || "Goal", sentence: next.sentence, destination: boardStep(next).destination }] : [];
     }),
-    route: { model: route?.model || "Unavailable", cliProvider: cliProvider(route),
-      destination: routeDestination(route), disclosure },
+    route: { model: route?.model || "Unavailable", cliProvider: cliProvider(route), destination, disclosure },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,
     startToLastActivity: p.running_for_seconds == null && !ended && p.start_to_last_activity_seconds != null

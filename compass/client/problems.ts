@@ -21,6 +21,8 @@ const problems = new Map<string, [string, string, "board"?]>([
   ["store-unavailable", ["Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."]],
   ["run-disabled", ["Checks are turned off for this run.", "Restart Compass with checks enabled."]],
   ["route", ["No check model is available.", "Check the model and sign-in on the Compass board.", "board"]],
+  ["destination", ["Compass can't start a check because it can't name the destination for your goal and messages.",
+    "Choose a CLI provider on the Compass board or follow the board's setup instructions.", "board"]],
 ]);
 
 export function problem(state: string): Problem {
