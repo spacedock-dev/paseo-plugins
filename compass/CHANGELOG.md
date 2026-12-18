@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.4](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.3...compass-v0.1.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* **compass:** bind the press to the shown provider, refuse a stale Steer back, and show board advice once with its location ([#99](https://github.com/spacedock-dev/paseo-plugins/issues/99)) ([a467c5e](https://github.com/spacedock-dev/paseo-plugins/commit/a467c5e1119f3f635ad31831a9cdd1ca17ad5018))
+* **compass:** don't start a check when Compass can't name the destination ([#101](https://github.com/spacedock-dev/paseo-plugins/issues/101)) ([b507013](https://github.com/spacedock-dev/paseo-plugins/commit/b5070130ad53d73bd8cbf63388db16615b5e004c))
+* **compass:** keep the panel's refusal reasons and show helper activity in the header ([#100](https://github.com/spacedock-dev/paseo-plugins/issues/100)) ([da94091](https://github.com/spacedock-dev/paseo-plugins/commit/da94091072c9cbf80f9765ef1f46512251453b60))
+* **compass:** send the reader's consent token with progress checks ([#96](https://github.com/spacedock-dev/paseo-plugins/issues/96)) ([c57ff59](https://github.com/spacedock-dev/paseo-plugins/commit/c57ff595813ccc4353d8acf02546a8dc280152fb))
+
 ## [0.1.3](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.2...compass-v0.1.3) (2026-12-17)
 
 
