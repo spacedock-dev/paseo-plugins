@@ -132,7 +132,9 @@ export function nonblank(value?: string) {
 
 // A vendor can serve several destinations. Use only the names bound to the press.
 export function routeDestination(route: Panel["reading_route"]) {
-  return nonblank(route?.words_destination) || nonblank(route?.destination);
+  // Ignore formatting, controls, whitespace and blank glyphs when looking for a name.
+  const visible = /[^\p{Cf}\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]/u;
+  return [route?.words_destination, route?.destination].find(name => name && visible.test(name)) ?? "";
 }
 
 // Technical details and the press must agree even when the board omits the label.

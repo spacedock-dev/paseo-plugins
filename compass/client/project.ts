@@ -285,7 +285,6 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   const blocked = guidance ?? (
     !s.annotation_goal && !p.draft ? undefined :
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
-    !destination ? problem("destination") :
     eligibility?.ok === false ? { reason: specific || "Compass can't check yet.",
       ...(wait && eligibility.reason === null && held === wait ? { next: "" } : eligibilityAdvice(eligibility.reason)) } : undefined);
   if (blocked && check.kind === "unchecked" && step &&
@@ -300,6 +299,8 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   return { ...follow, session: {
     sid: s.sid, resumeId: s.resume_id ?? undefined, agentId: target.agentId, workspace: target.workspaceId,
     board: { port }, goal: goal(p), check, blocked, unsettled: hasOpenMessages(d), step,
+    // An unnamed recipient prevents a new check, not goal edits, review or Steer back.
+    destinationSetup: !blocked && !destination && (s.annotation_goal || p.draft) ? problem("destination") : undefined,
     keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];

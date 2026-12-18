@@ -971,7 +971,8 @@ it.each(["", undefined, "   ", " \t\n "])("The reader cannot start a check with 
   expect(result).toEqual({ state: "unavailable" });
 });
 
-it.each([undefined, "", " \t\n "])("The reader cannot start a check with a disclosure alone when both destination names are %j", async name => {
+it.each([undefined, "", " \t\n ", "\u200b", "\u2060", "\u200c", "\u200d", "\u200c\u200d", "\u00ad", " \u0085\u202e ",
+  "\u2800", "\u3164"])("The reader cannot start a check with a disclosure alone when both destination names are %j", async name => {
   const route = { ...claude.reading_route, words_destination: name, destination: name,
     disclosure: "Compass cannot name where your settings send your goal and messages." };
   read = { status: 200, body: { ...idle.body, reading_route: route } };
@@ -980,8 +981,27 @@ it.each([undefined, "", " \t\n "])("The reader cannot start a check with a discl
   expect(result).toEqual({ state: "unavailable" });
 });
 
+it("The reader cannot adopt a Codex draft to start a check without a destination", async () => {
+  agents = [agent("codex", codex.session.sid)];
+  const route = { ...codex.reading_route, words_destination: undefined, destination: undefined,
+    disclosure: "Compass cannot name the destination." };
+  read = { status: 200, body: { ...codex, reading_route: route } };
+  const result = await call("press", { ...await bound(), revision: 0, adopt: true });
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
+it("The reader cannot check a saved goal through an unnamed fallback route", async () => {
+  const route = { ...claude.reading_route, words_destination: "", destination: "", fallback: true,
+    disclosure: "Compass cannot name the destination." };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  const result = await call("press", await bound());
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
 it.each(["words_destination", "destination"])("The reader can start one check when only %s names the recipient", async field => {
-  const route = { ...claude.reading_route, words_destination: " ", destination: " ", [field]: "Anthropic" };
+  const route = { ...claude.reading_route, words_destination: "\u200b", destination: " ", [field]: "Anthropic" };
   read = { status: 200, body: { ...idle.body, reading_route: route } };
   const snapshot = await call() as Snapshot;
   expect(project(snapshot, target, "Alpha")).toMatchObject({ session: { blocked: undefined, route: { destination: "Anthropic" } } });

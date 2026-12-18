@@ -323,7 +323,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
               setEdit({ ...edit, error: result.reason });
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
-        check: pending || active || blocked || session.unsettled ? undefined : () => once({ ...issued, press: true },
+        check: pending || active || blocked || session.destinationSetup || session.unsettled ? undefined : () => once({ ...issued, press: true },
           () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
         cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
           () => cancel({ ...bound, job: active.id }), (result, attempt) => {
