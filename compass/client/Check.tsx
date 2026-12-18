@@ -1,7 +1,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Text, View } from "react-native";
 import type { Check, Departure, Level, Reading, Result } from "./types";
-import { reviewAdvice } from "./problems";
+import { cardAdvice, reviewAdvice } from "./problems";
 import { BoardDirection, Button, Next, useStyles } from "./ui";
 
 const levels = {
@@ -122,7 +122,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   return (
     <>
       {blocked && <>
-        <Text style={s.why}>{blocked.reason}</Text>
+        {blocked.reason && <Text style={s.why}>{blocked.reason}</Text>}
         <Next>{blocked.next}</Next>
         {!result.estimate && <Text style={s.caption}>Last saved check</Text>}
       </>}
@@ -146,8 +146,8 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   );
 }
 
-function cardAdvice(check: Check, advice: (string | undefined)[]) {
-  return check.kind === "stopped" || check.kind === "stale" ? [...advice, check.reason] : advice;
+function failure(check: Check) {
+  return check.kind === "stopped" || check.kind === "stale" ? check.reason : undefined;
 }
 
 function Steps({ data, edit }: Props) {
@@ -158,20 +158,26 @@ function Steps({ data, edit }: Props) {
   const suggestsCheck = step?.control === "check-progress" || step?.kind === "check-progress" ||
     (!step?.kind && step?.sentence.startsWith("Check progress"));
   const shown = (unsettled && suggestsCheck) || (keep && step?.boardReview) ? undefined : step;
-  const visibleLines = unsettled ? [] : lines ?? [];
-  const review = !keep && (unsettled || keepError) && !shown?.boardReview ? reviewAdvice(shown, keepError) : undefined;
+  const reason = failure(check);
+  const take = cardAdvice(reason);
+  const refusal = keepError && take(keepError);
+  const instruction = shown && take(shown.sentence);
+  const offer = keep ? take(keep.sentence) : undefined;
+  const visibleLines = unsettled ? [] : (lines ?? []).map(line => ({ ...line, sentence: take(line.sentence) }));
+  const fallback = !keep && (unsettled || keepError) && !shown?.boardReview ? reviewAdvice(shown, keepError) : undefined;
+  const review = fallback && take(fallback);
   const retry = !keep && check.kind === "result" && check.answer === "absence" && check.retryBesideEdit;
   return <>
-    {(unsettled || step || keep || keepError) && <Next>
+    {(unsettled || instruction || keep || refusal || review || step?.control === "goal-editor") && <Next>
       {unsettled && <Text style={s.small}>Settle your message first.
         {!keepError && review && " " + review}
       </Text>}
-      {shown && !keepError?.includes(shown.sentence) && <Text style={s.small}>{shown.sentence}</Text>}
+      {instruction && <Text style={s.small}>{instruction}</Text>}
       {keepError && <Text style={s.why}>
-        {keepError}{review && " " + review}
+        {refusal}{review && " " + review}
       </Text>}
       {keep && <>
-        <Text style={s.small}>{keep.sentence}</Text>
+        {offer && <Text style={s.small}>{offer}</Text>}
         {keep.messages.map(message => <View key={message.fact_id} style={s.rule}>
           <Text style={s.label}>You said</Text>
           <Text style={s.body}>{message.text}</Text>
@@ -188,24 +194,25 @@ function Steps({ data, edit }: Props) {
     </Next>}
     {visibleLines.map((line, index) => <View key={index} style={s.rule}>
       <Text style={s.label}>{line.clause}</Text>
-      <Text style={s.small}>{line.sentence}</Text>
+      {line.sentence && <Text style={s.small}>{line.sentence}</Text>}
     </View>)}
-    {(shown?.destination || review || keepError || visibleLines.some(line => line.destination)) &&
-      <BoardDirection advice={cardAdvice(check, [shown?.sentence, keepError, ...visibleLines.map(line => line.sentence)])} />}
+    <BoardDirection required={!!(shown?.destination || review || keepError || visibleLines.some(line => line.destination))}
+      advice={[reason, instruction, refusal, offer, review, ...visibleLines.map(line => line.sentence)]} />
   </>;
 }
 
 function Body({ data, edit }: Props) {
   const s = useStyles();
   const { check, blocked } = data.session;
+  const reason = failure(check);
   const steps = <Steps data={data} edit={edit} />;
   const guidance = blocked && <>
-    <Text style={s.why}>{blocked.reason}</Text>
+    {blocked.reason && <Text style={s.why}>{blocked.reason}</Text>}
     <Next>{blocked.next}</Next>
   </>;
   if (blocked && check.kind !== "job" && check.kind !== "result" && check.kind !== "stale") return <>
     {guidance}
-    {check.kind === "stopped" && <Text style={s.why}>{check.reason}</Text>}
+    {reason && <Text style={s.why}>{reason}</Text>}
   </>;
   switch (check.kind) {
     case "job":
@@ -219,7 +226,7 @@ function Body({ data, edit }: Props) {
       </>;
     case "stopped":
       return <>
-        <Text style={s.why}>{check.reason}</Text>
+        <Text style={s.why}>{reason}</Text>
         {steps}
         {check.action === "retry" ?
           (!data.session.step || data.session.step.control === "check-progress") && <CheckButton data={data} /> :
@@ -239,7 +246,7 @@ function Body({ data, edit }: Props) {
         {check.earlierLevel && <Text style={s.why}>{check.earlierLevel}</Text>}
         <Text style={s.why}>{check.stale === "withdrawn" ?
           "This check was withdrawn." : "This check describes earlier work or an earlier goal."}</Text>
-        {check.reason && <Text style={s.why}>{check.reason}</Text>}
+        {reason && <Text style={s.why}>{reason}</Text>}
         {!check.earlierLevel && <Text style={s.caption}>{checkTime(check.checkedAgo)}</Text>}
         {!!check.departures?.length && <>
           <Text style={s.caption}>From the earlier check</Text>
@@ -258,16 +265,25 @@ function Body({ data, edit }: Props) {
 export function CheckCard(props: Props) {
   const s = useStyles();
   const { blocked, keepError, step, check } = props.data.session;
-  const review = blocked && keepError ? reviewAdvice(step, keepError) : undefined;
+  // Keep the labeled next step when a prior failure repeats the policy advice.
+  const policy = check.kind !== "job" ? blocked : undefined;
+  const take = cardAdvice(policy?.next);
+  const guidance = policy && { ...policy, reason: take(policy.reason) };
+  const visible = guidance && (check.kind === "stopped" || check.kind === "stale")
+    ? { ...check, reason: take(check.reason ?? "") } : check;
+  const data = guidance ? { ...props.data, session: { ...props.data.session, blocked: guidance, check: visible } } : props.data;
+  const refusal = blocked && keepError && take(keepError);
+  const fallback = blocked && keepError ? reviewAdvice(step, keepError) : undefined;
+  const review = fallback && take(fallback);
   return (
     <View style={s.card}>
       <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
-      <Body {...props} />
-      {blocked && keepError && <Next>
-        <Text style={s.why}>{keepError}{review && " " + review}</Text>
+      <Body {...props} data={data} />
+      {blocked && (refusal || review) && <Next>
+        <Text style={s.why}>{refusal}{review && " " + review}</Text>
       </Next>}
-      {blocked && (keepError || (check.kind !== "job" && blocked.destination)) &&
-        <BoardDirection advice={cardAdvice(check, [blocked.reason, blocked.next, keepError, review])} />}
+      {blocked && <BoardDirection required={!!(keepError || guidance?.destination)}
+        advice={[failure(visible), guidance?.reason, guidance?.next, refusal, review]} />}
     </View>
   );
 }

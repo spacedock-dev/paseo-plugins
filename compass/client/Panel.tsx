@@ -36,7 +36,7 @@ function GoalCard({ data, edit }: { data: Reading; edit?: () => void }) {
         {!(empty && blocked) && <>
           {empty && data.session.step && <>
             <Next>{data.session.step.sentence}</Next>
-            {data.session.step.destination && <BoardDirection advice={[data.session.step.sentence]} />}
+            {data.session.step.destination && <BoardDirection required advice={[data.session.step.sentence]} />}
           </>}
           <View style={s.actions}>
             {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> :
@@ -98,7 +98,10 @@ function SessionBody({ data }: { data: Reading }) {
           style={{ ...s.body, minHeight: 130, textAlignVertical: "top", backgroundColor: s.c.surface0,
             borderWidth: 1, borderColor: s.c.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10 }} />
         {check.kind === "job" && <Text style={s.why}>A check is running. You can edit again when it finishes.</Text>}
-        {data.edit?.error && <Text style={s.why}>{data.edit.error}</Text>}
+        {data.edit?.error && <>
+          <Text style={s.why}>{data.edit.error}</Text>
+          <BoardDirection advice={[data.edit.error]} />
+        </>}
         {conflict ? <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View> :
           <View style={[s.actions, { justifyContent: "flex-end", gap: 8 }]}>
             <Button kind="ghost" label="Cancel" onPress={data.edit?.pending ? undefined : data.actions?.discard ?? (() => setDraft(undefined))} />

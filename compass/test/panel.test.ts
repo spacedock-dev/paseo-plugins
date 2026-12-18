@@ -3535,3 +3535,154 @@ describe("board departure sentence", () => {
     expect(text()).toContain("Compass found a departure.");
   });
 });
+
+const boardEdit = "Edit or keep the goal on the Compass board.";
+const recovery = "Check the session on the Compass board.";
+
+it("The reader sees both saved labels, one shared instruction and the level note", () => {
+  render();
+  const p = ready();
+  const instruction = "Edit your goal to name a recorded result, such as a created issue.";
+  const note = "Compass needs recorded evidence of the outcome before it gives a level.";
+  p.next_step = { kind: "add-line", control: "add-line", sentence: instruction + " " + note };
+  p.drift_view.lines = ["Invoices", "Receipts", "Totals"].map((clause, i) => {
+    const key = "line_" + (i + 1);
+    p.line_steps[key] = { control: null, sentence: i === 2 ? "Verify the sum." : instruction };
+    return { key, clause, state: "cant-tell" };
+  });
+  emit(p);
+  for (const words of [instruction, note, "Invoices", "Receipts", "Totals", "Verify the sum.", direction]) {
+    expect(text().split(words)).toHaveLength(2);
+  }
+});
+
+it("The reader gets one location across two different instructions", () => {
+  render();
+  const p = ready();
+  p.next_step = { control: "prompt-size", sentence: "Raise the limit. " + direction };
+  p.drift_view.lines = [{ key: "goal", state: "cant-tell" }];
+  p.line_steps.goal = { control: null, sentence: direction + " Use Show more." };
+  emit(p);
+  for (const words of ["Raise the limit.", "Use Show more.", direction]) expect(text().split(words)).toHaveLength(2);
+});
+
+it("The reader sees the shared part of a Keep refusal once even during a pause", async () => {
+  render();
+  const p = reviewPanel();
+  p.next_step!.sentence = "The list changed. " + boardEdit + " " + direction;
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: boardEdit + " " + direction });
+  await press("Keep goal");
+  for (const paused of [false, true]) {
+    if (paused) emit({ ...p, reading_reason: "model-calls-paused" });
+    for (const words of ["The list changed.", boardEdit, direction]) expect(text().split(words)).toHaveLength(2);
+  }
+});
+
+it.each(["settled", "Keep"])("The reader gets one location for a typed board edit with %s and none for local Edit", state => {
+  render();
+  const p = state === "Keep" ? reviewPanel() : ready();
+  p.next_step = { kind: "edit-goal", control: "goal-editor", sentence: boardEdit };
+  emit(p);
+  if (state === "Keep") expect(text()).toContain("Keep goal");
+  expect(text().split(boardEdit)).toHaveLength(2);
+  plainBoardHelp(direction);
+  p.next_step.sentence = "Edit your goal.";
+  emit(p);
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader keeps identical messages that sound like board instructions", () => {
+  render();
+  const p = reviewPanel();
+  for (const message of p.keep_goal!.messages) message.text = boardEdit;
+  emit(p);
+  expect(text().split(boardEdit)).toHaveLength(p.keep_goal!.messages.length + 1);
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader learns where to recover from a failed check without a step", () => {
+  render();
+  const p = ready();
+  p.next_step = null;
+  p.session.annotation_reading_withheld = recovery;
+  emit(p, "failed");
+  plainBoardHelp(direction);
+});
+
+it("The reader learns where to recover after a refused save", async () => {
+  render();
+  emit(ready());
+  await press("Edit goal");
+  act(() => view.root.findByProps({ multiline: true }).props.onChangeText("Revised"));
+  invoke.mockResolvedValueOnce({ state: "save-refused", reason: recovery });
+  await press("Save goal");
+  expect(text()).toContain(recovery);
+  plainBoardHelp(direction);
+});
+
+it("The reader learns where to recover from unreadable setup", () => {
+  render();
+  emit({ ...ready(), annotate_unreadable: recovery });
+  plainBoardHelp(direction);
+});
+
+it("The reader keeps the labeled pause instruction when the failure repeats it", () => {
+  render();
+  const p = sample(14);
+  const pause = "Resume AI use on the Compass board.";
+  p.session.annotation_reading_withheld = "Check failed. " + pause + " " + direction;
+  p.next_step = { control: "resume-ai", sentence: pause + " " + direction };
+  emit(p, "failed");
+  expect(text()).toContain("Next step " + pause);
+  for (const words of ["Check failed.", pause, direction]) expect(text().split(words)).toHaveLength(2);
+});
+
+it("The reader keeps a line label even when the entire step is shared", () => {
+  render();
+  const p = ready();
+  p.next_step = { control: null, sentence: recovery };
+  p.drift_view.lines = [{ key: "line_1", clause: "Invoice total", state: "cant-tell" }];
+  p.line_steps.line_1 = p.next_step;
+  emit(p);
+  for (const words of ["Invoice total", recovery, direction]) expect(text().split(words)).toHaveLength(2);
+});
+
+it("The reader sees one location across setup advice and its recovery step", () => {
+  const problem = { reason: "Access changed. " + direction, next: recovery + " " + direction };
+  const data = { title: "Alpha", provider: "claude", problem };
+  const theme = { colors: {} } as PluginWorkspacePanelProps["theme"];
+  act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
+  for (const words of ["Access changed.", recovery, direction]) expect(text().split(words)).toHaveLength(2);
+});
+
+it("The reader gets one location when eligibility and the next step both give it", () => {
+  render();
+  const p = ready();
+  p.session.reading_eligibility = { ok: false, reason: null, sentence: "Session changed. " + recovery, until: null };
+  emit(p);
+  for (const words of ["Session changed.", "Next step " + recovery, recovery, direction]) expect(text().split(words)).toHaveLength(2);
+});
+
+it("The reader gets the location for a typed board edit before saving a first goal", () => {
+  render();
+  emit({ ...sample(2), draft: null, next_step: { kind: "edit-goal", control: "goal-editor", sentence: boardEdit } });
+  plainBoardHelp(direction);
+});
+
+it("The reader gets one location when the setup instruction starts with the board", () => {
+  render();
+  emit({ ...ready(), annotate_unreadable: "On the Compass board, check access." });
+  plainBoardHelp(direction);
+});
+
+it("The reader sees no empty next step when the failure already gives the instruction", () => {
+  render();
+  const p = ready();
+  p.next_step = { control: null, sentence: recovery };
+  p.session.annotation_reading_withheld = recovery;
+  emit(p, "failed");
+  expect(text()).not.toContain("Next step");
+  expect(text().split(recovery)).toHaveLength(2);
+  plainBoardHelp(direction);
+});

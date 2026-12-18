@@ -273,7 +273,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
-      return next && next.sentence !== step?.sentence && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
+      return next && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
         !(check.kind === "stale" && (check.stale !== "work" || check.reason)) ?
         [{ clause: line.clause || "Goal", sentence: next.sentence, destination: boardStep(next).destination }] : [];
     }),
