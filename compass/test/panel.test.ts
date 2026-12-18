@@ -2961,8 +2961,12 @@ it("The reader keeps the board’s blocker when the analysis has a level", () =>
   }
 });
 
-it.each([["later-direction"], ["outcome-not-reached", "later-direction"], ["later-direction", "outcome-not-reached"]])(
-  "The reader sees the unsettled direction even with %s", (...reasons) => {
+it.each([
+  { order: "later direction alone", reasons: ["later-direction"] },
+  { order: "timing first", reasons: ["outcome-not-reached", "later-direction"] },
+  { order: "later direction before timing", reasons: ["later-direction", "outcome-not-reached"] },
+])(
+  "The reader sees the unsettled direction even with $order", ({ reasons }) => {
     render();
     const p = sample(12);
     p.drift_view.analysis!.reasons = reasons;
@@ -3875,19 +3879,23 @@ it.each([false, true])("The reader sees the store refusal (corrected route %s)",
   expect(text()).not.toMatch(/daily checks left|saved settings|Check progress|Uses AI/);
 });
 
-it.each([false, true])("The reader sees both pause and settling guidance (corrected route %s)", corrected => {
-  render();
-  const p = livePanel();
-  const wait = "Ready in a few seconds.";
-  const resume = "Resume AI use on the Compass board.";
-  p.reading_reason = "model-calls-paused";
-  p.session.reading_eligibility = { ok: false, reason: "settling", until: 1001, sentence: wait };
-  p.next_step = corrected ? { kind: "resume-ai", control: null, sentence: resume } :
-    { kind: "wait", control: null, sentence: wait };
-  emit(panelSchema.parse(p));
-  for (const words of [wait, resume]) expect(text().split(words)).toHaveLength(2);
-  expect(text()).not.toMatch(/Check progress|Uses AI/);
-});
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+  "The reader sees both pause and settling guidance (corrected route %s, high monitor %s)", (corrected, high) => {
+    render();
+    const p = livePanel();
+    if (high) p.drift_view.pill = { source: "monitor", level: "high" };
+    const wait = "Ready in a few seconds.";
+    const resume = "Resume AI use on the Compass board.";
+    p.reading_reason = "model-calls-paused";
+    const held = "Still settling.";
+    p.session.reading_eligibility = { ok: false, reason: "settling", until: 1001, sentence: held };
+    p.next_step = corrected ? { kind: "resume-ai", control: null, sentence: resume } :
+      { kind: "wait", control: null, sentence: wait };
+    emit(panelSchema.parse(p));
+    expect(text()).not.toContain(corrected ? wait : held);
+    for (const words of [corrected ? held : wait, resume]) expect(text().split(words)).toHaveLength(2);
+    expect(text()).not.toMatch(/Check progress|Uses AI/);
+  });
 
 it("The reader can distinguish a quiet parent waiting on a helper from a working session", () => {
   render();
@@ -3903,6 +3911,10 @@ it("The reader can distinguish a quiet parent waiting on a helper from a working
   expect(textRows()).toContain("Quiet · Helper working");
   expect(text()).toContain(resume);
   expect(text()).not.toContain(wait);
+  p.session.state = "idle";
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain("Quiet");
+  p.session.state = "working";
   p.session.state_detail = null;
   p.next_step = { kind: "wait", control: "check-progress", sentence: wait };
   emit(panelSchema.parse(p));
@@ -3953,6 +3965,10 @@ it("The reader sees generic evidence only for the published excerpt Edit step un
   expect(text()).toContain("A later direction of yours is unsettled.");
   expect(text()).not.toContain(evidence);
   p.drift_view.analysis.reasons = [];
+  delete p.next_step.kind;
+  emit(panelSchema.parse(p));
+  expect(text()).not.toContain(evidence);
+  p.next_step.kind = "edit-goal";
   p.next_step.sentence = "Edit the goal to clarify the result.";
   emit(panelSchema.parse(p));
   expect(text()).not.toContain(evidence);
@@ -3974,4 +3990,156 @@ it("The reader sees the selected wait alongside the local daily limit time", () 
   emit(panelSchema.parse(p));
   expect(text()).toContain("Daily check limit reached. Next step You can check progress again at 08:05 tomorrow.");
   expect(text()).not.toContain("You reached the daily limit");
+});
+
+it("The reader sees one complete withheld row for a combined, missing or stale detail", () => {
+  render();
+  const p = sample(14);
+  p.reading_reason = null;
+  p.next_step = null;
+  const summary = "The latest progress check did not produce a reading.";
+  const detail = "The check timed out.";
+  delete p.session.annotation_reading_withheld;
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain(summary);
+  p.session.annotation_reading_withheld = detail;
+  p.drift_view.stale = { kind: "work", before: null };
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain(detail);
+  expect(text()).not.toContain(summary);
+  p.drift_view.stale = null;
+  p.session.annotation_reading_withheld = summary + " " + detail;
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain(p.session.annotation_reading_withheld);
+  expect(text().split(summary)).toHaveLength(2);
+});
+
+const restoreStore = "Restore access to the Compass store before checking progress.";
+const selectedWait = "Ready in a few seconds.";
+const noEvents = "This agent sends no events, so Check progress opens only while it runs.";
+
+it.each([false, true])("The reader sees the CLI requirement before any pause advice (high monitor %s)", high => {
+  render();
+  const p = livePanel();
+  if (high) p.drift_view.pill = { source: "monitor", level: "high" };
+  const sentence = "Nothing in this panel changes it: a progress check needs the Claude Code or Codex CLI working on this machine.";
+  p.reading_route!.provider = null;
+  p.reading_route!.model = null;
+  p.next_step = { control: null, sentence };
+  p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence };
+  for (const policy of ["model-calls-paused", null]) {
+    p.reading_reason = policy;
+    emit(panelSchema.parse(p));
+    expect(textRows()).toContain(sentence);
+    expect(text()).not.toMatch(/paused|Resume AI|Compass board|Next step|Uses AI|Check progress/);
+  }
+  p.reading_reason = "model-calls-paused";
+  p.session.reading_eligibility = { ok: false, reason: "settling", until: 1001, sentence: selectedWait };
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain(sentence);
+  expect(text()).not.toMatch(/Resume AI|Compass board/);
+  p.next_step = null;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Resume AI use on the Compass board.");
+});
+
+it.each([
+  ["store-unavailable", selectedWait, restoreStore],
+  ["store-unavailable", noEvents, restoreStore],
+  ["daily-cap", selectedWait, "You reached the daily limit for checks."],
+  ["run-disabled", selectedWait, "Restart Compass with checks enabled."],
+  ["model-calls-paused", selectedWait, "Resume AI use on the Compass board."],
+  ["without policy", noEvents, ""],
+])("The reader sees the selected wait (%s, “%s”) on both cards", (policy, sentence, advice) => {
+  render();
+  for (const high of [false, true]) {
+    const p = livePanel();
+    if (high) p.drift_view.pill = { source: "monitor", level: "high" };
+    p.reading_reason = policy === "without policy" ? null : policy;
+    if (policy === "daily-cap") {
+      vi.setSystemTime(new Date(2029, 11, 31, 23, 30));
+      p.retry_at = new Date(2030, 0, 1, 8, 5).getTime() / 1000;
+    }
+    p.session.reading_eligibility = sentence === noEvents
+      ? { ok: false, reason: "unobservable", until: null, sentence: "Check progress opens while this session runs." }
+      : { ok: false, reason: "settling", until: 1001, sentence: "Still settling." };
+    p.next_step = { kind: "wait", control: null, sentence };
+    emit(panelSchema.parse(p));
+    expect(text().split(sentence)).toHaveLength(2);
+    if (advice) expect(text()).toContain(advice);
+    if (policy === "daily-cap") expect(text()).toContain("You can check progress again at 08:05 tomorrow.");
+    expect(text()).not.toMatch(/Still settling|opens while this session runs|saved settings|Uses AI/);
+    expect(view.root.findAll(n => n.props.accessibilityRole === "button" && /^Check progress/.test(n.props.accessibilityLabel))).toHaveLength(0);
+  }
+});
+
+it.each([true, false])("The reader sees the store refusal from eligibility alone (saved check %s)", saved => {
+  render();
+  const p = saved ? ready() : livePanel();
+  p.reading_reason = "store-unavailable";
+  p.next_step = null;
+  p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence: restoreStore };
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain(restoreStore);
+  expect(text()).not.toMatch(/saved settings|daily checks left|Uses AI/);
+});
+
+it.each([true, false])("The reader sees an active hold beside pause even without a Resume step (saved check %s)", saved => {
+  render();
+  const p = saved ? sample(14) : livePanel();
+  p.reading_reason = "model-calls-paused";
+  if (!saved) p.next_step = null;
+  p.session.reading_eligibility = { ok: false, reason: "settling", until: 1001, sentence: selectedWait };
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain("AI use is paused. " + selectedWait);
+  expect(text()).toContain("Resume AI use on the Compass board.");
+  p.session.reading_eligibility.ok = true;
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain("AI use is paused.");
+  expect(text()).not.toContain(selectedWait);
+});
+
+it("The reader keeps the cap reason when a wait describes work or a saved reading", () => {
+  render();
+  for (const p of [ready(), livePanel()]) {
+    p.reading_reason = "daily-cap";
+    p.next_step = { kind: "wait", control: p.drift_view.reading ? null : "check-progress", sentence: "Let the session work." };
+    emit(panelSchema.parse(p));
+    expect(textRows()).toContain("You reached the daily limit for checks.");
+    expect(text()).not.toContain(p.next_step.sentence);
+  }
+});
+
+it("The reader keeps advice for a known hold and for mismatched or blank refusal text", () => {
+  render();
+  const p = livePanel();
+  p.next_step = { kind: "wait", control: null, sentence: selectedWait };
+  p.session.reading_eligibility = { ok: false, reason: "settling", until: 1001, sentence: selectedWait };
+  emit(panelSchema.parse(p));
+  expect(textRows()).toContain("Wait for the session to settle for a few seconds, then check progress again.");
+  for (const sentence of ["Another refusal.", null]) {
+    p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence };
+    if (!sentence) p.next_step = null;
+    emit(panelSchema.parse(p));
+    expect(textRows()).toContain("Check the session on the Compass board.");
+  }
+});
+
+it("The reader keeps pause guidance when a missing provider has no first refusal", () => {
+  render();
+  for (const p of [ready(), livePanel()]) {
+    p.reading_route!.provider = null;
+    p.reading_reason = "model-calls-paused";
+    const sentence = "Let the session do more work.";
+    const steps = p.drift_view.reading ? [{ control: null, sentence }] : [
+      { kind: "wait", control: null, sentence },
+      { control: "check-progress", sentence },
+      { control: null, sentence: " " },
+    ];
+    for (const step of steps) {
+      p.next_step = step;
+      emit(panelSchema.parse(p));
+      expect(text()).toContain("Resume AI use on the Compass board.");
+    }
+  }
 });

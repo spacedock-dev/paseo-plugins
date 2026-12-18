@@ -167,7 +167,7 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   let reason;
   if (d.latest_check_withheld) {
     reason = detail || withheldSummary;
-    if (!stale && detail && detail !== withheldSummary) reason = withheldSummary + " " + detail;
+    if (!stale && detail && !detail.includes(withheldSummary)) reason = withheldSummary + " " + detail;
   } else if (stopped || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate) {
     reason = detail || "Compass withheld the latest check.";
   }
@@ -271,19 +271,26 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   const wait = !d.reading && step?.kind === "wait" && !step.control ? nonblank(step.sentence) : "";
   const eligibility = s.reading_eligibility;
   const held = eligibility?.ok === false ? nonblank(eligibility.sentence ?? "") : "";
-  const guidance = policyProblem(policy, p.retry_at);
-  if (guidance && wait && (policy === "store-unavailable" || policy === "daily-cap")) {
-    guidance.reason = wait;
-    if (policy === "store-unavailable") guidance.next = "";
-  } else if (guidance && policy === "model-calls-paused" && !d.reading) {
-    // Older boards select the wait. Newer boards select Resume and retain the hold separately.
-    const specific = wait || (step?.kind === "resume-ai" && held);
-    if (specific) guidance.reason += " " + specific;
+  // A provider-less first check publishes the CLI requirement without a step kind.
+  const noReader = !d.reading && route?.provider === null && step && !step.kind && !step.control
+    ? nonblank(step.sentence) : "";
+  const guidance = noReader ? { reason: noReader, next: "" } : policyProblem(policy, p.retry_at);
+  const specific = wait || held;
+  if (!noReader && guidance && specific) {
+    if (policy === "store-unavailable") {
+      const restore = "Restore access to the Compass store before checking progress.";
+      guidance.reason = specific;
+      guidance.next = specific.includes(restore) ? "" : restore;
+    } else if (policy === "daily-cap") {
+      guidance.reason = specific === "Daily check limit reached." ? specific : specific + " " + guidance.reason;
+    } else {
+      guidance.reason += " " + specific;
+    }
   }
   const blocked = guidance ?? (
     !s.annotation_goal && !p.draft ? undefined :
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
-    eligibility?.ok === false ? { reason: held || "Compass can't check yet.",
+    eligibility?.ok === false ? { reason: specific || "Compass can't check yet.",
       ...(wait && eligibility.reason === null && held === wait ? { next: "" } : eligibilityAdvice(eligibility.reason)) } : undefined);
   if (blocked && check.kind === "unchecked" && step &&
       ((policy === "run-disabled" && step.kind === "restart-model-calls") ||
