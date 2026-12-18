@@ -77,7 +77,8 @@ function departures({ drift_view: drift, citations }: Panel) {
       const who = fact.type === "user_message" ? "You said" :
         fact.type === "agent_message" || fact.type === "assistant_message" ? "Agent said" :
           fact.subject === "write" ? "File write" : "Tool report";
-      return [{ who, text: fact.summary, number: fact.number ?? null, at: time(fact.at) ?? "Time unavailable" }];
+      const clock = fact.at != null && fact.at > 0 ? time(fact.at) : undefined;
+      return [{ who, text: fact.summary, number: fact.number ?? null, at: clock ?? "Time unavailable" }];
     }),
   }));
 }
@@ -129,6 +130,8 @@ const summaryTokens = new Set([
   "record-changed", "later-direction", "goal-unclear", "outcome-not-reached", "line-not-shown-by-a-check",
 ]);
 
+const insufficientEvidence = "The record did not give Compass enough evidence to place the work on the scale.";
+
 function readingReason({ drift_view: d, next_step, line_steps }: Panel, vague: boolean) {
   const reasons = d.analysis?.level === "not_enough" ? d.analysis.reasons : [];
   for (const token of ["record-changed", "later-direction"]) {
@@ -142,12 +145,15 @@ function readingReason({ drift_view: d, next_step, line_steps }: Panel, vague: b
       ? "The last check didn’t reach your goal."
       : "The record has too little work to check progress yet.";
   }
+  // Paseo publishes the excerpt step instead of raw coverage.
+  if (next_step?.kind === "edit-goal" && next_step.sentence.endsWith("The saved goal is only an excerpt of the first prompt.")) {
+    return insufficientEvidence;
+  }
   if (reasons.includes("line-not-shown-by-a-check")) {
-    // The Paseo view publishes the excerpt step, but not the reading's raw coverage.
     const goalOnly = d.lines && !hasOutcomeLine(d) && !Object.keys(line_steps).some(key => numberedLine.test(key));
     return reasons.length === 1 && goalOnly && !d.failed_check && next_step?.kind !== "edit-goal"
       ? "Compass could not verify a recorded result for your goal."
-      : "The record did not give Compass enough evidence to place the work on the scale.";
+      : insufficientEvidence;
   }
 }
 
@@ -155,12 +161,18 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   const { session: s, drift_view: d, reading_job: job } = p;
   if (job) return running(job);
   if (stopped === "cancelled") return { kind: "stopped", reason: "Check cancelled.", action: "retry" };
-  const reason = stopped || d.latest_check_withheld || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate
-    ? s.annotation_reading_withheld || (d.latest_check_withheld
-      ? "The latest progress check did not produce a reading." : "Compass withheld the latest check.") : undefined;
+  const stale = staleReason(p);
+  const detail = s.annotation_reading_withheld;
+  const withheldSummary = "The latest progress check did not produce a reading.";
+  let reason;
+  if (d.latest_check_withheld) {
+    reason = detail || withheldSummary;
+    if (!stale && detail && detail !== withheldSummary) reason = withheldSummary + " " + detail;
+  } else if (stopped || d.malformed || s.annotation_reading_refused || s.annotation_not_accurate) {
+    reason = detail || "Compass withheld the latest check.";
+  }
   const checked = time(p.checked_at);
   const checkedAgo = checked && "at " + checked;
-  const stale = staleReason(p);
   const codex = s.harness === "codex";
   if (stale) {
     const earlier = !reason && earlierCheck(p);
@@ -216,7 +228,8 @@ function answer({ panel: p, stopped }: Snapshot): Check {
         why: p.explanation || "Compass’s reader thought your goal looked done. It cited only the agent’s messages, so Compass couldn’t verify the result." };
     }
     if (vague) return { ...result, soFar: false, answer: "absence", word: "Goal too vague to check" };
-    if (!sessionAdvice(p.next_step?.kind) && d.analysis?.level === "not_enough" && d.analysis.reasons.includes("outcome-not-reached")) {
+    if (!sessionAdvice(p.next_step?.kind) && d.analysis?.level === "not_enough" &&
+        !d.analysis.reasons.includes("later-direction") && d.analysis.reasons.includes("outcome-not-reached")) {
       return { ...result, answer: "absence", word: "Too early to tell" };
     }
     if (!codex || d.lines?.some(line => line.state === "cant-tell")) {
@@ -242,6 +255,7 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   const follow = {
     title, provider: s.harness,
     state: ended ? "Ended" : s.state === "needs_input" ? "Waiting on you" :
+      s.state === "working" && s.state_detail === "waiting on a linked child session" ? "Quiet · Helper working" :
       s.state === "working" ? "Working" : s.state === "idle" ? "Quiet" : undefined,
   } as const;
   if (p.goals_off) return { ...follow, problem: problem("goals-off") };
@@ -251,13 +265,26 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
   }
   const check = answer(snapshot);
   const disclosure = nonblank(route?.disclosure);
-  const blocked = policyProblem(policy, p.retry_at) ?? (
-    !s.annotation_goal && !p.draft ? undefined :
-    !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
-    s.reading_eligibility?.ok === false ? { reason: s.reading_eligibility.sentence || "Compass can't check yet.",
-      ...eligibilityAdvice(s.reading_eligibility.reason) } : undefined);
   const superseded = p.revision_read != null && p.revision_read !== s.annotation_revision;
   const step = p.next_step && check.kind !== "job" && !(superseded && !d.stale) ? boardStep(p.next_step) : undefined;
+  // A first check can be refused alongside an independent monitor level.
+  const wait = !d.reading && step?.kind === "wait" && !step.control ? nonblank(step.sentence) : "";
+  const eligibility = s.reading_eligibility;
+  const held = eligibility?.ok === false ? nonblank(eligibility.sentence ?? "") : "";
+  const guidance = policyProblem(policy, p.retry_at);
+  if (guidance && wait && (policy === "store-unavailable" || policy === "daily-cap")) {
+    guidance.reason = wait;
+    if (policy === "store-unavailable") guidance.next = "";
+  } else if (guidance && policy === "model-calls-paused" && !d.reading) {
+    // Older boards select the wait. Newer boards select Resume and retain the hold separately.
+    const specific = wait || (step?.kind === "resume-ai" && held);
+    if (specific) guidance.reason += " " + specific;
+  }
+  const blocked = guidance ?? (
+    !s.annotation_goal && !p.draft ? undefined :
+    !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
+    eligibility?.ok === false ? { reason: held || "Compass can't check yet.",
+      ...(wait && eligibility.reason === null && held === wait ? { next: "" } : eligibilityAdvice(eligibility.reason)) } : undefined);
   if (blocked && check.kind === "unchecked" && step &&
       ((policy === "run-disabled" && step.kind === "restart-model-calls") ||
        (policy === "model-calls-paused" && step.kind === "resume-ai"))) blocked.next = step.sentence;
