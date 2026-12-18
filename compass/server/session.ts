@@ -2,7 +2,7 @@ import { nodeSignal, PeerChanged, type Peer } from "./request";
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { badge, badgesRpc, harness, keepReview, panel, panelRpc, sessionBinding, sid, type Failure } from "../shared/compass";
+import { badge, badgesRpc, cliProvider, harness, keepReview, panel, panelRpc, sessionBinding, sid, type Failure } from "../shared/compass";
 import { active, discover, object, Refusal, required } from "./board";
 
 type Who = RpcInput<typeof panelRpc>;
@@ -99,7 +99,7 @@ export async function resolvePanel(who: Who, context: Context) {
   await recheck(who, pair, context);
   // Bind what the reader agreed to, independent of whether the notice is still due.
   const pressDigest = digest([
-    route?.provider, route?.model, route?.destination, route?.words_destination,
+    route?.provider, cliProvider(route), route?.model, route?.destination, route?.words_destination,
     route?.consent_token, route?.ci_read, route?.tool_output, route?.disclosure, route?.disclosure_parts, draft,
   ]);
   const binding = pressDigest + sessionDigest(board, who, pair, session.sid);

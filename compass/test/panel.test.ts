@@ -334,6 +334,21 @@ it("The reader sees published card and line steps without a board-only control o
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("The reader sees the CLI provider in technical details only when the board names one", async () => {
+  render();
+  const p = ready();
+  emit(p);
+  await press("Show technical details");
+  expect(text()).toContain("CLI provider Claude Code");
+  expect(text()).not.toContain("Sign-in");
+  delete p.reading_route!.label;
+  emit(p);
+  expect(text()).toContain("CLI provider claude");
+  p.reading_route = null;
+  emit(p);
+  expect(text()).not.toContain("CLI provider");
+});
+
 it("The reader sees the selected route, disclosed words, ids, bounded counts and no invented selection", async () => {
   render();
   const p = ready();
@@ -345,7 +360,7 @@ it("The reader sees the selected route, disclosed words, ids, bounded counts and
   await press("What is sent");
   expect(text()).toContain("Port 8102");
   expect(text()).toContain("gpt-5.6-luna");
-  expect(text()).toContain("Sign-in Codex");
+  expect(text()).toContain("CLI provider Codex");
   expect(text()).toContain("Goal revision checked 1");
   expect(text()).toContain("activity to OpenAI.");
   expect(text()).toContain("38 KB of 512 KB");

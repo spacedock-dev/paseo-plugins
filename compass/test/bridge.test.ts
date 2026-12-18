@@ -921,6 +921,7 @@ it("The reader sees only known reasons when Compass withholds a check", async ()
 
 it.each([
   ["the provider", { provider: "codex" }],
+  ["only the CLI provider label", { label: "Claude CLI" }],
   ["the model", { model: "another" }],
   ["the destination", { destination: "other" }],
   ["the destination for words", { words_destination: "other" }],
@@ -936,7 +937,7 @@ it.each([
   const input = await bound();
   read = { status: 200, body: { ...idle.body, reading_route: { ...route, ...change } } };
   const result = await call("press", input);
-  expect(posts()).toEqual([]);
+  expect(posts()).toHaveLength(0);
   expect(result).toEqual({ state: "changed" });
   expect((await call("press", await bound())).state).toBe("running");
   expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);

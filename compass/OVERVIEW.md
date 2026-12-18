@@ -31,9 +31,9 @@ check is Out of date when the goal changed after it or Compass marks it stale.
 Codex, Can't tell and withheld checks add nothing unless they are out of date, and a
 row with nothing to show has no badge. The badge never starts a check.
 
-Show technical details shows the board's port, the check model and sign-in, and the
-daily checks left when Compass reports them. What is sent expands Compass's own
-description of what a check sends and where.
+Choose Show technical details to see the board's port, the check model, the CLI
+provider and the daily checks left when Compass reports them. What is sent
+expands Compass's own description of what a check sends and where.
 
 ## Setup
 

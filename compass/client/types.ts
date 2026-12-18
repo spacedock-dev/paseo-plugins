@@ -66,7 +66,7 @@ export type Session = {
   board: { port: number };
   goal: Goal;
   check: Check;
-  route: { signIn?: string; destination: string; model: string; disclosure: string };
+  route: { cliProvider?: string; destination: string; model: string; disclosure: string };
   reading?: { limit: number; used: number };
   blocked?: Problem;
   unsettled?: boolean;

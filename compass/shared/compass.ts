@@ -126,6 +126,11 @@ export const panel = z.object({
 });
 export type Panel = z.infer<typeof panel>;
 
+// Technical details and the press must agree even when the board omits the label.
+export function cliProvider(route: Panel["reading_route"]) {
+  return route?.label || route?.provider || undefined;
+}
+
 // Check the whole review at display time and again before a write. Equal
 // times are legitimate, so the last timestamp alone cannot identify the set.
 export function keepReview({ keep_goal: offer, session: s, drift_view: d, annotate,

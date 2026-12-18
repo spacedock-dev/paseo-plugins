@@ -139,11 +139,12 @@ directions about AI use, prompt size or outcome lines on the Compass board.
 Each card that sends you there tells you once where to open the board.
 If a paused check asks you to sign in or continue in the Paseo composer,
 follow that instruction. You don’t need the board for either step.
-Technical details show the port, model, sign-in, session and workspace IDs,
-and daily checks left when available. For Claude Code, this section also
-explains how Compass uses the short session ID to match the goal. If the
-draft changed before a check could start, the Goal row still shows the
-board's current note when available.
+Technical details show the port, model, CLI provider, session and workspace IDs,
+and daily checks left when available. The provider name cannot identify your
+account. If the name changes, review the check settings and press again.
+For Claude Code, this section also explains how Compass uses the short
+session ID to match the goal. If the draft changed before a check could
+start, the Goal row still shows the board's current note when available.
 
 A count of numbered entries cannot tell you which entries went into a
 prompt. The panel marks the selection unavailable until Compass publishes it.
