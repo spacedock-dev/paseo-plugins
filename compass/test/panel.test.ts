@@ -3621,9 +3621,16 @@ it("The reader learns where to recover after a refused save", async () => {
   plainBoardHelp(direction);
 });
 
-it("The reader learns where to recover from unreadable setup", () => {
+it.each([
+  recovery,
+  "Goal unavailable. Check access on the Compass board.",
+  "Go to the Compass board.",
+  "Review the messages on the Compass board.",
+  "Use Show more on the Compass board.",
+])("The reader learns where to recover from unreadable setup for “%s”", advice => {
   render();
-  emit({ ...ready(), annotate_unreadable: recovery });
+  emit({ ...ready(), annotate_unreadable: advice });
+  expect(text()).toContain(advice);
   plainBoardHelp(direction);
 });
 
@@ -3646,6 +3653,7 @@ it("The reader keeps a line label even when the entire step is shared", () => {
   p.line_steps.line_1 = p.next_step;
   emit(p);
   for (const words of ["Invoice total", recovery, direction]) expect(text().split(words)).toHaveLength(2);
+  expect(textRows()).not.toContain("");
 });
 
 it("The reader sees one location across setup advice and its recovery step", () => {
@@ -3728,3 +3736,91 @@ it.each(["failure", "pause", "review"])(
     expect(rows).toContain(reviewMessages);
     expect(rows).not.toContain("");
   });
+
+it.each(["opening sentence", "whole offer"])(
+  "The reader sees the Keep offer once without a blank row when Edit shares its %s", overlap => {
+    render();
+    const p = reviewPanel();
+    const opening = "You sent a later message.";
+    const sentence = overlap === "whole offer" ? p.keep_goal!.sentence : opening + " Edit your goal.";
+    p.next_step = { control: "goal-editor", kind: "edit-goal", sentence };
+    emit(p);
+    expect(text().split(opening)).toHaveLength(2);
+    expect(text()).toContain(p.keep_goal!.sentence.slice(opening.length).trim());
+    expect(textRows()).not.toContain("");
+    expect(button("Keep goal").disabled).toBe(false);
+  });
+
+it("The reader sees the fallback review once when Edit already asks for it", () => {
+  render();
+  const p = reviewPanel();
+  delete p.keep_goal;
+  p.next_step = { control: "goal-editor", kind: "edit-goal", sentence: "Edit your goal. " + reviewMessages };
+  emit(p);
+  expect(text().split(reviewMessages)).toHaveLength(2);
+  plainBoardHelp(direction);
+});
+
+it("The reader can still edit locally when the failure already says to edit the goal", () => {
+  render();
+  const p = ready();
+  const sentence = "Edit your goal.";
+  p.next_step = { control: "goal-editor", kind: "edit-goal", sentence };
+  p.session.annotation_reading_withheld = sentence;
+  emit(p, "failed");
+  expect(text().split(sentence)).toHaveLength(2);
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader sees one next step when the pause covers all the Keep advice", async () => {
+  render();
+  const p = reviewPanel();
+  p.next_step = { control: "goal-editor", sentence: reviewMessages };
+  emit(p);
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: reviewMessages });
+  await press("Keep goal");
+  const sentence = resumeAI + " " + reviewMessages;
+  emit({ ...p, reading_reason: "model-calls-paused", next_step: { control: "resume-ai", sentence } });
+  expect(text()).toContain("Next step " + sentence);
+  expect(text().split("Next step")).toHaveLength(2);
+});
+
+it("The reader sees no board direction when only the draft asks for the board after a refused save", async () => {
+  render();
+  emit(ready());
+  await press("Edit goal");
+  act(() => view.root.findByProps({ multiline: true }).props.onChangeText(recovery));
+  const reason = "Keep a copy of your goal outside Compass.";
+  invoke.mockResolvedValueOnce({ state: "save-refused", reason });
+  await press("Save goal");
+  expect(text()).toContain(reason);
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader sees no direction for a quoted action in a setup description", () => {
+  render();
+  const description = "The action “Open the Compass board” is unavailable.";
+  emit({ ...ready(), annotate_unreadable: description });
+  expect(text()).toContain(description);
+  expect(text()).not.toContain(direction);
+});
+
+it("The reader gets a location for a board-only line control without a card step", () => {
+  render();
+  const p = ready();
+  p.next_step = null;
+  p.drift_view.lines = [{ key: "line_1", state: "cant-tell", clause: "Totals" }];
+  p.line_steps.line_1 = { control: "prompt-size", sentence: "Raise the limit." };
+  emit(p);
+  expect(text()).toContain("Totals Raise the limit.");
+  plainBoardHelp(direction);
+});
+
+it("The reader sees no empty reason when the labeled next step already explains the pause", () => {
+  render();
+  const sentence = "AI use is paused. " + resumeAI;
+  emit({ ...ready(), reading_reason: "model-calls-paused", next_step: { control: "resume-ai", sentence } });
+  expect(text()).toContain("Next step " + sentence);
+  expect(textRows()).not.toContain("");
+});
