@@ -54,7 +54,7 @@ function Facts({ data }: { data: Reading }) {
     [["Board", "Port unavailable"]];
   rows.push(["Check model", route.model]);
   const { agentId, resumeId, numbered, checksLeft } = data.session;
-  if (route.signIn) rows.push(["Sign-in", route.signIn]);
+  if (route.cliProvider) rows.push(["CLI provider", route.cliProvider]);
   if (numbered != null) rows.push(["Numbered entries", String(numbered)]);
   if (check.kind === "result") {
     if (!check.entriesRead && agentId && !check.estimate) rows.push(["Entries read", data.session.selected?.toString() ?? "Selection unavailable"]);

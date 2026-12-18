@@ -66,11 +66,34 @@ export function eligibilityStep(reason?: string | null) {
 const review = "Review the messages on the Compass board.";
 const boardActions = new Set(["resume-ai", "prompt-size", "show-more", "add-line"]);
 
+// Only compare instruction sentences. Labels and message bodies can repeat verbatim.
+export function cardAdvice(...published: (string | undefined)[]) {
+  const seen = new Set<string>();
+  function take(text: string) {
+    // Leave separators on the following sentence and keep examples after
+    // dotted abbreviations such as "e.g." with the instruction they explain.
+    return text.split(/(?<=[.!?])(?<!\b\w\.\w\.)(?=\s)/).filter(part => {
+      const sentence = part.trimStart();
+      if (seen.has(sentence)) return false;
+      seen.add(sentence);
+      return true;
+    }).join("").trimStart();
+  }
+  for (const text of published) if (text) take(text);
+  return take;
+}
+
+export function boardRecovery(text?: string) {
+  return text?.split(/(?<=[.!?])\s+/).some(part =>
+    /^(?:Check|Open|Go to|On) the Compass board\b/.test(part) ||
+    /^(?:Check|Review|Resume|Edit|Open|Use|Add|Raise|Lower) [^.!?]+ on the Compass board\b/.test(part));
+}
+
 // Only inspect server advice. Goal text, quotes and messages are never steps.
 export function boardStep(step: Step): Step {
   const { kind, control, sentence } = step;
   const boardReview = !kind && (sentence.includes("keep the goal on the Compass board") || sentence.includes(review));
-  const board = boardActions.has(kind ?? control ?? "") ||
+  const board = boardRecovery(sentence) || boardActions.has(kind ?? control ?? "") ||
     (!kind && /\b(?:on the board|(?:[Oo]n|[Oo]pen|[Cc]heck|to) the Compass board|Prompt size|[Uu]se Show more)\b/.test(sentence) &&
       !/\b(?:Paseo composer|board is unavailable)\b/i.test(sentence));
   return board ? { ...step, destination: "board", boardReview } : step;

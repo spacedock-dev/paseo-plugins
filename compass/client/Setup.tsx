@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
+import { cardAdvice } from "./problems";
 import type { Problem } from "./types";
 import { BoardDirection, Button, Next, useStyles } from "./ui";
 
@@ -28,12 +29,13 @@ type Alternative = typeof alternatives[number];
 export function Setup({ problem }: { problem: Problem }) {
   const s = useStyles();
   const [selected, select] = useState<Alternative | undefined>(() => alternatives.find(option => option.id === problem.choice));
-  const { reason, next } = selected ?? problem;
+  const { reason, next: instruction } = selected ?? problem;
+  const next = cardAdvice(reason)(instruction);
   return <>
     <View style={s.card}>
       <Text style={s.question}>{reason}</Text>
       {next && <Next>{next}</Next>}
-      {!selected && problem.destination && <BoardDirection advice={[reason, next]} />}
+      {!selected && <BoardDirection required={!!problem.destination} advice={[reason, next]} />}
       {!selected && problem.setup === "home-missing" &&
         <Text style={s.caption}>Compass home defaults to COMPASS_HOME or ~/.compass on the daemon machine.</Text>}
       {!selected && problem.setup === "no-board" &&

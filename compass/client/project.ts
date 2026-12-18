@@ -1,4 +1,4 @@
-import { earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
+import { cliProvider, earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, retryBlocked, staleReason, type PanelEvent, type Panel } from "../shared/compass";
 import { boardStep, eligibilityStep, policyProblem, problem, time } from "./problems";
 import { departureSentence } from "./departureSentence";
 import { reasonText } from "./reasons";
@@ -273,11 +273,11 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     keep: keepReview(p),
     lines: (d.lines ?? []).flatMap(line => {
       const next = line.key && line.state === "cant-tell" && p.line_steps[line.key];
-      return next && next.sentence !== step?.sentence && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
+      return next && !superseded && check.kind !== "job" && check.kind !== "stopped" &&
         !(check.kind === "stale" && (check.stale !== "work" || check.reason)) ?
         [{ clause: line.clause || "Goal", sentence: next.sentence, destination: boardStep(next).destination }] : [];
     }),
-    route: { model: route?.model || "Unavailable", signIn: route?.label || route?.provider || undefined,
+    route: { model: route?.model || "Unavailable", cliProvider: cliProvider(route),
       destination: routeDestination(route), disclosure },
     checksLeft: policy === "store-unavailable" || policy === "run-disabled" ? undefined : p.checks_left ?? undefined,
     numbered: d.entry_count ?? undefined, selected: p.selection?.selected_entries ?? undefined,

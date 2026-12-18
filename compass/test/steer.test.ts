@@ -1230,24 +1230,48 @@ it.each(["claude", "codex"])("The reader can preview and copy from an earlier %s
   expect(posts()).toHaveLength(1);
 });
 
-it.each(["missing reading", "malformed", "withheld", "refused", "inaccurate"])(
-  "The reader cannot copy from an earlier check after Compass reports it as %s", async state => {
-    await open();
-    markStale("work");
-    switch (state) {
-      case "missing reading": panel.drift_view.reading = false; break;
-      case "malformed": panel.drift_view.malformed = "invalid"; break;
-      case "withheld": panel.drift_view.latest_check_withheld = true; break;
-      case "refused": panel.session.annotation_reading_refused = true; break;
-      case "inaccurate": panel.session.annotation_not_accurate = true; break;
-    }
-    await press("Copy");
-    expect(posts()).toEqual([]);
-    expect(clipboard).not.toHaveBeenCalled();
-    await pollPanel();
-    expect(text()).toContain("Out of date");
-    expect(text()).not.toContain("Steer back");
+const invalidReadings = ["missing reading", "malformed", "withheld", "refused", "inaccurate"] as const;
+
+function invalidateReading(state: typeof invalidReadings[number]) {
+  switch (state) {
+    case "missing reading": panel.drift_view.reading = false; break;
+    case "malformed": panel.drift_view.malformed = "invalid"; break;
+    case "withheld": panel.drift_view.latest_check_withheld = true; break;
+    case "refused": panel.session.annotation_reading_refused = true; break;
+    case "inaccurate": panel.session.annotation_not_accurate = true; break;
+  }
+}
+
+for (const age of ["current", "earlier"]) {
+  for (const label of ["Copy", "Put in composer"]) {
+    it.each(invalidReadings)(
+      `The reader cannot use ${label} when the ${age} check becomes invalid before the next poll (%s)`, async state => {
+        await open();
+        if (age === "earlier") markStale("work");
+        invalidateReading(state);
+        await press(label);
+        expect(posts()).toHaveLength(0);
+        expect(clipboard).not.toHaveBeenCalled();
+        expect(composer.insertText).not.toHaveBeenCalled();
+        expect(watchStarted).toHaveBeenCalledTimes(2);
+        await pollPanel();
+        if (age === "earlier") expect(text()).toContain("Out of date");
+        expect(text()).not.toContain("Steer back");
+      });
+  }
+}
+
+it.each(invalidReadings)("The reader gets no preview when the current check becomes invalid (%s)", async state => {
+  const preview = rpc.get("correction")!;
+  rpc.set("correction", input => {
+    invalidateReading(state);
+    return preview(input);
   });
+  await open();
+  expect(posts("/api/correction")).toHaveLength(0);
+  expect(text()).not.toContain(starter);
+  expect(watchStarted).toHaveBeenCalledTimes(2);
+});
 
 it("The reader keeps the suggestion when new work arrives between preview and Copy", async () => {
   await open();
