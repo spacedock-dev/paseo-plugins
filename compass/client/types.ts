@@ -102,6 +102,8 @@ export type PanelData = Follow & (
       technicalOpen?: boolean;
       privacyOpen?: boolean;
       privacyChanged?: boolean;
+      checkKey?: string;
+      evidenceKey?: string;
       correction?: "composer" | "sent";
       steerRefusal?: "copy" | "composer";
     }

@@ -1,5 +1,5 @@
 import {
-  cliProvider, earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, nonblank,
+  cliProvider, departureLines, earlierCheck, firstCheckRefused, hasOpenMessages, keepReview, nonblank,
   retryBlocked, routeDestination, staleReason, type PanelEvent, type Panel,
 } from "../shared/compass";
 import { boardStep, eligibilityStep, policyProblem, problem, time } from "./problems";
@@ -71,7 +71,7 @@ function goal({ session: s, draft, goal_history }: Panel): Goal {
 
 function departures({ drift_view: drift, citations }: Panel) {
   const facts = new Map(citations.map(fact => [fact.fact_id, fact]));
-  return (drift.lines ?? []).filter(line => line.key && drift.departures?.includes(line.key)).map(line => ({
+  return departureLines(drift).map(line => ({
     rule: line.clause || line.detail || "Your goal",
     detail: line.clause ? line.detail : undefined,
     quotes: (line.cites ?? []).flatMap(id => {

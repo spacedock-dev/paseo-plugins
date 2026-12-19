@@ -29,8 +29,10 @@ type Alternative = typeof alternatives[number];
 export function Setup({ problem }: { problem: Problem }) {
   const s = useStyles();
   const [selected, select] = useState<Alternative | undefined>(() => alternatives.find(option => option.id === problem.choice));
-  const { reason, next: instruction } = selected ?? problem;
-  const next = cardAdvice(reason)(instruction);
+  const advice = selected ?? problem;
+  const take = cardAdvice();
+  const reason = take(advice.reason);
+  const next = take(advice.next);
   return <>
     <View style={s.card}>
       <Text style={s.question}>{reason}</Text>

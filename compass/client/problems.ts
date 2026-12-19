@@ -87,6 +87,7 @@ export function cardAdvice(...published: (string | undefined)[]) {
 
 export function boardRecovery(text?: string) {
   return text?.split(/(?<=[.!?])\s+/).some(part =>
+    /^(?:If it doesn't, keep the goal|Settle the direction) on the Compass board\b/.test(part) ||
     /^(?:Check|Open|Go to|On) the Compass board\b/.test(part) ||
     /^(?:Check|Review|Resume|Edit|Open|Use|Add|Raise|Lower) [^.!?]+ on the Compass board\b/.test(part));
 }

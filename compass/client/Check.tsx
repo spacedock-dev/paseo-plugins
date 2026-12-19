@@ -39,7 +39,7 @@ function CheckButton({ again = true, data, edit }: { again?: boolean; data: Read
     {data.privacyChanged && <Text style={s.why}>Check settings changed. Review What is sent before pressing Check progress again.</Text>}
     <View style={s.actions}>
       {edit && <Button label="Edit goal" onPress={edit} />}
-      {again ? <Button label="Check progress again" icon="RotateCw" onPress={data.actions?.check} /> : <Button label="Check progress" kind="primary" onPress={data.actions?.check} />}
+      {again ? <Button key={data.checkKey} label="Check progress again" icon="RotateCw" onPress={data.actions?.check} /> : <Button key={data.checkKey} label="Check progress" kind="primary" onPress={data.actions?.check} />}
       <View style={[s.row, { gap: 5 }]}>
         <Icon name="Sun" color={s.c.foregroundMuted} size={12} />
         <Text style={s.label}>Uses AI</Text>

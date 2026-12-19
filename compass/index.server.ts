@@ -1,13 +1,13 @@
 import { nodeSignal, Peer } from "./server/request";
 import type { PluginHandlerContext, PluginServerContext, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { RpcInput, SubscriptionEvent } from "@getpaseo/plugin";
-import { badgesRpc, cancelRpc, canSteer, correctionRpc, keepRpc, panelRpc, pressRpc, registerRpc, saveRpc, sessionBinding, watch } from "./shared/compass";
+import { badgesRpc, cancelRpc, canSteer, correctionRpc, departureEvidence, keepRpc, panelRpc, pressRpc, registerRpc, saveRpc, sessionBinding, watch } from "./shared/compass";
 import { cancel, corrections, keep, press, save } from "./server/actions";
 import { badges, resolvePanel, respond, type Context } from "./server/session";
 import { Refusal } from "./server/board";
 
 type Target = RpcInput<typeof panelRpc>;
-type Action = Target & { binding: string; revision?: number; checked_at?: number | null };
+type Action = Target & { binding: string; evidence?: string; revision?: number; checked_at?: number | null };
 
 export default function contribute(server: PluginServerContext) {
   const lifetime = new AbortController();
@@ -42,6 +42,9 @@ export default function contribute(server: PluginServerContext) {
       }
       if (input.checked_at !== undefined && input.checked_at !== panel.checked_at) throw new Refusal("changed");
       if (sessionBinding(input.binding) !== sessionBinding(binding)) throw new Refusal("changed");
+      if (input.evidence !== undefined && input.evidence !== departureEvidence(panel)) {
+        throw new Refusal(input.checked_at === undefined ? "changed" : "out-of-date");
+      }
       if (input.checked_at !== undefined && !canSteer(panel)) throw new Refusal("out-of-date");
       return run(input, current);
     });

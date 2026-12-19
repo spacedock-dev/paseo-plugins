@@ -60,6 +60,10 @@ opens it without starting a check. If Compass detects the change only
 when you press, it asks you to wait for the panel to reload. Review What
 is sent and press Check progress again.
 
+If the provider or the departures change while you hold Check progress,
+release the button and press again to check the updated session.
+Compass checks again on release in case the panel hasn’t updated yet.
+
 Only a press starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
@@ -132,7 +136,8 @@ entry has a time. The reading’s detail follows. If Compass gives only
 the reason, the panel reports a departure without a count.
 
 When a check shows a departure, Steer back can suggest a message. Choose
-Copy or Put in composer. The draft goes into that agent's composer on
+Copy or Put in composer. If the previewed departures change or disappear,
+neither action changes your clipboard or composer. The draft goes into that agent's composer on
 this device, even if a file covers the conversation. On a wide screen
 Paseo focuses the composer. On a phone, close Explorer to edit the draft.
 Only you can send it. “Sent” means the agent's next user message appeared

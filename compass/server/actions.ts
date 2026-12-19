@@ -5,7 +5,7 @@ import {
   retryBlocked, revision, routeDestination, saveRpc, sessionBinding,
 } from "../shared/compass";
 import { object, Refusal } from "./board";
-import { resolveCancel, type resolvePanel, type Context } from "./session";
+import { digest, resolveCancel, type resolvePanel, type Context } from "./session";
 
 type Current = Awaited<ReturnType<typeof resolvePanel>>;
 type Input = RpcInput<typeof pressRpc>;
@@ -125,8 +125,8 @@ export async function save(input: RpcInput<typeof saveRpc>, { board, key, result
 // It never crosses Paseo. Eviction or a reload requires composing again.
 export function corrections() {
   const receipts = new Map<string, string>();
-  const checkKey = ({ binding, revision, checked_at }: RpcInput<typeof registerRpc>) =>
-    JSON.stringify([sessionBinding(binding), revision, checked_at]);
+  const checkKey = ({ binding, revision, checked_at, evidence }: RpcInput<typeof registerRpc>) =>
+    digest([sessionBinding(binding), revision, checked_at, evidence]);
   async function compose(input: RpcInput<typeof correctionRpc>, { board, key }: Current): Promise<RpcOutput<typeof correctionRpc>> {
     const scope = checkKey(input);
     const { status, body } = await board.post("/api/correction", {
