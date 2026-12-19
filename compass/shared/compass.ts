@@ -201,6 +201,19 @@ export function departureLines(drift: Panel["drift_view"]) {
   return (drift.lines ?? []).filter(line => line.key && drift.departures?.includes(line.key));
 }
 
+// Bind the raw matches and the cited entries behind the sentence and quotes.
+// Unrelated entries and changes to provider disclosure do not replace a preview.
+export function departureEvidence({ drift_view: drift, citations }: Panel) {
+  const lines = departureLines(drift);
+  const facts = new Map(citations.map(fact => [fact.fact_id, fact]));
+  const cited = new Set(lines.flatMap(line => line.cites ?? []));
+  const entries = Array.from(cited, id => {
+    const fact = facts.get(id);
+    return fact && [fact.entry_id, fact.type, fact.subject, fact.result, fact.at, fact.summary, fact.number];
+  });
+  return JSON.stringify([drift.departures, lines, entries]);
+}
+
 export function canSteer(panel: Panel) {
   if (!departureLines(panel.drift_view).length) return false;
   if (!staleReason(panel)) return usableReading(panel);
@@ -241,7 +254,7 @@ export const badgesRpc = defineRpc({
   })]),
 });
 export const pressRpc = defineRpc({
-  name: "press", input: bound.extend({ revision, adopt: z.boolean().optional() }),
+  name: "press", input: bound.extend({ evidence: text, revision, adopt: z.boolean().optional() }),
   output: z.union([failure,
     z.object({ state: z.literal("running"), job, notice: notice.optional() }),
     z.object({ state: z.literal("in-flight"), job: job.optional() }),
@@ -267,7 +280,7 @@ export const correction = z.object({
   starter: z.string().optional(),
 });
 export const correctionLimit = 9700;
-const displayed = bound.extend({ revision, checked_at: time });
+const displayed = bound.extend({ evidence: text, revision, checked_at: time });
 export const correctionRpc = defineRpc({
   name: "correction", input: displayed.extend({
     time_zone: z.string().max(128), utc_offset_minutes: z.int().min(-960).max(960),

@@ -2,7 +2,7 @@ import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorks
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
-import { cancelRpc, departureLines, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
+import { cancelRpc, departureEvidence, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
@@ -282,8 +282,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
     } : undefined;
 
     // A held press must not inherit a replacement handler on a watch update.
-    const evidenceKey = JSON.stringify([panel.drift_view.departures, departureLines(panel.drift_view),
-      "departures" in check ? check.departures : undefined]);
+    const evidenceKey = departureEvidence(panel);
     const displayed = { ...session, keep: review, keepError };
     return {
       ...data, session: override?.kind === "refused" ? { ...displayed, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
@@ -328,7 +327,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
         check: pending || active || blocked || session.destinationSetup || session.unsettled ? undefined : () => once({ ...issued, press: true },
-          () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
+          () => press({ ...bound, evidence: evidenceKey, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
         cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
           () => cancel({ ...bound, job: active.id }), (result, attempt) => {
             if (result.state === "cancelling") {

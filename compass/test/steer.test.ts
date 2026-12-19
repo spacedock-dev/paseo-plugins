@@ -10,7 +10,7 @@ import type { ZodType } from "zod";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CompassPanel } from "../client/data";
 import contribute from "../index.server";
-import type { Panel, PanelEvent } from "../shared/compass";
+import { departureEvidence, type Panel, type PanelEvent } from "../shared/compass";
 import { board, unchangedCopy } from "./board";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
@@ -144,7 +144,7 @@ async function open(provider = "claude", compact = false, departure = true, unda
   if (departure) {
     panel.drift_view.pill = { source: "analysis", level: "high", so_far: false };
     panel.drift_view.departures = ["goal"];
-    panel.drift_view.lines = [{ key: "goal", clause: "Keep the payment API", state: "departs" }];
+    panel.drift_view.lines = [{ key: "goal", state: "departs", clause: "Keep the payment API" }];
   }
   snapshot = await rpc.get("panel")!(target) as typeof snapshot;
   await display(compact);
@@ -596,7 +596,7 @@ for (const provider of ["claude", "codex"]) {
       expect(clipboard).not.toHaveBeenCalled();
       expect(composer.insertText).not.toHaveBeenCalled();
       await settle();
-      expect(register.mock.calls).toEqual([[{ ...target, binding: snapshot.binding, revision: 1,
+      expect(register.mock.calls).toEqual([[{ ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel), revision: 1,
         checked_at: panel.checked_at, ...(provider === "claude" && { text: starter }) }]]);
       expect(posts()).toEqual([{ ...key, ...(provider === "codex" ? { receipt } : { text: starter }) }]);
       if (label === "Copy") {
@@ -1032,9 +1032,9 @@ it("The reader can still copy after new entries alone", async () => {
 });
 
 for (const name of ["correction", "register"]) {
-  it.each(["revision", "checked_at"])(`The reader cannot request ${name} without the displayed %s`, async missing => {
+  it.each(["revision", "checked_at", "evidence"])(`The reader cannot request ${name} without the displayed %s`, async missing => {
     await open();
-    const input: Record<string, unknown> = { ...target, binding: snapshot.binding, revision: 1, checked_at: panel.checked_at,
+    const input: Record<string, unknown> = { ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel), revision: 1, checked_at: panel.checked_at,
       ...(name === "register" ? { text: starter } : { time_zone: "UTC", utc_offset_minutes: 0 }) };
     delete input[missing];
     const requests = fake.requests.length;
@@ -1049,7 +1049,7 @@ it("The reader can copy while another client is waiting for its Codex preview", 
   const wait = new Promise<void>(done => { release = done; });
   const answer = fake.answer;
   fake.answer = path => path === "/api/correction" ? { ...answer(path), wait } : answer(path);
-  const other = rpc.get("correction")!({ ...target, binding: snapshot.binding, revision: 1,
+  const other = rpc.get("correction")!({ ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel), revision: 1,
     checked_at: panel.checked_at, time_zone: "UTC", utc_offset_minutes: 0 });
   pending.pop(); // Settle this second client's request separately.
   try {
@@ -1063,11 +1063,12 @@ it("The reader can copy while another client is waiting for its Codex preview", 
   }
 });
 
-it.each(["revision", "time"])("The reader needs a new Codex receipt after a change of %s", async field => {
+it.each(["revision", "time", "evidence"])("The reader needs a new Codex receipt after a change of %s", async field => {
   await open("codex");
   if (field === "revision") panel.session.annotation_revision = panel.revision_read = 2;
+  else if (field === "evidence") panel.drift_view.lines![0].clause = "A different task";
   else panel.checked_at = 9999;
-  const result = await rpc.get("register")!({ ...target, binding: snapshot.binding,
+  const result = await rpc.get("register")!({ ...target, binding: snapshot.binding, evidence: departureEvidence(panel),
     revision: panel.session.annotation_revision, checked_at: panel.checked_at });
   expect(result).toEqual({ state: "registration-refused" });
   expect(posts()).toEqual([]);
@@ -1382,25 +1383,51 @@ it.each(["Check progress", "Check progress again"])("The reader needs a fresh %s
   expect(posts("/api/reading").map(post => post.provider)).toEqual([panel.reading_route!.provider]);
 });
 
-it.each(["key", "clause"])("The reader gets fresh controls and a new preview when a departure changes %s", async field => {
+it.each(["key", "clause", "subject", "result", "summary", "citation id"])("The reader gets fresh controls and a new preview when a departure changes %s", async field => {
   await open();
+  const fact = { fact_id: "fact", subject: "check", result: "passed", type: "tool_result", summary: "npm test" };
+  panel.citations = [fact];
+  const line = panel.drift_view.lines![0];
+  line.cites = ["fact"];
+  await pollPanel();
+  await press("What is sent");
   const labels = ["Check progress again", "Copy", "Put in composer"];
   const held = labels.map(control);
   correction = { ok: true, parts: ["Use the new rule."] };
-  const line = panel.drift_view.lines![0];
   if (field === "key") {
     line.key = "replacement";
     panel.drift_view.departures = ["replacement"];
-  } else line.clause = "Keep the new API";
+  } else if (field === "citation id") {
+    fact.fact_id = "other";
+    line.cites = ["other"];
+  } else if (field === "subject") fact.subject = "command";
+  else if (field === "result") fact.result = "failed";
+  else if (field === "summary") fact.summary = "make check";
+  else line.clause = "Keep the new API";
   await pollPanel();
+  if (control(labels[0]) === held[0]) await press(labels[0]);
+  expect(posts("/api/reading")).toEqual([]);
+  expect(clipboard).not.toHaveBeenCalled();
+  expect(composer.insertText).not.toHaveBeenCalled();
   expect(text()).toContain("Use the new rule.");
   labels.forEach((label, i) => expect(control(label) === held[i]).toBe(false));
-  expect(posts("/api/correction")).toHaveLength(2);
+  expect(posts("/api/correction")).toHaveLength(3);
   expect(posts()).toEqual([]);
 });
 
 for (const harness of ["claude", "codex"]) {
   for (const label of ["Copy", "Put in composer"]) {
+    it.each(["replacement", "empty key"])(`The reader cannot use ${label} when the ${harness} departure changes (%s)`, async change => {
+      await open(harness);
+      const key = change === "replacement" ? "goal" : "";
+      panel.drift_view.departures = [key];
+      panel.drift_view.lines = [{ key, state: "departs", clause: "A different task" }];
+      await press(label);
+      expect(posts()).toEqual([]);
+      expect(clipboard).not.toHaveBeenCalled();
+      expect(composer.insertText).not.toHaveBeenCalled();
+      expect(button("Refresh").disabled).toBe(false);
+    });
     it.each([{ keys: [] }, { keys: ["missing"] }, { keys: ["missing"], earlier: true }])(
       `The reader cannot use ${label} after ${harness} loses the matching departure (%j)`, async ({ keys, earlier }) => {
         await open(harness);
@@ -1414,11 +1441,35 @@ for (const harness of ["claude", "codex"]) {
   }
 }
 
-it("The reader needs a fresh check press when departure keys change without a preview", async () => {
+it.each(["departure keys", "revision", "check time"])("The reader needs a fresh check press after a change to %s without a preview", async field => {
   await open("claude", false, false);
   const held = control("Check progress again");
-  panel.drift_view.departures = ["unmatched"];
+  if (field === "revision") panel.session.annotation_revision = panel.revision_read = panel.drift_view.revision = 2;
+  else if (field === "check time") panel.checked_at! += 600;
+  else panel.drift_view.departures = ["unmatched"];
   await pollPanel();
-  expect(control("Check progress again") === held).toBe(false);
+  if (control("Check progress again") === held) await press("Check progress again");
   expect(posts("/api/reading")).toEqual([]);
+  expect(control("Check progress again") === held).toBe(false);
+});
+
+it.each(["removed", "replaced", "provider", "session"])("The reader cannot start a check before the watch reports a change (%s)", async change => {
+  await open();
+  await press("What is sent");
+  if (change === "removed") panel.drift_view.departures = [];
+  if (change === "replaced") panel.drift_view.lines![0].clause = "A different task";
+  if (change === "provider") panel.reading_route = { ...examples[2].body.reading_route, harness: "claude" };
+  if (change === "session") panel.session.resume_id = panel.session.resume_id!.slice(0, -1) + "2";
+  await press("Check progress again");
+  expect(posts("/api/reading")).toEqual([]);
+});
+
+it("The reader cannot preview a replacement departure before the watch arrives", async () => {
+  await open();
+  panel.drift_view.lines![0].clause = "A different task";
+  const result = await rpc.get("correction")!({ ...target, binding: snapshot.binding,
+    evidence: departureEvidence(snapshot.panel), revision: 1, checked_at: panel.checked_at,
+    time_zone: "UTC", utc_offset_minutes: 0 });
+  expect(result).toEqual({ state: "out-of-date" });
+  expect(posts("/api/correction")).toHaveLength(1);
 });

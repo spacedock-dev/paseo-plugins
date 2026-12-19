@@ -390,7 +390,7 @@ it("The reader adopts the exact draft once, sees the notice and cancels only the
   const check = button("Check progress");
   await act(async () => { check.onPress(); check.onPress(); });
   const who = { workspaceId: "w", agentId: "agent-b", binding };
-  expect(invoke.mock.calls).toEqual([["press", { ...who, revision: 0, adopt: true }]]);
+  expect(invoke.mock.calls).toEqual([["press", { ...who, evidence: expect.any(String), revision: 0, adopt: true }]]);
   expect(text()).toContain("Preparing what is sent");
   expect(text()).toContain(p.reading_route!.disclosure);
   invoke.mockResolvedValueOnce({ state: "cancelling" });
@@ -410,7 +410,7 @@ it("The reader sees a watched phase, can follow an existing job and must refresh
   emit(ready());
   invoke.mockResolvedValueOnce({ state: "in-flight", job: sample().reading_job });
   await press("Check progress again");
-  expect(invoke).toHaveBeenCalledWith("press", { ...target, binding, revision: 1 });
+  expect(invoke).toHaveBeenCalledWith("press", { ...target, binding, evidence: expect.any(String), revision: 1 });
   expect(text()).toContain("already running");
   invoke.mockResolvedValueOnce({ state: "not-running" });
   await press("Cancel");
@@ -1534,11 +1534,12 @@ it("The reader sees the latest phase for an existing job and drops its label on 
   expect(text()).not.toContain("already running");
 });
 
-it("The reader sees a published sign-in step for a paused failure without a board detour", () => {
+it.each([true, false])("The reader sees a published sign-in step for a paused failure without a board detour (eligibility sentence %s)", published => {
   render();
   const p = sample(14);
   p.next_step = { sentence: "Sign in to Claude Code on this machine, then check progress again.", control: null };
-  p.session.reading_eligibility!.sentence = p.next_step.sentence;
+  if (published) p.session.reading_eligibility!.sentence = p.next_step.sentence;
+  else p.session.reading_eligibility = { ok: true, reason: null, until: null, sentence: null };
   emit(p, "failed");
   expect(text()).toContain("AI use is paused. Next step " + p.next_step.sentence);
   expect(text()).not.toMatch(/Resume AI|Uses AI/);
@@ -1956,7 +1957,7 @@ it("The reader can retry a saved Can't tell beside Edit without changing the goa
   expect(text()).toContain("Edit goal Check progress again Uses AI");
   invoke.mockResolvedValueOnce({ state: "running", job: sample().reading_job });
   await press("Check progress again");
-  expect(invoke).toHaveBeenCalledWith("press", { ...target, binding, revision: 1 });
+  expect(invoke).toHaveBeenCalledWith("press", { ...target, binding, evidence: expect.any(String), revision: 1 });
   expect(text()).toContain("Cancel");
 });
 
@@ -3293,13 +3294,14 @@ it("The reader gets no board direction for a request to show more work in the co
   expect(text()).not.toContain(direction);
 });
 
-it("The reader follows the composer instruction after a paused failure", () => {
+it.each([true, false])("The reader follows the composer instruction after a paused failure (eligibility sentence %s)", published => {
   render();
   const p = sample(14);
   p.next_step = { kind: "continue-session", control: null, sentence: "Ask the agent to continue in the Paseo composer." };
-  p.session.reading_eligibility!.sentence = p.next_step.sentence;
+  if (published) p.session.reading_eligibility!.sentence = p.next_step.sentence;
+  else p.session.reading_eligibility = { ok: true, reason: null, until: null, sentence: null };
   emit(p, "failed");
-  expect(text()).toContain(p.next_step.sentence);
+  expect(text()).toContain("Next step " + p.next_step.sentence);
   expect(text()).not.toContain(direction);
 });
 
