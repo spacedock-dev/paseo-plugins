@@ -2,7 +2,7 @@ import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorks
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
-import { cancelRpc, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
+import { cancelRpc, departureLines, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
@@ -281,6 +281,9 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       });
     } : undefined;
 
+    // A held press must not inherit a replacement handler on a watch update.
+    const evidenceKey = JSON.stringify([panel.drift_view.departures, departureLines(panel.drift_view),
+      "departures" in check ? check.departures : undefined]);
     const displayed = { ...session, keep: review, keepError };
     return {
       ...data, session: override?.kind === "refused" ? { ...displayed, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
@@ -288,6 +291,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         { ...displayed, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
           check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
+      checkKey: JSON.stringify([binding, revision, panel.checked_at, evidenceKey]), evidenceKey,
       privacyOpen: privacy.open,
       privacyChanged: privacy.changed,
       actions: {

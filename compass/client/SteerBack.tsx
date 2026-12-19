@@ -194,7 +194,7 @@ export function LivePanel({ data, snapshot, target, ...props }: Props & { snapsh
     if ((earlier || stored) && check.departures?.length) {
       const { binding, panel } = snapshot;
       const revision = goal.revision ?? 0;
-      const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at]);
+      const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at, data.evidenceKey]);
       return <SteerBack key={scope} scope={scope} {...props} data={data} check={check}
         target={target} binding={binding} revision={revision} checked_at={panel.checked_at} />;
     }

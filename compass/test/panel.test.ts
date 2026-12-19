@@ -1496,6 +1496,7 @@ it("The reader sees the pause even without a goal and only the board's step for 
   const p = sample(14);
   p.session.annotation_goal = null;
   p.next_step = { sentence: "Resume on the board when ready.", control: "resume-ai" };
+  p.session.reading_eligibility!.sentence = p.next_step.sentence;
   emit(p, "failed");
   expect(text()).toContain("AI use is paused. Next step Resume on the board when ready.");
   expect(text()).not.toMatch(/Edit goal|Uses AI/);
@@ -1537,6 +1538,7 @@ it("The reader sees a published sign-in step for a paused failure without a boar
   render();
   const p = sample(14);
   p.next_step = { sentence: "Sign in to Claude Code on this machine, then check progress again.", control: null };
+  p.session.reading_eligibility!.sentence = p.next_step.sentence;
   emit(p, "failed");
   expect(text()).toContain("AI use is paused. Next step " + p.next_step.sentence);
   expect(text()).not.toMatch(/Resume AI|Uses AI/);
@@ -1550,6 +1552,7 @@ it("The reader sees a new board policy immediately after a different press refus
   await press("Check progress again");
   const p = sample(14);
   p.next_step = { sentence: "Resume AI on the board when ready.", control: "resume-ai" };
+  p.session.reading_eligibility!.sentence = p.next_step.sentence;
   emit(p, "failed");
   expect(text()).toContain("AI use is paused. Next step Resume AI on the board when ready.");
   expect(text()).not.toMatch(/daily limit|Uses AI/);
@@ -1557,6 +1560,7 @@ it("The reader sees a new board policy immediately after a different press refus
 
 function previousAttempt() {
   const p = settledSample(14);
+  p.session.reading_eligibility = ready().session.reading_eligibility;
   p.reading_reason = "";
   p.next_step = { sentence: "Try again.", control: "check-progress" };
   return p;
@@ -2028,13 +2032,22 @@ it("The reader sees every later message in full and keeps the displayed review o
   expect(text()).not.toContain("Keep goal");
 });
 
+function staleReview() {
+  const p = reviewPanel(10);
+  p.reading_reason = "";
+  p.reading_job = null;
+  p.session.reading_eligibility = ready().session.reading_eligibility;
+  p.next_step = sample(11).next_step;
+  return p;
+}
+
 it("The reader can settle a message before a first check or a retry", () => {
   render();
   const p = reviewPanel();
   p.drift_view.reading = false;
   p.drift_view.analysis = null;
   p.next_step = { control: null, sentence: "Check progress to read the record against your goal." };
-  for (const next of [p, { ...reviewPanel(10), reading_job: null, reading_reason: "" }, reviewPanel(13)]) {
+  for (const next of [p, staleReview(), reviewPanel(13)]) {
     emit(next);
     expect(text()).toContain("Settle your message first.");
     expect(text()).not.toMatch(/Uses AI|Check progress to read|Check progress again for/);
@@ -2337,9 +2350,7 @@ it("The reader cannot release Keep as Edit opens in the same turn", () => {
 
 it("The reader settles a later message before checking stale work, even without a usable review", async () => {
   render();
-  const p = reviewPanel(10);
-  p.reading_reason = "";
-  p.reading_job = null;
+  const p = staleReview();
   emit(p);
   expect(text()).toMatch(/Out of date.*earlier work.*Settle your message first.*Edit goal Keep goal/);
   expect(text()).not.toMatch(/work has changed|Check progress again for|Run a check that shows|Uses AI/);
@@ -3286,6 +3297,7 @@ it("The reader follows the composer instruction after a paused failure", () => {
   render();
   const p = sample(14);
   p.next_step = { kind: "continue-session", control: null, sentence: "Ask the agent to continue in the Paseo composer." };
+  p.session.reading_eligibility!.sentence = p.next_step.sentence;
   emit(p, "failed");
   expect(text()).toContain(p.next_step.sentence);
   expect(text()).not.toContain(direction);
@@ -3692,7 +3704,7 @@ it("The reader keeps a line label even when the entire step is shared", () => {
 });
 
 it("The reader sees one location across setup advice and its recovery step", () => {
-  const problem = { reason: "Access changed. " + direction, next: recovery + " " + direction };
+  const problem = { reason: "Access changed. " + direction + " " + direction, next: recovery + " " + direction };
   const data = { title: "Alpha", provider: "claude", problem };
   const theme = { colors: {} } as PluginWorkspacePanelProps["theme"];
   act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
@@ -4169,4 +4181,59 @@ it("The reader keeps pause guidance when a missing provider has no first refusal
       expect(text()).toContain("Resume AI use on the Compass board.");
     }
   }
+});
+
+for (const sentence of [
+  "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal on the Compass board. Then check progress again.",
+  "Settle the direction on the Compass board, then check progress again.",
+]) {
+  it.each(["settled", "Keep", "line", "failure", "eligibility", "save", "setup reason", "setup step"])(
+    `The reader sees one location with %s advice saying “${sentence}”`, async field => {
+      if (field.startsWith("setup")) {
+        const problem = field === "setup reason" ? { reason: sentence, next: "Try again." } :
+          { reason: "Access changed.", next: sentence };
+        const data = { title: "Alpha", provider: "claude", problem };
+        const theme = { colors: {} } as PluginWorkspacePanelProps["theme"];
+        act(() => { view = create(createElement(RenderedPanel, { data, theme, compact: false })); });
+      } else {
+        render();
+        const p = field === "Keep" ? reviewPanel() : ready();
+        const step = { kind: "edit-goal", control: "goal-editor", sentence };
+        p.next_step = null;
+        if (field === "line") {
+          p.drift_view.lines = [{ key: "goal", state: "cant-tell" }];
+          p.line_steps.goal = step;
+        } else if (field === "failure") p.session.annotation_reading_withheld = sentence;
+        else if (field === "eligibility") p.session.reading_eligibility = { ok: false, reason: "settling", sentence, until: null };
+        else if (field !== "save") p.next_step = step;
+        emit(p, field === "failure" ? "failed" : undefined);
+        if (field === "Keep") expect(text()).toContain("Keep goal");
+        if (field === "save") {
+          await press("Edit goal");
+          act(() => view.root.findByProps({ multiline: true }).props.onChangeText("Revised"));
+          invoke.mockResolvedValueOnce({ state: "save-refused", reason: sentence });
+          await press("Save goal");
+        }
+      }
+      expect(text().split(sentence)).toHaveLength(2);
+      plainBoardHelp(direction);
+    });
+}
+
+it.each([9, 10, 14])("The reader sees the board's blocked instruction once in case %i", index => {
+  render();
+  const p = sample(index);
+  const sentence = index === 14 ? "Resume AI use on the Compass board." :
+    "Model calls are off for this run. Restart without --no-observer-model or its alias --no-harness-usage to allow a reading.";
+  expect(p.session.reading_eligibility).toMatchObject({ ok: false, sentence });
+  expect(p.next_step).toMatchObject({ kind: index === 14 ? "resume-ai" : "restart-model-calls", sentence });
+  if (p.reading_job) {
+    emit(p);
+    expect(button("Cancel").disabled).toBe(false);
+    expect(text()).not.toContain(sentence);
+    p.reading_job = null;
+  }
+  emit(p);
+  expect(text().split(sentence)).toHaveLength(2);
+  expect(text()).not.toContain("Uses AI");
 });

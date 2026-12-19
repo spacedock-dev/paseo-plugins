@@ -13,7 +13,7 @@ import { problem } from "../client/problems";
 import contribute from "../index.server";
 import { board, unchangedCopy, type Reply } from "./board";
 
-// spacedock-dev/compass 0d2c5a11a908e7d46dc9b49629bbd9e7775ceb0e
+// spacedock-dev/compass 89f45aee8b28d8a9d6f120f9621577b0010c9349
 const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url));
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
@@ -21,8 +21,12 @@ const codex = examples[2].body;
 const claudeProof = { expected_resume_id: claude.session.resume_id };
 const claudeCheck = { revision: claude.session.annotation_revision, checked_at: claude.checked_at };
 const storedCodex = examples[11].body;
+const evidence = { departures: ["goal"], lines: [{ key: "goal", state: "departs", clause: "Keep the API" }] };
+const checkedClaude = { status: 200, body: { ...claude, reading_job: null,
+  drift_view: { ...claude.drift_view, ...evidence },
+} };
 const checkedCodex = { status: 200, body: { ...storedCodex,
-  drift_view: { ...storedCodex.drift_view, stale: null, unsettled: false, unsettled_count: 0 },
+  drift_view: { ...storedCodex.drift_view, ...evidence, stale: null, unsettled: false, unsettled_count: 0 },
 } };
 const codexCheck = { revision: storedCodex.session.annotation_revision, checked_at: storedCodex.checked_at };
 const job = claude.reading_job;
@@ -116,7 +120,7 @@ afterEach(async () => {
 });
 
 it("The reader gets the 15 pinned board answers, including the two forbidden query refusals", async () => {
-  expect(createHash("sha256").update(source).digest("hex")).toBe("2d253ef725c5e66529d27ecfc114feb50f666eb2e59aee403a7debf11577873a");
+  expect(createHash("sha256").update(source).digest("hex")).toBe("dbc3f655e609c00fbf9aaf3ea4c05dcdd0f21c1206a3307eb0fc81d6c6dae586");
   expect(examples).toHaveLength(15);
   for (const example of examples) {
     read = example;
@@ -370,6 +374,7 @@ it.each([
     expected_revision: 1, expected_resume_id: claude.session.resume_id }]]);
 });
 it("The reader registers the actual Claude words for either copy or insertion", async () => {
+  read = checkedClaude;
   const { binding } = await bound();
   const who = { ...target, ...claudeCheck, binding };
   action = { status: 200, body: { ok: true, parts: ["Follow ", { entry: "a" }, "this"], starter: "Fix" } };
@@ -381,6 +386,7 @@ it("The reader registers the actual Claude words for either copy or insertion", 
     ["/api/correction/copied", { harness: "claude", sid: "4a1c9e7d", text: "Fix this" }]]);
 });
 it("The reader can repeat a pending Claude copy even after the plugin reloads", async () => {
+  read = checkedClaude;
   const input = { ...await bound(), ...claudeCheck, text: "Fix this" };
   action = { status: 200, body: { ok: true, registered: true } };
   expect(await call("register", input)).toEqual({ state: "registered" });
@@ -394,6 +400,7 @@ it.each([
   { ok: true, registered: false }, { ...unchangedCopy, unchanged: false }, { ...unchangedCopy, unchanged: "true" },
   { ok: true }, { ok: true, unchanged: true }, { ...unchangedCopy, registered: null }, { ...unchangedCopy, ok: false },
 ])("The reader cannot reuse an earlier Claude success when the board replies %j", async body => {
+  read = checkedClaude;
   const input = { ...await bound(), ...claudeCheck, text: "Fix this" };
   action = { status: 200, body: { ok: true, registered: true } };
   expect(await call("register", input)).toEqual({ state: "registered" });
@@ -424,6 +431,7 @@ it("The reader needs both confirmations for Codex and never receives the board r
   }
 });
 it.each(["nothing", "too-long"])("The reader sees why a correction was refused (%s)", async reason => {
+  read = checkedClaude;
   action = { status: 200, body: { ok: false, reason } };
   expect(await call("correction", { ...target, ...claudeCheck, binding: (await call()).binding, ...clock })).toEqual({ state: reason });
 });
@@ -513,6 +521,7 @@ it("The reader cannot cancel a replacement job or reuse a stale correction recei
   const who = { ...target, binding: (await call()).binding };
   check = stored("claude:" + claude.session.resume_id, "unrelated");
   expect(await call("cancel", { ...who, job: "different" })).toEqual({ state: "ambiguous" });
+  read = checkedClaude;
   expect(await call("register", { ...who, ...claudeCheck })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
   agents = [agent("codex", codex.session.sid)];
@@ -605,7 +614,7 @@ it("The reader cannot substitute the draft or send an invalid clock", async () =
   expect(posts()).toHaveLength(0);
 });
 it("The reader never mistakes a refusal for a completed action", async () => {
-  read = idle;
+  read = checkedClaude;
   const input = await bound();
   const who = { ...target, binding: input.binding };
   check = stored("claude:" + claude.session.resume_id, claude.session.sid);
@@ -880,6 +889,7 @@ it("The reader cannot cancel after the session mapping or board changes", async 
 });
 
 it("The reader needs explicit confirmation before copying or inserting Claude words", async () => {
+  read = checkedClaude;
   const who = { ...target, ...claudeCheck, binding: (await call()).binding };
   expect(await call("register", { ...who, text: "  " })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
@@ -1132,7 +1142,7 @@ it("The reader needs a matching agent and harness even when session keys coincid
 });
 
 it("The reader cannot use a success body on the wrong HTTP status or without acknowledgement", async () => {
-  read = idle;
+  read = checkedClaude;
   const input = await bound();
   const who = { ...target, binding: input.binding };
   check = stored("claude:" + claude.session.resume_id, claude.session.sid);
@@ -1170,6 +1180,7 @@ it("The reader cannot act on malformed IDs, revisions, adoption choices or clock
 });
 
 it("The reader never gets a correction without usable parts", async () => {
+  read = checkedClaude;
   const args = { ...target, ...claudeCheck, binding: (await call()).binding, ...clock };
   for (const parts of [[], [42], null]) {
     action = { status: 200, body: { ok: true, parts } };

@@ -197,10 +197,14 @@ export function earlierCheck(panel: Panel) {
     usableReading(panel);
 }
 
+export function departureLines(drift: Panel["drift_view"]) {
+  return (drift.lines ?? []).filter(line => line.key && drift.departures?.includes(line.key));
+}
+
 export function canSteer(panel: Panel) {
+  if (!departureLines(panel.drift_view).length) return false;
   if (!staleReason(panel)) return usableReading(panel);
-  const { departures, unsettled } = panel.drift_view;
-  return earlierCheck(panel) && !!departures?.length && !unsettled;
+  return earlierCheck(panel) && !panel.drift_view.unsettled;
 }
 
 export const badge = z.discriminatedUnion("status", [

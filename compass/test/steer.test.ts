@@ -152,8 +152,11 @@ async function open(provider = "claude", compact = false, departure = true, unda
 function text() {
   return view.root.findAll(n => String(n.type) === "Text").map(n => n.props.children).join(" ");
 }
-function button(accessibilityLabel: string) {
-  return view.root.findByProps({ accessibilityRole: "button", accessibilityLabel }).props;
+function control(accessibilityLabel: string) {
+  return view.root.findByProps({ accessibilityRole: "button", accessibilityLabel });
+}
+function button(label: string) {
+  return control(label).props;
 }
 function posts(path = "/api/correction/copied") {
   return fake.requests.filter(r => r.path === path).map(r => JSON.parse(r.raw));
@@ -1358,4 +1361,64 @@ it("The reader gets Refresh without Check progress again after an earlier sugges
   expect(text()).toContain(refusal);
   expect(button("Refresh").disabled).toBe(false);
   expect(text()).not.toContain("Check progress again");
+});
+
+it.each(["Check progress", "Check progress again"])("The reader needs a fresh %s press after a provider change", async label => {
+  await open("claude", false, false);
+  if (label === "Check progress") {
+    panel = structuredClone(examples[2].body);
+    snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+    await display();
+  }
+  await press("What is sent");
+  const held = control(label);
+  const route = panel.reading_route!;
+  panel.reading_route = { ...examples[route.provider === "claude" ? 2 : 1].body.reading_route, harness: route.harness };
+  await pollPanel();
+  if (held === control(label)) await press(label);
+  expect(posts("/api/reading")).toEqual([]);
+  expect(control(label) === held).toBe(false);
+  await press(label);
+  expect(posts("/api/reading").map(post => post.provider)).toEqual([panel.reading_route!.provider]);
+});
+
+it.each(["key", "clause"])("The reader gets fresh controls and a new preview when a departure changes %s", async field => {
+  await open();
+  const labels = ["Check progress again", "Copy", "Put in composer"];
+  const held = labels.map(control);
+  correction = { ok: true, parts: ["Use the new rule."] };
+  const line = panel.drift_view.lines![0];
+  if (field === "key") {
+    line.key = "replacement";
+    panel.drift_view.departures = ["replacement"];
+  } else line.clause = "Keep the new API";
+  await pollPanel();
+  expect(text()).toContain("Use the new rule.");
+  labels.forEach((label, i) => expect(control(label) === held[i]).toBe(false));
+  expect(posts("/api/correction")).toHaveLength(2);
+  expect(posts()).toEqual([]);
+});
+
+for (const harness of ["claude", "codex"]) {
+  for (const label of ["Copy", "Put in composer"]) {
+    it.each([{ keys: [] }, { keys: ["missing"] }, { keys: ["missing"], earlier: true }])(
+      `The reader cannot use ${label} after ${harness} loses the matching departure (%j)`, async ({ keys, earlier }) => {
+        await open(harness);
+        if (earlier) markStale("work");
+        panel.drift_view.departures = keys;
+        await press(label);
+        expect(posts()).toEqual([]);
+        expect(clipboard).not.toHaveBeenCalled();
+        expect(composer.insertText).not.toHaveBeenCalled();
+      });
+  }
+}
+
+it("The reader needs a fresh check press when departure keys change without a preview", async () => {
+  await open("claude", false, false);
+  const held = control("Check progress again");
+  panel.drift_view.departures = ["unmatched"];
+  await pollPanel();
+  expect(control("Check progress again") === held).toBe(false);
+  expect(posts("/api/reading")).toEqual([]);
 });
