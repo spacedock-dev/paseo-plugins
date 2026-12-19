@@ -245,6 +245,8 @@ export const publishRpc = defineRpc({
 export const REVIEW_CARD_KIND = "spacedock-review-card";
 
 export const reviewCardSchema = z.object({
+  /** Confirmed send. The top-level version is a later Room snapshot, possibly newer or unavailable. */
+  receipt: z.object({ revised: z.boolean(), version: z.number().int().positive() }).optional(),
   shareUrl: z.string(),
   title: z.string().nullable(),
   question: z.string().nullable(),

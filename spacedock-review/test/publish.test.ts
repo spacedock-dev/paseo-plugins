@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialPath } from "../server/credential";
 import { listHome } from "../server/home";
 import { processStart } from "../server/lock";
-import { publishMarkdown, PUBLISH_TIMING, readPublishRecords } from "../server/publish";
+import { createMarkdown, publishMarkdown, PUBLISH_TIMING, readPublishRecords } from "../server/publish";
 import { ReviewError } from "../server/relay";
 import { tempState } from "./helpers";
 import { MOCK_ORIGIN as ORIGIN, MockReview } from "./mock-review";
@@ -105,6 +105,110 @@ describe("only a bound credential publishes; never anonymously", () => {
     await placeCredential(false);
     await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/not paired/);
     expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/device/binding"]);
+  });
+});
+
+describe("an explicit first upload", () => {
+  const create = (question?: string) => createMarkdown(doc, question, ORIGIN);
+
+  it("creates once and will not replace a mapping even after expiry", async () => {
+    await placeCredential();
+    const first = await create();
+    expect(first).toMatchObject({ version: 1, revised: false });
+    await expect(create()).rejects.toThrow(/already has a review/);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-01T00:00:00Z"));
+    await expect(create()).rejects.toThrow(/already has a review/);
+    expect(await readPublishRecords()).toMatchObject([{ shareUrl: first.shareUrl }]);
+    expect(publishes()).toHaveLength(1);
+    expect(revises()).toEqual([]);
+  });
+
+  it("only retries its own unchanged request, even if a revision is requested meanwhile", async () => {
+    await placeCredential();
+    mock.lose.set("POST /api/briefing", 3);
+    await expect(create("First")).rejects.toThrow(/Not sure/);
+    const shareUrl = [...mock.rooms.values()][0].shareUrl;
+    await expect(publishMarkdown(doc, "First", ORIGIN, shareUrl)).rejects.toThrow(/Cannot verify/);
+    await expect(create("Other")).rejects.toThrow(/unconfirmed/);
+    expect(publishes()).toHaveLength(3);
+    expect(await txnFiles()).toHaveLength(2);
+    await expect(create("First")).resolves.toMatchObject({ shareUrl, version: 1 });
+    expect(publishes()[3].body).toEqual(publishes()[0].body);
+    expect(publishes()[3].headers["idempotency-key"]).toBe(publishes()[0].headers["idempotency-key"]);
+    expect(revises()).toEqual([]);
+    expect(await txnFiles()).toEqual([]);
+  });
+
+  it("does not adopt a pending manual publish", async () => {
+    await placeCredential();
+    mock.lose.set("POST /api/briefing", 3);
+    await expect(publishMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/Not sure/);
+    await expect(create()).rejects.toThrow(/unconfirmed/);
+    expect(publishes()).toHaveLength(3);
+    expect(await txnFiles()).toHaveLength(2);
+  });
+});
+
+describe("a revision with an expected link", () => {
+  beforeEach(() => {
+    // The mock link expires in January 2027.
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-16T00:00:00Z"));
+  });
+
+  it("requires the original file and exact link even for identical bytes", async () => {
+    await placeCredential();
+    const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
+    const copy = join(work, "copy.md");
+    await writeFile(copy, await readFile(doc));
+    await expect(publishMarkdown(copy, undefined, ORIGIN, shareUrl)).rejects.toThrow(/Cannot verify/);
+    for (const wrong of ["", shareUrl + "#part", shareUrl + "?v=1", shareUrl.replace(ORIGIN, ORIGIN + ":65536")]) {
+      await expect(publishMarkdown(doc, undefined, ORIGIN, wrong)).rejects.toThrow(/original share link/);
+    }
+    expect(publishes()).toHaveLength(1);
+    expect(revises()).toEqual([]);
+    expect(await txnFiles()).toEqual([]);
+  });
+
+  it("rechecks the mapping after pairing and before sending", async () => {
+    await placeCredential();
+    const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
+    mock.on("GET /api/device/binding", async () => {
+      await writeFile(join(state.dir, "paseo-spacedock-review", "publishes.json"), "[]");
+      return undefined;
+    });
+    await expect(publishMarkdown(doc, undefined, ORIGIN, shareUrl)).rejects.toThrow(/Cannot verify/);
+    expect(revises()).toEqual([]);
+    expect(publishes()).toHaveLength(1);
+    expect(await txnFiles()).toEqual([]);
+  });
+
+  it("never replaces a revoked link with a new review", async () => {
+    await placeCredential();
+    const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
+    for (const room of mock.rooms.values()) room.gone = "revoked";
+    await expect(publishMarkdown(doc, undefined, ORIGIN, shareUrl)).rejects.toThrow(/no longer available/);
+    expect(revises()).toHaveLength(1);
+    expect(publishes()).toHaveLength(1);
+    expect(await readPublishRecords()).toMatchObject([{ shareUrl, version: 1 }]);
+  });
+
+  it("keeps an unconfirmed revision until the exact draft and question return", async () => {
+    await placeCredential();
+    const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
+    const bytes = await readFile(doc);
+    const update = (question = "First") => publishMarkdown(doc, question, ORIGIN, shareUrl);
+    mock.lose.set("POST /api/room/:id/briefing", 3);
+    await expect(update()).rejects.toThrow(/Not sure/);
+    await expect(update("Second")).rejects.toThrow(/unconfirmed/);
+    await writeFile(doc, "# Other");
+    await expect(update()).rejects.toThrow(/unconfirmed/);
+    expect(revises()).toHaveLength(3);
+    expect(await txnFiles()).toHaveLength(2);
+    await writeFile(doc, bytes);
+    await expect(update()).resolves.toMatchObject({ shareUrl, version: 2, revised: true });
+    expect(revises()[3].body).toEqual(revises()[0].body);
+    expect(revises()[3].headers["idempotency-key"]).toBe(revises()[0].headers["idempotency-key"]);
+    expect(await txnFiles()).toEqual([]);
   });
 });
 

@@ -48,7 +48,7 @@ export function ReviewCard({
   const title = d.title ?? d.question ?? d.documentName ?? "Spacedock Review";
   const facts = [
     d.documentName,
-    d.version ? `v${d.version}` : null,
+    d.version && d.version !== d.receipt?.version ? `${d.receipt ? "Current " : ""}v${d.version}` : null,
     d.commentCount !== null ? `${d.commentCount} comment${d.commentCount === 1 ? "" : "s"}` : null,
   ].filter(Boolean);
   return (
@@ -98,7 +98,7 @@ export function ReviewCard({
           }
           tone={d.decision ? (d.decision === "approve" ? "good" : "bad") : "brand"}
         />
-        <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontFamily: look.brand.mono }}>
+        <Text style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 11.5, fontFamily: look.brand.mono }}>
           {facts.join(" · ")}
         </Text>
       </View>
@@ -120,6 +120,16 @@ export function ReviewCard({
           onPress={() => void responder.press(respondedMessage(title, d.shareUrl, d.version))}
         />
       </View>
+      {d.receipt ? (
+        <View style={{ gap: SPACE.xs, paddingTop: SPACE.md, borderTopWidth: 1, borderTopColor: c.border }}>
+          <Text style={{ color: look.brand.ink, fontSize: 14, lineHeight: 20, fontWeight: "700" }}>
+            {`Sent v${d.receipt.version} · ${d.receipt.revised ? "Original review link" : "New review link"}`}
+          </Text>
+          <Text selectable style={{ color: c.foreground, fontSize: 12, lineHeight: 18, fontFamily: look.brand.mono }}>
+            {d.shareUrl}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
