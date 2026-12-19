@@ -29,7 +29,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: <T,>(_subscribe: unknown, getSnapshot: () => T) => getSnapshot(),
 }));
 const getSize = vi.fn<(uri: string, ok: (width: number, height: number) => void, fail: () => void) => void>();
-vi.mock("react-native", () => ({ Image: Object.assign(() => null, { getSize }), Platform: { OS: "web" }, Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) }, Image: Object.assign(() => null, { getSize }), Platform: { OS: "web" }, Pressable: "Pressable", Text: "Text", View: "View" }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   copyText: vi.fn(),
   Icon: "Icon",
@@ -50,7 +50,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 let current: ReviewSnapshot;
 vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false }),
-  useQuery: () => ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 0, refetch: vi.fn() }),
+  useQuery: (options: { queryKey: string[] }) => options.queryKey[0] === "spacedock-review-stored" ? { data: { document: null, identity: null }, dataUpdatedAt: 8_000_000_000_000, isPending: false } : ({ data: current, isPending: false, isError: false, isFetching: false, dataUpdatedAt: 8_000_000_000_000, refetch: vi.fn() }),
   useQueryClient: () => ({ invalidateQueries: vi.fn(), isFetching: () => 0, getQueryState: () => undefined }),
 }));
 

@@ -113,12 +113,15 @@ const LINK_REFUSALS: Array<[string, LinkRefusal]> = [
  */
 export function linkRefusalIn(status: number, body: string): LinkRefusal | null {
   if (status >= 500) return null;
-  let error: unknown;
+  let fields: { error?: unknown; code?: unknown } | null;
   try {
-    error = (JSON.parse(body) as { error?: unknown } | null)?.error;
+    fields = JSON.parse(body) as { error?: unknown; code?: unknown } | null;
   } catch {
     return null;
   }
+  // The service's documented code names an expired link, whatever its wording.
+  if (fields?.code === "ROOM_EXPIRED") return EXPIRED;
+  const error = fields?.error;
   if (typeof error !== "string") return null;
   return LINK_REFUSALS.find(([wording]) => wording === error)?.[1] ?? null;
 }
@@ -211,6 +214,43 @@ export const openReviewRpc = defineRpc({
   name: "review.open",
   input: z.object({ shareUrl: z.string() }),
   output: reviewSnapshot,
+});
+
+/**
+ * What is kept on this computer for a link: the document and its images, and nothing that depends on who
+ * reads it (no comments, decision, reviewer, publisher data or decide link).
+ */
+export const storedDocument = reviewSnapshot.pick({
+  shareUrl: true,
+  briefingId: true,
+  version: true,
+  question: true,
+  publishedAt: true,
+  artifactSha256: true,
+  documentName: true,
+  mediaType: true,
+  document: true,
+  images: true,
+  fetchedAt: true,
+});
+export type StoredDocument = z.output<typeof storedDocument>;
+
+/**
+ * The stored document for a link, read from this computer's own store with no request to Review; null when
+ * nothing is stored (never opened, refused, corrupt). `cached` is true exactly when `document` is the stored copy. `identity` is an opaque digest of who reads the review
+ * now (null with no session); the panel keys its fresh read by it.
+ */
+export const cachedReviewRpc = defineRpc({
+  name: "review.cached",
+  input: z.object({ shareUrl: z.string() }),
+  output: z.object({ cached: z.boolean(), document: storedDocument.nullable(), identity: z.string().nullable() }),
+});
+
+/** A link Review refused for good (expired, withdrawn, closed, not found), sent to every open panel at once. */
+export const refusalSubscription = defineSubscription({
+  name: "review.refused.watch",
+  input: z.object({}),
+  event: z.object({ link: z.string(), message: z.string() }),
 });
 
 /** The longest quote Review takes, in UTF-16 units as Review counts them. */
