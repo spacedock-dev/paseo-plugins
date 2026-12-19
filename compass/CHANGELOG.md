@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.4...compass-v0.1.5) (2026-12-19)
+
+
+### Bug Fixes
+
+* **compass:** bind a held check to what the reader saw and name the board's location once ([#102](https://github.com/spacedock-dev/paseo-plugins/issues/102)) ([5f76bf3](https://github.com/spacedock-dev/paseo-plugins/commit/5f76bf3b2d0f672ff0b2c7118a0756fc87f7339a))
+
 ## [0.1.4](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.3...compass-v0.1.4) (2026-12-18)
 
 
