@@ -4296,6 +4296,27 @@ it("The reader can recheck a counted Codex departure without a matching line", (
   expect(text()).not.toMatch(/No departure found|Check progress again|Uses AI/);
 });
 
+it("The reader can edit a vague Codex goal but can only retry a counted departure when eligible", () => {
+  focus = "b";
+  render();
+  const p = settledSample(11);
+  const vague = sample(13);
+  p.line_steps = {};
+  p.session.annotation_goal = vague.session.annotation_goal;
+  Object.assign(p.drift_view, { stale: null, departures: ["line_1"], lines: vague.drift_view.lines });
+  p.next_step = vague.next_step;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Departure evidence unavailable");
+  expect(text()).toContain("Compass found 1 departure.");
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(text()).not.toMatch(/Check progress again|Uses AI/);
+
+  p.drift_view.analysis = vague.drift_view.analysis;
+  emit(panelSchema.parse(p));
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(button("Check progress again").disabled).toBe(false);
+});
+
 it("The reader sees the conditional Keep instruction once and can choose either action", () => {
   render();
   const p = reviewPanel();

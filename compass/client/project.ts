@@ -218,7 +218,8 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   // A pill is optional. The board publishes the finding and evidence separately.
   if (!level && !findings.length) {
     if (codex && summary) {
-      return { ...result, answer: "stored", departures: findings, evidenceUnavailable: true };
+      return { ...result, answer: "stored", departures: findings, evidenceUnavailable: true,
+        retryBlocked: retryBlocked(p) };
     }
     if (p.goal_messages_only || d.goal_messages_only) {
       return { ...result, answer: "absence", word: "Can't tell", retryBesideEdit: !retryBlocked(p),
