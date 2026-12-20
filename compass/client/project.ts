@@ -246,6 +246,10 @@ function eligibilityAdvice(reason?: string | null) {
   return next ? { next } : { next: "Check the session on the Compass board.", destination: "board" as const };
 }
 
+// Older boards can publish the restart without a kind or through eligibility alone.
+const restart = "Restart without --no-observer-model or its alias --no-harness-usage to allow a reading.";
+const restartAdvice = ["Model calls are off for this run. " + restart, restart];
+
 export function project(snapshot: Snapshot, target: Target, title: string): PanelData {
   const { panel: p, port } = snapshot;
   const { session: s, drift_view: d, reading_route: route, reading_reason: policy } = p;
@@ -291,8 +295,10 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     eligibility?.ok === false ? { reason: specific || "Compass can't check yet.",
       ...(wait && eligibility.reason === null && held === wait ? { next: "" } : eligibilityAdvice(eligibility.reason)) } : undefined);
-  if (blocked && policy === "run-disabled" && step?.kind === "restart-model-calls") {
-    blocked.next = nonblank(step.sentence) || blocked.next;
+  if (blocked && policy === "run-disabled") {
+    const typed = step?.kind === "restart-model-calls" && nonblank(step.sentence);
+    const legacy = restartAdvice.find(advice => step?.sentence.trim() === advice || held.trim() === advice);
+    blocked.next = typed || legacy || blocked.next;
   }
   if (blocked && policy === "model-calls-paused" && check.kind === "unchecked" && step?.kind === "resume-ai") {
     blocked.next = step.sentence;

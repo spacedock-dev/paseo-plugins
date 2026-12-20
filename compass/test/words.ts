@@ -71,6 +71,8 @@ const disabled = "Is it on track? Checks are turned off for this run. Next step 
 const unknown = "Is it on track? On track The form fields, validation and tests all serve the address form. Nothing outside checkout was changed. Check time unavailable Check progress again Uses AI";
 const withheld = "Is it on track? The latest progress check did not produce a reading. Check progress again Uses AI";
 
+const keepAtLimit = "Is it on track? Daily check limit reached. Last saved check Can't tell A later direction of yours is unsettled. Checked 6 min ago The list changed. You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal on the Compass board. Open the Compass board on the computer running this session. Next step ";
+
 export const words = {
   "off": [follow, goal, off, glance, tiles, happened, events, technical, privacy],
   "slightly": [follow, goal, slightly, glance, tiles, happened, events, technical, privacy],
@@ -106,6 +108,10 @@ export const words = {
   "starting": [follow, starting],
   "missing": [follow, missing],
   "paused": [follow, locked, paused, glance, tiles, happened, events, technical, privacy],
+  "keep-at-limit": [follow, locked, keepAtLimit + "You can check progress again at 14:35.", glance, tiles, happened, events, technical, privacy],
+  "keep-at-limit-no-reset": [follow, locked, keepAtLimit + "Wait for the next update.", glance, tiles, happened, events, technical, privacy],
+  "restart-checks": [follow, locked, "Is it on track? Checks are turned off for this run. Next step Model calls are off for this run. Restart without --no-observer-model or its alias --no-harness-usage to allow a reading.", glance, tiles, happened, events, technical, privacy],
+  "first-pause": [follow, locked, "Is it on track? AI use is paused. Next step Resume AI use on the Compass board. Open the Compass board on the computer running this session.", glance, tiles, happened, events, technical, privacy],
   "daily-cap": [follow, locked, cap, glance, tiles, happened, events, technical, privacy],
   "daily-cap-no-reset": [follow, locked, "Is it on track? Daily check limit reached. Next step Wait for the next update.", glance, tiles, happened, events, technical, privacy],
   "failed": [follow, locked, failed, glance, tiles, happened, events, technical, privacy],

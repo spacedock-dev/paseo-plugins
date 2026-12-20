@@ -80,6 +80,20 @@ function stopped(reason: string, action: "Refresh" | "Reload goal" | "retry" = "
 const unchecked = session({ kind: "unchecked" });
 const keepAdvice = "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.";
 
+const boardKeepAdvice = keepAdvice.replace("keep the goal.", "keep the goal on the Compass board.");
+const unsettledCheck: Check = {
+  kind: "result", answer: "absence", word: "Can't tell", checkedAgo: "6 min ago",
+  why: "A later direction of yours is unsettled.",
+};
+function keepAtLimit(next: string) {
+  return session(unsettledCheck, {
+    unsettled: true, keepError: "The list changed.",
+    step: { control: "goal-editor", destination: "board", boardReview: true, sentence: boardKeepAdvice },
+    blocked: { dailyCap: true, reason: "Daily check limit reached.", next },
+    reading: { limit: 100, used: 100 },
+  });
+}
+
 export const states = {
   off: session(off),
   slightly: session({
@@ -126,13 +140,9 @@ export const states = {
     ...session({ ...stored, evidenceUnavailable: true, departures: [], why: "Compass found 1 departure." }, { route: routes.codex }),
     provider: "codex",
   },
-  "keep-goal": session({
-    kind: "result", answer: "absence", word: "Can't tell", checkedAgo: "6 min ago",
-    why: "A later direction of yours is unsettled.",
-  }, {
+  "keep-goal": session(unsettledCheck, {
     unsettled: true,
-    step: { kind: "edit-goal", control: "goal-editor", destination: "board",
-      sentence: keepAdvice.replace("keep the goal.", "keep the goal on the Compass board.") },
+    step: { kind: "edit-goal", control: "goal-editor", destination: "board", sentence: boardKeepAdvice },
     keep: {
       sentence: keepAdvice, messages: [{ fact_id: "message", at: 1, text: "Add postcode validation." }],
       request: { harness: "claude", sid: base.sid, expected_revision: goal.revision, settle_through: 1, paseo_keep: "0".repeat(64) },
@@ -159,6 +169,16 @@ export const states = {
     next: "Check that this session appears on the Compass board.", destination: "board" } },
   paused: session(off, { blocked: { reason: "AI use is paused.",
     next: "Resume AI use on the Compass board.", destination: "board" }, reading: base.reading }),
+  "keep-at-limit": keepAtLimit("You can check progress again at 14:35."),
+  "keep-at-limit-no-reset": keepAtLimit("Wait for the next update."),
+  "restart-checks": session({ kind: "unchecked" }, {
+    blocked: { reason: "Checks are turned off for this run.",
+      next: "Model calls are off for this run. Restart without --no-observer-model or its alias --no-harness-usage to allow a reading." },
+    reading: undefined,
+  }),
+  "first-pause": session({ kind: "unchecked" }, {
+    blocked: { reason: "AI use is paused.", next: "Resume AI use on the Compass board.", destination: "board" },
+  }),
   "daily-cap": blocked("You reached the daily limit for checks.", "You can check progress again at 14:35.", { limit: 100, used: 100 }),
   "daily-cap-no-reset": session({ kind: "unchecked" }, {
     blocked: { reason: "Daily check limit reached.", next: "Wait for the next update." },
