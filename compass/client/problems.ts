@@ -41,12 +41,13 @@ export function policyProblem(reason: string | null, retryAt?: number) {
   switch (reason) {
     case "model-calls-paused": return { ...problem(reason), paused: true };
     case "daily-cap": {
+      const limit = { ...problem(reason), dailyCap: true };
       const clock = time(retryAt);
-      if (!clock || retryAt == null) return problem(reason);
+      if (!clock || retryAt == null) return limit;
       const at = new Date(retryAt * 1000);
       const now = new Date();
       const day = at > now && at.toDateString() !== now.toDateString() ? " tomorrow" : "";
-      return { ...problem(reason), next: `You can check progress again at ${clock}${day}.` };
+      return { ...limit, next: `You can check progress again at ${clock}${day}.` };
     }
     case "store-unavailable":
     case "run-disabled":

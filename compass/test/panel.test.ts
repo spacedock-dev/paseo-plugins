@@ -2001,6 +2001,8 @@ it.each([[0, "under 1 min"], [3900, "1 h 5 min"]])(
     expect(text()).toContain("Running for Unavailable Files changed 1");
   });
 
+const boardKeepReview = "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal on the Compass board.";
+
 function reviewPanel(index = 12) {
   const p = sample(index);
   p.keep_goal = JSON.parse(readFileSync(new URL("./fixtures/keep-goal.json", import.meta.url), "utf8"));
@@ -3284,7 +3286,8 @@ it("The reader sees a Keep refusal that repeats the board step only once", async
   expect(text().split(reason)).toHaveLength(2);
   plainBoardHelp(direction);
   emit({ ...p, reading_reason: "daily-cap" });
-  expect(text().split(reason)).toHaveLength(2);
+  expect(text().split(boardKeepReview)).toHaveLength(2);
+  expect(text()).not.toContain("Then check progress again.");
   plainBoardHelp(direction);
 });
 
@@ -3380,7 +3383,8 @@ it.each(["refusal", "review"])("The reader sees the location once in a blocked K
   await press("Keep goal");
   emit({ ...p, reading_reason: "daily-cap" });
   expect(text()).toContain(reason);
-  expect(text()).toContain(p.next_step!.sentence);
+  expect(text()).toContain(boardKeepReview);
+  expect(text()).not.toContain("Then check progress again.");
   expect(text().split(direction)).toHaveLength(2);
 });
 
@@ -4357,4 +4361,99 @@ it("The reader waits at the daily limit even if the saved check still asks for a
   emit(panelSchema.parse(p));
   expect(text()).toContain("Next step Wait for the next update.");
   expect(text()).not.toContain("Restart");
+});
+
+it.each(["without", "with"])("The reader sees the wait last after Keep fails at the daily limit %s a reset time", async reset => {
+  vi.setSystemTime(new Date(2030, 0, 1, 7, 30));
+  render();
+  const p = reviewPanel();
+  emit(panelSchema.parse(p));
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "The list changed." });
+  await press("Keep goal");
+  expect(text()).toContain(p.next_step!.sentence);
+  p.reading_reason = "daily-cap";
+  if (reset === "with") p.retry_at = new Date(2030, 0, 1, 8, 5).getTime() / 1000;
+  p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence: "Daily check limit reached." };
+  emit(panelSchema.parse(p));
+  const card = text().split("Is it on track? ")[1].split(" At a glance")[0];
+  const wait = reset === "with" ? "You can check progress again at 08:05." : "Wait for the next update.";
+  expect(card).toContain("The list changed. " + boardKeepReview);
+  expect(card).not.toMatch(/Then check progress again|Check progress|Uses AI/);
+  expect(card.split("Next step")).toHaveLength(2);
+  expect(card.endsWith("Next step " + wait)).toBe(true);
+});
+
+it.each(["an untyped step and eligibility", "eligibility alone", "an untyped step alone"])(
+  "The reader sees one board restart instruction from %s", source => {
+    render();
+    const p = sample(10);
+    p.reading_job = null;
+    const restart = p.next_step!.sentence;
+    delete p.next_step!.kind;
+    if (source === "eligibility alone") p.next_step = null;
+    if (source === "an untyped step alone") p.session.reading_eligibility = null;
+    emit(panelSchema.parse(p));
+    expect(text()).toContain("Next step " + restart);
+    expect(text().split(restart)).toHaveLength(2);
+    expect(text()).not.toMatch(/Restart Compass with checks enabled|Uses AI/);
+  });
+
+it("The reader waits at the daily limit when a first check still suggests resuming AI", () => {
+  render();
+  const p = livePanel();
+  p.reading_reason = "daily-cap";
+  p.next_step = sample(14).next_step;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step Wait for the next update.");
+  expect(text()).not.toMatch(/Resume AI|Uses AI/);
+});
+
+it("The reader sees how to resume AI when a first paused check has no step", () => {
+  render();
+  const p = sample(2);
+  p.reading_reason = "model-calls-paused";
+  p.next_step = null;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("AI use is paused. Next step Resume AI use on the Compass board.");
+  expect(text()).not.toContain("Uses AI");
+});
+
+it("The reader keeps unrelated eligibility advice alongside the fallback restart", () => {
+  render();
+  const p = ready();
+  p.reading_reason = "run-disabled";
+  p.next_step = { control: null, sentence: "Restart your terminal." };
+  p.session.reading_eligibility = { ok: false, reason: "settling", until: 1001, sentence: "Still settling." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Still settling. Next step Restart Compass with checks enabled.");
+  expect(text()).not.toContain("Restart your terminal.");
+});
+
+it("The reader waits if the limit arrives before the Keep refusal and sees the retry again when it lifts", async () => {
+  render();
+  const p = reviewPanel();
+  emit(p);
+  let finish!: (answer: object) => void;
+  invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await press("Keep goal");
+  emit({ ...p, reading_reason: "daily-cap" });
+  await act(async () => { finish({ state: "keep-refused", reason: "The list changed. Then check progress again." }); });
+  expect(text()).toContain("The list changed.");
+  expect(text()).toContain("Next step Wait for the next update.");
+  expect(text()).not.toContain("Then check progress again.");
+  emit(p);
+  expect(text()).toContain(p.next_step!.sentence);
+  expect(text()).not.toContain("Wait for the next update.");
+});
+
+it("The reader sees one restart when eligibility gives just the instruction", () => {
+  render();
+  const p = sample(10);
+  p.reading_job = null;
+  p.next_step = null;
+  const restart = "Restart without --no-observer-model or its alias --no-harness-usage to allow a reading.";
+  p.session.reading_eligibility!.sentence = restart;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step " + restart);
+  expect(text().split("Restart")).toHaveLength(2);
 });

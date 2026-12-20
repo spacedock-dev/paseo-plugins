@@ -184,6 +184,11 @@ time, including when you reach the limit as you press Check progress.
 If the limit lifts the next day, the time includes “tomorrow”.
 If the board gives no reset time, wait for the next update. This also
 applies when a saved check asks you to check a later direction again.
+If Keep goal fails at the limit, the panel shows what went wrong and
+how to review your messages on the board. The wait comes last.
+
+If checks are off for this run, the panel shows the board's restart
+instruction once, even on older boards.
 
 A failed or cancelled check shows the board's advice when available.
 Only you can start another check. If a check is already running, you
@@ -301,8 +306,9 @@ position, the panel leaves the draft note in place.
 
 The [approved design](design/README.md)
 covers 49 states. The [capture harness](design/capture/) opens those states
-and examples of a missing installation, missing Codex evidence, a daily
-limit without a reset time and a Keep goal offer in Paseo
+and examples of a missing installation, missing Codex evidence, a first
+pause, a restart, a daily limit without a reset time and a Keep goal
+offer or refusal in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
 desktop, narrow and phone layouts in both themes. A second command captures
 the workspace badge. Both commands write only inside their own output folder

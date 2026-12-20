@@ -271,23 +271,25 @@ export function CheckCard(props: Props) {
   const { blocked, keepError, step, check } = props.data.session;
   // Keep the labeled next step when a prior failure repeats the policy advice.
   const policy = check.kind !== "job" ? blocked : undefined;
-  const take = cardAdvice(policy?.next);
-  const guidance = policy && { ...policy, reason: take(policy.reason) };
+  // After a failed Keep, the daily wait replaces the board review's retry sentence.
+  const wait = policy?.dailyCap && keepError ? policy.next : undefined;
+  const take = cardAdvice(policy?.next, wait && "Then check progress again.");
+  const guidance = policy && { ...policy, reason: take(policy.reason), next: wait ? "" : policy.next };
   const visible = guidance && (check.kind === "stopped" || check.kind === "stale")
     ? { ...check, reason: take(check.reason ?? "") } : check;
   const data = guidance ? { ...props.data, session: { ...props.data.session, blocked: guidance, check: visible } } : props.data;
   const refusal = blocked && keepError && take(keepError);
   const fallback = blocked && keepError ? reviewAdvice(step, keepError) : undefined;
   const review = fallback && take(fallback);
+  const message = (refusal || review) && <Text style={s.why}>{[refusal, review].filter(Boolean).join(" ")}</Text>;
   return (
     <View style={s.card}>
       <Text accessibilityRole="header" style={s.question}>Is it on track?</Text>
       <Body {...props} data={data} />
-      {blocked && (refusal || review) && <Next>
-        <Text style={s.why}>{[refusal, review].filter(Boolean).join(" ")}</Text>
-      </Next>}
+      {message && (wait ? message : <Next>{message}</Next>)}
       {blocked && <BoardDirection required={!!(keepError || guidance?.destination)}
         advice={[failure(visible), guidance?.reason, guidance?.next, refusal, review]} />}
+      {wait && <Next>{wait}</Next>}
     </View>
   );
 }

@@ -12,10 +12,13 @@ npm install --prefix compass/design/capture --no-save --no-package-lock @getpase
 compass/design/capture/node_modules/.bin/playwright install chromium
 ```
 
-Capture one [example](../states.ts) by name or all 53 examples. The setup
+Capture one [example](../states.ts) by name or all 57 examples. The setup
 examples include `not-installed`, `docker`, `second-host` and `multiple-boards`.
 Use `codex-no-line` for missing departure evidence, `daily-cap-no-reset` for a
 limit without a reset time and `keep-goal` to review a later message.
+After Keep goal fails, compare `keep-at-limit` with `keep-at-limit-no-reset`.
+Use `restart-checks` for the board's restart instruction and `first-pause`
+for a paused first check with no step from the board.
 
 ```sh
 node compass/design/capture/shots.mjs off

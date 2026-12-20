@@ -19,7 +19,7 @@ type Follow = {
 };
 type BoardAdvice = { destination?: "board" };
 export type Step = NonNullable<Panel["next_step"]> & BoardAdvice & { boardReview?: boolean };
-export type Problem = BoardAdvice & { reason: string; next: string; paused?: boolean; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
+export type Problem = BoardAdvice & { reason: string; next: string; paused?: boolean; dailyCap?: boolean; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
 type Revision = { text: string; source: string; time: string };
 export type Goal =
   | { kind: "none" | "refused"; bindingWhy?: string }
