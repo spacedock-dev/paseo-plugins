@@ -114,9 +114,10 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
   const { blocked } = data.session;
   const codex = data.provider === "codex";
   const level = result.answer === "stored" && !codex ? result.level : undefined;
-  const title = result.answer === "absence" ? result.word : !level ?
-    result.departures.length ? `Departs from your goal · ${result.departures.length}` : "No departure found in what Compass read"
-    : level;
+  const canCheck = result.answer === "stored" ? !result.retryBlocked : data.session.step?.control === "check-progress";
+  const title = result.answer === "absence" ? result.word :
+    level ?? (result.departures.length ? `Departs from your goal · ${result.departures.length}` :
+      result.evidenceUnavailable ? "Departure evidence unavailable" : "No departure found in what Compass read");
   const since = result.entriesSince === 1 ? " · 1 new entry since" :
     result.entriesSince ? ` · ${result.entriesSince} new entries since` : "";
   return (
@@ -141,7 +142,7 @@ function Answer({ data, edit, result }: Props & { result: Result }) {
       {!result.estimate && <Text style={[s.caption, { marginTop: 10 }]}>
         {checkTime(result.checkedAgo)}{since}
       </Text>}
-      {!blocked && !data.steerRefusal && (result.answer === "stored" || data.session.step?.control === "check-progress") && <CheckButton data={data} again={!result.estimate} />}
+      {!blocked && !data.steerRefusal && canCheck && <CheckButton data={data} again={!result.estimate} />}
     </>
   );
 }

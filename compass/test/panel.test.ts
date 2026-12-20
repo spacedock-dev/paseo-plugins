@@ -1385,7 +1385,7 @@ it("The reader sees the newest healthy board's port only in technical details wi
 
 it.each([
   ["model-calls-paused", "AI use is paused.", "Resume AI use on the Compass board."],
-  ["daily-cap", "You reached the daily limit for checks.", "Wait until tomorrow for another check."],
+  ["daily-cap", "You reached the daily limit for checks.", "Wait for the next update."],
   ["run-disabled", "Checks are turned off for this run.", "Restart Compass with checks enabled."],
   ["store-unavailable", "Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."],
 ])("The reader keeps the last saved check and one instruction when a press hits %s", async (state, reason, step) => {
@@ -1417,7 +1417,7 @@ it("The reader sees the published pause instruction and failure without unrelate
   q.reading_reason = "daily-cap";
   q.next_step = p.next_step;
   emit(q);
-  expect(text()).toContain("Wait until tomorrow for another check.");
+  expect(text()).toContain("Wait for the next update.");
   expect(text()).not.toMatch(/Resume AI|Check progress again|Settle the direction/);
 });
 
@@ -2384,9 +2384,9 @@ it("The reader sees the local retry time after a press and the updated time on t
   expect(text()).toContain("You can check progress again at 08:05.");
   emit(panelSchema.parse({ ...ready(), reading_reason: "daily-cap", retry_at: retry_at + 60 }));
   expect(text()).toContain("You can check progress again at 08:06.");
-  expect(text()).not.toMatch(/08:05|Wait until tomorrow|Uses AI/);
+  expect(text()).not.toMatch(/08:05|Wait for the next update|Uses AI/);
   emit(panelSchema.parse({ ...ready(), reading_reason: "daily-cap", retry_at: "bad" }));
-  expect(text()).toContain("Wait until tomorrow for another check.");
+  expect(text()).toContain("Wait for the next update.");
 });
 
 it("The reader can tell disabled goals from a store notice and an older board", () => {
@@ -4237,5 +4237,124 @@ it.each([9, 10, 14])("The reader sees the board's blocked instruction once in ca
   }
   emit(p);
   expect(text().split(sentence)).toHaveLength(2);
-  expect(text()).not.toContain("Uses AI");
+  expect(text()).toContain("Next step " + sentence);
+  expect(text()).not.toMatch(/Restart Compass with checks enabled|Uses AI/);
+});
+
+it("The reader waits for the next update when a first check has no reset time", () => {
+  render();
+  const p = livePanel();
+  p.reading_reason = "daily-cap";
+  p.next_step = { kind: "wait", control: null, sentence: "Daily check limit reached." };
+  p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence: p.next_step.sentence };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Daily check limit reached. Next step Wait for the next update.");
+  expect(text()).not.toMatch(/tomorrow|Check progress|Uses AI/);
+});
+
+it("The reader waits until the same local time for a settled direction and a changed record", () => {
+  vi.setSystemTime(new Date(2030, 0, 1, 7, 30));
+  render();
+  const p = settledSample(12);
+  const retry = "Check progress again to see whether the later direction still matters.";
+  p.drift_view.analysis!.reasons = ["later-direction"];
+  p.next_step = { control: "check-progress", sentence: retry };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(retry);
+  p.reading_reason = "daily-cap";
+  p.retry_at = new Date(2030, 0, 1, 8, 5).getTime() / 1000;
+  p.session.reading_eligibility = { ok: false, reason: null, until: null, sentence: "Daily check limit reached." };
+  p.next_step.control = null;
+  emit(panelSchema.parse(p));
+  const wait = "Next step You can check progress again at 08:05.";
+  expect(text().split(wait)).toHaveLength(2);
+  expect(text()).not.toMatch(/Check progress again|Uses AI/);
+  p.drift_view.analysis!.reasons.push("record-changed");
+  p.next_step = { kind: "wait", control: null, sentence: "Daily check limit reached." };
+  emit(panelSchema.parse(p));
+  expect(text().split(wait)).toHaveLength(2);
+  expect(text()).not.toMatch(/Check progress again|Uses AI/);
+});
+
+it("The reader can recheck a counted Codex departure without a matching line", () => {
+  render();
+  const p = ready();
+  p.session.harness = p.drift_view.harness = "codex";
+  Object.assign(p.drift_view, { pill: null, analysis: null, departures: ["goal"], lines: [] });
+  emit(panelSchema.parse(p));
+  expect(text()).not.toMatch(/No departure found|Steer back|Put in composer/);
+  expect(text()).toContain("Departure evidence unavailable");
+  expect(text().split("Compass found 1 departure.")).toHaveLength(2);
+  expect(button("Check progress again").disabled).toBe(false);
+  p.drift_view.lines = [{ key: "other", state: "cant-tell" }];
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Departure evidence unavailable");
+  expect(button("Check progress again").disabled).toBe(false);
+  p.reading_reason = "daily-cap";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Compass found 1 departure.");
+  expect(text()).not.toMatch(/No departure found|Check progress again|Uses AI/);
+});
+
+it("The reader can edit a vague Codex goal but can only retry a counted departure when eligible", () => {
+  focus = "b";
+  render();
+  const p = settledSample(11);
+  const vague = sample(13);
+  p.line_steps = {};
+  p.session.annotation_goal = vague.session.annotation_goal;
+  Object.assign(p.drift_view, { stale: null, departures: ["line_1"], lines: vague.drift_view.lines });
+  p.next_step = vague.next_step;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Departure evidence unavailable");
+  expect(text()).toContain("Compass found 1 departure.");
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(text()).not.toMatch(/Check progress again|Uses AI/);
+
+  p.drift_view.analysis = vague.drift_view.analysis;
+  emit(panelSchema.parse(p));
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(button("Check progress again").disabled).toBe(false);
+});
+
+it("The reader sees the conditional Keep instruction once and can choose either action", () => {
+  render();
+  const p = reviewPanel();
+  p.next_step!.kind = "edit-goal";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain(p.next_step!.sentence);
+  expect(text().split("If it doesn't, keep the goal")).toHaveLength(2);
+  expect(button("Edit goal").disabled).toBe(false);
+  expect(button("Keep goal").disabled).toBe(false);
+});
+
+it("The reader keeps the fallback restart step if a saved check has blank advice", () => {
+  render();
+  const p = ready();
+  p.reading_reason = "run-disabled";
+  p.next_step = { kind: "restart-model-calls", control: null, sentence: " " };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step Restart Compass with checks enabled.");
+});
+
+it("The reader still sees why a Claude Code level was withheld beside a count without lines", () => {
+  render();
+  const p = ready();
+  p.drift_view.pill = null;
+  p.drift_view.analysis = { level: "not_enough", reasons: ["scan-incomplete"], withheld: true };
+  p.drift_view.departures = ["goal"];
+  p.drift_view.lines = [];
+  emit(panelSchema.parse(p));
+  expect(text()).toMatch(/Can't tell.*Compass found 1 departure.*The record was not read in full/);
+  expect(text()).not.toContain("Departure evidence unavailable");
+});
+
+it("The reader waits at the daily limit even if the saved check still asks for a restart", () => {
+  render();
+  const p = ready();
+  p.reading_reason = "daily-cap";
+  p.next_step = { kind: "restart-model-calls", control: null, sentence: "Restart Compass with checks enabled." };
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step Wait for the next update.");
+  expect(text()).not.toContain("Restart");
 });
