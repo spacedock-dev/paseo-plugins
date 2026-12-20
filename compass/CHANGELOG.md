@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.5...compass-v0.1.6) (2026-12-20)
+
+
+### Bug Fixes
+
+* **compass:** end a failed Keep at the daily limit with the wait and show the restart instruction once ([#106](https://github.com/spacedock-dev/paseo-plugins/issues/106)) ([d58548e](https://github.com/spacedock-dev/paseo-plugins/commit/d58548e88b0afc4192fa7428ce3081c158b9e8de))
+* **compass:** show the daily wait and each board instruction once ([#104](https://github.com/spacedock-dev/paseo-plugins/issues/104)) ([a67c137](https://github.com/spacedock-dev/paseo-plugins/commit/a67c13724edf9715645b37e4c89f0b5acedf4ab5))
+
 ## [0.1.5](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.4...compass-v0.1.5) (2026-12-19)
 
 
