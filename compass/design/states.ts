@@ -78,6 +78,7 @@ function stopped(reason: string, action: "Refresh" | "Reload goal" | "retry" = "
   return session({ kind: "stopped", reason, action });
 }
 const unchecked = session({ kind: "unchecked" });
+const keepAdvice = "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.";
 
 export const states = {
   off: session(off),
@@ -121,6 +122,22 @@ export const states = {
   withdrawn: session({ kind: "stale", checkedAgo: "6 min ago", stale: "withdrawn" }),
   codex: { ...session({ ...off, level: undefined }, { route: routes.codex }), provider: "codex" },
   "codex-clear": { ...session({ ...on, level: undefined }, { ...early, route: routes.codex }), provider: "codex" },
+  "codex-no-line": {
+    ...session({ ...stored, evidenceUnavailable: true, departures: [], why: "Compass found 1 departure." }, { route: routes.codex }),
+    provider: "codex",
+  },
+  "keep-goal": session({
+    kind: "result", answer: "absence", word: "Can't tell", checkedAgo: "6 min ago",
+    why: "A later direction of yours is unsettled.",
+  }, {
+    unsettled: true,
+    step: { kind: "edit-goal", control: "goal-editor", destination: "board",
+      sentence: keepAdvice.replace("keep the goal.", "keep the goal on the Compass board.") },
+    keep: {
+      sentence: keepAdvice, messages: [{ fact_id: "message", at: 1, text: "Add postcode validation." }],
+      request: { harness: "claude", sid: base.sid, expected_revision: goal.revision, settle_through: 1, paseo_keep: "0".repeat(64) },
+    },
+  }),
   unsupported: { ...problem("Compass can't check this kind of session yet.", "Open a Claude Code or Codex session."), provider: "gemini" },
   "first-press": session({ ...checking, notice: routes.claude.disclosure }),
   privacy: { ...session(off), privacyOpen: true },
@@ -143,6 +160,9 @@ export const states = {
   paused: session(off, { blocked: { reason: "AI use is paused.",
     next: "Resume AI use on the Compass board.", destination: "board" }, reading: base.reading }),
   "daily-cap": blocked("You reached the daily limit for checks.", "You can check progress again at 14:35.", { limit: 100, used: 100 }),
+  "daily-cap-no-reset": session({ kind: "unchecked" }, {
+    blocked: { reason: "Daily check limit reached.", next: "Wait for the next update." },
+  }),
   failed: stopped("The check timed out."),
   cancelled: stopped("Check cancelled."),
   conflict: {

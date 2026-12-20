@@ -42,7 +42,7 @@ export type Result = {
   capacity?: { promptKB: number; maximumKB: number };
 } & (
   | { answer: "absence"; lean?: string; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
-  | { answer: "stored"; level?: Level; departures: Departure[]; steer?: string }
+  | { answer: "stored"; level?: Level; evidenceUnavailable?: boolean; departures: Departure[]; steer?: string }
 );
 export type Check =
   | { kind: "unchecked" }

@@ -134,6 +134,9 @@ names up to two cited entries with their local times when available.
 For more entries, it gives the number cited and a time range if every
 entry has a time. The reading’s detail follows. If Compass gives only
 the reason, the panel reports a departure without a count.
+If Compass counts a Codex departure but provides no matching line, the
+panel shows the count and says “Departure evidence unavailable”. You
+can check again when checks are available. Steer back needs a matching line.
 
 When a check shows a departure, Steer back can suggest a message. Choose
 Copy or Put in composer. If the previewed departures change or disappear,
@@ -179,7 +182,8 @@ When AI use is paused, the resume step follows that summary.
 At the daily limit, the panel shows the next check time in your local
 time, including when you reach the limit as you press Check progress.
 If the limit lifts the next day, the time includes “tomorrow”.
-Older boards that omit the time keep the “Wait until tomorrow” message.
+If the board gives no reset time, wait for the next update. This also
+applies when a saved check asks you to check a later direction again.
 
 A failed or cancelled check shows the board's advice when available.
 Only you can start another check. If a check is already running, you
@@ -297,7 +301,8 @@ position, the panel leaves the draft note in place.
 
 The [approved design](design/README.md)
 covers 49 states. The [capture harness](design/capture/) opens those states
-and a missing installation example in Paseo
+and examples of a missing installation, missing Codex evidence, a daily
+limit without a reset time and a Keep goal offer in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
 desktop, narrow and phone layouts in both themes. A second command captures
 the workspace badge. Both commands write only inside their own output folder

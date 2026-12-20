@@ -17,7 +17,7 @@ const problems = new Map<string, [string, string, "board"?]>([
   ["goals-off", ["Goals are off for this Compass run.", "Restart Compass without --no-annotations to turn goals back on."]],
   ["goal", ["Saved goal unavailable", "Check that Compass can read its saved goals."]],
   ["model-calls-paused", ["AI use is paused.", "Resume AI use on the Compass board.", "board"]],
-  ["daily-cap", ["You reached the daily limit for checks.", "Wait until tomorrow for another check."]],
+  ["daily-cap", ["You reached the daily limit for checks.", "Wait for the next update."]],
   ["store-unavailable", ["Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."]],
   ["run-disabled", ["Checks are turned off for this run.", "Restart Compass with checks enabled."]],
   ["route", ["No check model is available.", "Check the model and sign-in on the Compass board.", "board"]],
@@ -75,7 +75,10 @@ export function cardAdvice(...published: (string | undefined)[]) {
     // Leave separators on the following sentence and keep examples after
     // dotted abbreviations such as "e.g." with the instruction they explain.
     return text.split(/(?<=[.!?])(?<!\b\w\.\w\.)(?=\s)/).filter(part => {
-      const sentence = part.trimStart();
+      // The board step names the location and the local Keep offer omits it.
+      const words = part.trimStart();
+      const sentence = words === "If it doesn't, keep the goal on the Compass board."
+        ? "If it doesn't, keep the goal." : words;
       if (seen.has(sentence)) return false;
       seen.add(sentence);
       return true;

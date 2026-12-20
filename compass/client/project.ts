@@ -217,6 +217,9 @@ function answer({ panel: p, stopped }: Snapshot): Check {
   };
   // A pill is optional. The board publishes the finding and evidence separately.
   if (!level && !findings.length) {
+    if (codex && summary) {
+      return { ...result, answer: "stored", departures: findings, evidenceUnavailable: true };
+    }
     if (p.goal_messages_only || d.goal_messages_only) {
       return { ...result, answer: "absence", word: "Can't tell", retryBesideEdit: !retryBlocked(p),
         why: p.explanation || "Compass’s reader thought your goal looked done. It cited only the agent’s messages, so Compass couldn’t verify the result." };
@@ -287,9 +290,12 @@ export function project(snapshot: Snapshot, target: Target, title: string): Pane
     !route || !disclosure || (route.provider !== "claude" && route.provider !== "codex") || (route.provider === "claude" && !route.model) ? problem("route") :
     eligibility?.ok === false ? { reason: specific || "Compass can't check yet.",
       ...(wait && eligibility.reason === null && held === wait ? { next: "" } : eligibilityAdvice(eligibility.reason)) } : undefined);
-  if (blocked && check.kind === "unchecked" && step &&
-      ((policy === "run-disabled" && step.kind === "restart-model-calls") ||
-       (policy === "model-calls-paused" && step.kind === "resume-ai"))) blocked.next = step.sentence;
+  if (blocked && policy === "run-disabled" && step?.kind === "restart-model-calls") {
+    blocked.next = nonblank(step.sentence) || blocked.next;
+  }
+  if (blocked && policy === "model-calls-paused" && check.kind === "unchecked" && step?.kind === "resume-ai") {
+    blocked.next = step.sentence;
+  }
   if (blocked && policy === "model-calls-paused" && step && (step.control === "resume-ai" || check.kind === "stopped")) {
     if (step.control !== "goal-editor" && step.control !== "check-progress") {
       blocked.next = step.sentence;
