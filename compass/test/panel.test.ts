@@ -4353,11 +4353,13 @@ it("The reader still sees why a Claude Code level was withheld beside a count wi
   expect(text()).not.toContain("Departure evidence unavailable");
 });
 
-it("The reader waits at the daily limit even if the saved check still asks for a restart", () => {
+it.each(["typed", "untyped"])("The reader waits at the daily limit even if the saved check still asks for a restart (%s)", source => {
   render();
   const p = ready();
   p.reading_reason = "daily-cap";
-  p.next_step = { kind: "restart-model-calls", control: null, sentence: "Restart Compass with checks enabled." };
+  p.next_step = source === "typed"
+    ? { kind: "restart-model-calls", control: null, sentence: "Restart Compass with checks enabled." }
+    : { control: null, sentence: sample(10).next_step!.sentence };
   emit(panelSchema.parse(p));
   expect(text()).toContain("Next step Wait for the next update.");
   expect(text()).not.toContain("Restart");
@@ -4383,20 +4385,46 @@ it.each(["without", "with"])("The reader sees the wait last after Keep fails at 
   expect(card.endsWith("Next step " + wait)).toBe(true);
 });
 
-it.each(["an untyped step and eligibility", "eligibility alone", "an untyped step alone"])(
-  "The reader sees one board restart instruction from %s", source => {
-    render();
-    const p = sample(10);
-    p.reading_job = null;
-    const restart = p.next_step!.sentence;
-    delete p.next_step!.kind;
-    if (source === "eligibility alone") p.next_step = null;
-    if (source === "an untyped step alone") p.session.reading_eligibility = null;
-    emit(panelSchema.parse(p));
-    expect(text()).toContain("Next step " + restart);
-    expect(text().split(restart)).toHaveLength(2);
-    expect(text()).not.toMatch(/Restart Compass with checks enabled|Uses AI/);
-  });
+it("The reader sees the labelled Keep refusal and retry when the store is unavailable", async () => {
+  render();
+  const p = reviewPanel();
+  emit(panelSchema.parse(p));
+  invoke.mockResolvedValueOnce({ state: "keep-refused", reason: "The list changed." });
+  await press("Keep goal");
+  p.reading_reason = "store-unavailable";
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step The list changed. " + p.next_step!.sentence);
+});
+
+it("The reader gets the full typed restart step when eligibility gives the standard instruction", () => {
+  render();
+  const p = sample(10);
+  p.reading_job = null;
+  const restart = p.next_step!.sentence + " Reopen the session.";
+  p.next_step!.sentence = restart;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step " + restart);
+});
+
+const boardRestart = sample(10).next_step!.sentence;
+it.each([
+  ["an untyped step and eligibility", boardRestart, boardRestart],
+  ["eligibility alone", null, boardRestart],
+  ["an untyped step alone", boardRestart, null],
+  ["a padded untyped step", ` ${boardRestart} `, null],
+  ["padded eligibility", null, ` ${boardRestart} `],
+])("The reader sees one board restart instruction from %s", (_, step, held) => {
+  render();
+  const p = sample(10);
+  p.reading_job = null;
+  p.next_step = step ? { control: null, sentence: step } : null;
+  if (held) p.session.reading_eligibility!.sentence = held;
+  else p.session.reading_eligibility = null;
+  emit(panelSchema.parse(p));
+  expect(text()).toContain("Next step " + boardRestart);
+  expect(text().split("Restart")).toHaveLength(2);
+  expect(text()).not.toMatch(/Restart Compass with checks enabled|Uses AI/);
+});
 
 it("The reader waits at the daily limit when a first check still suggests resuming AI", () => {
   render();
