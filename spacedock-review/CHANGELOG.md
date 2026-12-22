@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/spacedock-dev/paseo-plugins/compare/spacedock-review-v0.1.1...spacedock-review-v0.1.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **spacedock-review:** keep agent updates on the original review and report the delivered version ([#89](https://github.com/spacedock-dev/paseo-plugins/issues/89)) ([9249aca](https://github.com/spacedock-dev/paseo-plugins/commit/9249acae0b560209b4f828c7e037550a206794a7))
+
 ## [0.1.1](https://github.com/spacedock-dev/paseo-plugins/compare/spacedock-review-v0.1.0...spacedock-review-v0.1.1) (2026-12-14)
 
 
