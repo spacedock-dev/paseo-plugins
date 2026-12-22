@@ -2,7 +2,7 @@ import { useAgent, useRpc, useSubscription, useWorkspaceLayout, type PluginWorks
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Text, View } from "react-native";
-import { cancelRpc, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
+import { cancelRpc, departureEvidence, keepRpc, pressRpc, saveRpc, sessionBinding, watch, type Panel as BoardPanel, type PanelEvent, type PressResult } from "../shared/compass";
 import { LivePanel } from "./SteerBack";
 import { eligibilityStep, policyProblem, problem } from "./problems";
 import { jobNotice, project, running, type Snapshot, type Target } from "./project";
@@ -46,7 +46,7 @@ function identity({ panel, port, binding }: Snapshot): Identity {
     scope: JSON.stringify([port, sessionBinding(binding), harness, sid, resume_id]),
     revision: annotation_revision ?? 0,
     jobId: panel.reading_job?.id,
-    policy: policyProblem(panel.reading_reason),
+    policy: policyProblem(panel.reading_reason, panel.retry_at),
   };
 }
 
@@ -94,6 +94,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
   const refresh = useCallback(() => setGeneration(++stream.current), []);
   const current = useRef<Identity | undefined>(undefined);
   const [event, setEvent] = useState<PanelEvent>();
+  const reviewScope = useRef<string | undefined>(undefined);
   const [privacy, setPrivacy] = useState({ binding: "", open: false, changed: false });
   const [edit, setEdit] = useState<Edit>();
   const [override, setOverride] = useState<ActionMessage>();
@@ -143,8 +144,12 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       incoming.jobId || settled) ? undefined : old);
     current.current = incoming;
     setEvent(next);
+    // A changed press clears the active identity, but the reload still
+    // needs to compare disclosures for the same session.
+    const reviewing = incoming && incoming.scope === reviewScope.current;
+    if (incoming) reviewScope.current = undefined;
     if (next.state === "panel") setPrivacy(old => {
-      if (!same) return { binding: next.binding, open: false, changed: false };
+      if (!same && !reviewing) return { binding: next.binding, open: false, changed: false };
       return old.binding === next.binding ? old : { ...old, binding: next.binding, changed: true };
     });
     const watched = next.state === "panel" && next.panel.reading_job;
@@ -154,7 +159,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       if (old && newerCheck(next, old.attempt)) return undefined;
       if (old?.kind === "policy") {
         // One read may already have been in flight when the press was refused.
-        if (old.rechecked || policyProblem(next.panel.reading_reason)) return undefined;
+        if (old.rechecked || incoming?.policy) return undefined;
         return { ...old, rechecked: true };
       }
       if (old?.kind === "stopped" && incoming?.policy) return undefined;
@@ -257,9 +262,12 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         stopped(attempt, answer.state === "cancelled" ? "Check cancelled." :
           eligibilityStep(answer.reason) ?? "Compass couldn't start the check.", "retry");
       } else {
-        const policy = policyProblem(answer.state);
+        const policy = policyProblem(answer.state, answer.retry_at);
         if (policy) setOverride({ attempt, kind: "policy", problem: policy });
-        else applyEvent(answer);
+        else {
+          if (answer.state === "changed") reviewScope.current = attempt.scope;
+          applyEvent(answer);
+        }
       }
     }
 
@@ -273,6 +281,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
       });
     } : undefined;
 
+    // A held press must not inherit a replacement handler on a watch update.
+    const evidenceKey = departureEvidence(panel);
     const displayed = { ...session, keep: review, keepError };
     return {
       ...data, session: override?.kind === "refused" ? { ...displayed, goal: { kind: "refused", bindingWhy: session.goal.bindingWhy } } :
@@ -280,6 +290,7 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
         { ...displayed, blocked, checksLeft: override?.kind === "policy" ? undefined : session.checksLeft,
           check: check.kind === "job" ? { ...check, notice } : check },
       edit: changed ? { text: "", changed } : edit && { ...edit, conflict, pending, awaiting: edit.conflict && edit.revision === revision },
+      checkKey: JSON.stringify([binding, revision, panel.checked_at, evidenceKey]), evidenceKey,
       privacyOpen: privacy.open,
       privacyChanged: privacy.changed,
       actions: {
@@ -315,8 +326,8 @@ function Live({ theme, layout, target, title, provider, status }: Props & {
               setEdit({ ...edit, error: result.reason });
             } else setEdit({ ...edit, error: "Compass couldn't save this goal." });
           }),
-        check: pending || active || blocked ? undefined : () => once({ ...issued, press: true },
-          () => press({ ...bound, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
+        check: pending || active || blocked || session.destinationSetup || session.unsettled ? undefined : () => once({ ...issued, press: true },
+          () => press({ ...bound, evidence: evidenceKey, revision, ...(session.goal.kind === "draft" && { adopt: true }) }), follow),
         cancel: pending || !active || active.cancelling ? undefined : () => once(issued,
           () => cancel({ ...bound, job: active.id }), (result, attempt) => {
             if (result.state === "cancelling") {

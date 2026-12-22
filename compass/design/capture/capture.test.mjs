@@ -278,7 +278,7 @@ test("The reader's default daemon stays untouched even if the OS selects port 67
 test("The reader can capture each approved state alone or in one complete set", async () => {
   const { captures } = await import("./shots.mjs");
   const all = captures("all");
-  assert.equal(new Set(all.map(shot => shot.file)).size, 50 * 6);
+  assert.equal(new Set(all.map(shot => shot.file)).size, 57 * 6);
   for (const id of new Set(all.map(shot => shot.state))) {
     assert.deepEqual(captures(id), all.filter(shot => shot.state === id));
     assert.equal(captures(id).length, 6);

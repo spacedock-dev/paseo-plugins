@@ -109,6 +109,8 @@ After `npm run ci`, CI installs the plugin into a throwaway Paseo daemon with `.
 3. Starts a daemon in a temporary home and installs the plugin folder from the clone.
 4. Passes only when `paseo plugin ls` shows the plugin `running`.
 
+CI then runs it again with `latest` as the second argument, which installs the latest `@getpaseo/cli` instead. A Paseo release can therefore fail a pull request that changed nothing wrong. The run on the minimum version shows which it is.
+
 On any failure it prints `paseo plugin logs <id>` and the daemon log. It never touches `~/.paseo`, so it is safe to run locally.
 
 Because it works from a clone, it sees only what is committed:
@@ -134,6 +136,7 @@ Every pull request also runs `node --test '.github/scripts/*.test.mjs'`. Besides
 
 - Keep a pull request to one plugin where you can.
 - Title it as a conventional commit scoped to the plugin folder, such as `fix(compass): keep the badge after a reload`. The title becomes the squash commit, and Release Please skips a commit whose title is not conventional. A change outside every plugin takes no scope, such as `docs: …` or `ci: …`.
+- Read [the lessons from earlier faults](.claude/skills/paseo-plugin-lessons/SKILL.md) before you change a plugin's code. The page says when to add one.
 - When you change a plugin's code, update its `BRIEFING.md`, or add a line reading `Briefing: no change` to the description. [The briefing check](#the-briefing-check) has the details.
 - Link the issue. Compass plugin work is tracked in spacedock-dev/compass, so use `Closes spacedock-dev/compass#123` there.
 - Pull requests are squash merged one at a time. A branch must be up to date with `main` to merge, so expect to update it after another pull request lands.
@@ -164,7 +167,7 @@ The Paseo registry reviews each release before listing it. Check these on the re
 
 ### After a release
 
-The registry does not pick up a Git plugin's new release on its own: it bumps npm plugins automatically, never Git ones. Submit each release to getpaseo/plugins right after its release pull request merges, or paseo.sh/plugins and `paseo plugin update` keep serving the previous version.
+The registry does not pick up a Git plugin's new release on its own: it bumps npm plugins automatically, never Git ones. The release workflow opens an issue here as a reminder. Submit each release to getpaseo/plugins right after its release pull request merges, or paseo.sh/plugins and `paseo plugin update` keep serving the previous version.
 
 `.github/scripts/registry-submit.mjs` compares each plugin's latest tag with its registry pin and prints the submission it would open. It posts nothing until you name the release you approved:
 

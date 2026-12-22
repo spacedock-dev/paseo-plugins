@@ -31,9 +31,9 @@ check is Out of date when the goal changed after it or Compass marks it stale.
 Codex, Can't tell and withheld checks add nothing unless they are out of date, and a
 row with nothing to show has no badge. The badge never starts a check.
 
-Show technical details shows the board's port, the check model and sign-in, and the
-daily checks left when Compass reports them. What is sent expands Compass's own
-description of what a check sends and where.
+Choose Show technical details to see the board's port, the check model, the CLI
+provider and the daily checks left when Compass reports them. What is sent
+expands Compass's own description of what a check sends and where.
 
 ## Setup
 
@@ -65,10 +65,11 @@ activity is your messages, on Claude Code the agent's messages, and commands wit
 their results, some output and the paths of files the agent wrote. By default the
 destination is Anthropic through your Claude Code CLI and its sign-in, or OpenAI
 through your Codex CLI and its sign-in. Your Claude Code settings can send it to
-Amazon Bedrock, Google Vertex AI or a host you configured instead. When Compass
-cannot name where your settings send it, What is sent says so, and a check still
-sends your goal and messages but no tool output, though on Claude Code the agent's
-messages may quote it. The Claude Code CLI also sends its working directory and
+Amazon Bedrock, Google Vertex AI or a host you configured instead. If Compass
+cannot name the destination, the check won't start. Choose a CLI provider on the
+Compass board or follow the board's setup instructions.
+
+The Claude Code CLI also sends its working directory and
 device details and, under a Claude account sign-in, your email address and account
 ID. A check spends your capacity and counts toward Compass's daily limit. Compass
 gives that model no tools through Claude Code and a read-only sandbox through Codex.

@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.1.6](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.5...compass-v0.1.6) (2026-12-20)
+
+
+### Bug Fixes
+
+* **compass:** end a failed Keep at the daily limit with the wait and show the restart instruction once ([#106](https://github.com/spacedock-dev/paseo-plugins/issues/106)) ([d58548e](https://github.com/spacedock-dev/paseo-plugins/commit/d58548e88b0afc4192fa7428ce3081c158b9e8de))
+* **compass:** show the daily wait and each board instruction once ([#104](https://github.com/spacedock-dev/paseo-plugins/issues/104)) ([a67c137](https://github.com/spacedock-dev/paseo-plugins/commit/a67c13724edf9715645b37e4c89f0b5acedf4ab5))
+
+## [0.1.5](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.4...compass-v0.1.5) (2026-12-19)
+
+
+### Bug Fixes
+
+* **compass:** bind a held check to what the reader saw and name the board's location once ([#102](https://github.com/spacedock-dev/paseo-plugins/issues/102)) ([5f76bf3](https://github.com/spacedock-dev/paseo-plugins/commit/5f76bf3b2d0f672ff0b2c7118a0756fc87f7339a))
+
+## [0.1.4](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.3...compass-v0.1.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* **compass:** bind the press to the shown provider, refuse a stale Steer back, and show board advice once with its location ([#99](https://github.com/spacedock-dev/paseo-plugins/issues/99)) ([a467c5e](https://github.com/spacedock-dev/paseo-plugins/commit/a467c5e1119f3f635ad31831a9cdd1ca17ad5018))
+* **compass:** don't start a check when Compass can't name the destination ([#101](https://github.com/spacedock-dev/paseo-plugins/issues/101)) ([b507013](https://github.com/spacedock-dev/paseo-plugins/commit/b5070130ad53d73bd8cbf63388db16615b5e004c))
+* **compass:** keep the panel's refusal reasons and show helper activity in the header ([#100](https://github.com/spacedock-dev/paseo-plugins/issues/100)) ([da94091](https://github.com/spacedock-dev/paseo-plugins/commit/da94091072c9cbf80f9765ef1f46512251453b60))
+* **compass:** send the reader's consent token with progress checks ([#96](https://github.com/spacedock-dev/paseo-plugins/issues/96)) ([c57ff59](https://github.com/spacedock-dev/paseo-plugins/commit/c57ff595813ccc4353d8acf02546a8dc280152fb))
+
+## [0.1.3](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.2...compass-v0.1.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **compass:** explain each level in the board's words and name the step the reader can take ([#92](https://github.com/spacedock-dev/paseo-plugins/issues/92)) ([1b0e093](https://github.com/spacedock-dev/paseo-plugins/commit/1b0e0937eeb0e38938d4370845cf90a10a20eca3))
+* **compass:** explain progress readings in the board's words ([#94](https://github.com/spacedock-dev/paseo-plugins/issues/94)) ([234ed56](https://github.com/spacedock-dev/paseo-plugins/commit/234ed566256b1ea2a5111383a8b6513038afe797))
+* **compass:** give a step the reader can take at the daily limit, with an open message and with goals off ([#91](https://github.com/spacedock-dev/paseo-plugins/issues/91)) ([f55a43d](https://github.com/spacedock-dev/paseo-plugins/commit/f55a43dd97938bf94ea1089d42d8fd79c3fb8087))
+* **compass:** require a shown disclosure and name only the route's destination ([#87](https://github.com/spacedock-dev/paseo-plugins/issues/87)) ([a43b625](https://github.com/spacedock-dev/paseo-plugins/commit/a43b62531b1c191d1aa9cb0c4ee5a915de1b6911))
+* **compass:** say where the Compass board is wherever the panel sends the reader there ([#93](https://github.com/spacedock-dev/paseo-plugins/issues/93)) ([b022bf1](https://github.com/spacedock-dev/paseo-plugins/commit/b022bf152fe653a715f2e5ff75ab3291c6ddcc03))
+* **compass:** show the lean, So far and the earlier level, as the Compass board does ([#90](https://github.com/spacedock-dev/paseo-plugins/issues/90)) ([a9ffb9c](https://github.com/spacedock-dev/paseo-plugins/commit/a9ffb9c0f6cfc8b20a84de05e05d600401c2ce6f))
+* **compass:** word a departure the way the board does ([#95](https://github.com/spacedock-dev/paseo-plugins/issues/95)) ([213b85b](https://github.com/spacedock-dev/paseo-plugins/commit/213b85b107b2095dcce0a7d190e1ca13c0689f40))
+
 ## [0.1.2](https://github.com/spacedock-dev/paseo-plugins/compare/compass-v0.1.1...compass-v0.1.2) (2026-12-15)
 
 

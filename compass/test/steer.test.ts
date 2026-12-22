@@ -10,7 +10,7 @@ import type { ZodType } from "zod";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CompassPanel } from "../client/data";
 import contribute from "../index.server";
-import type { Panel, PanelEvent } from "../shared/compass";
+import { departureEvidence, type Panel, type PanelEvent } from "../shared/compass";
 import { board, unchangedCopy } from "./board";
 
 const examples = JSON.parse(readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url), "utf8"));
@@ -139,11 +139,12 @@ async function open(provider = "claude", compact = false, departure = true, unda
   panel = structuredClone(examples[provider === "claude" ? 1 : 11].body);
   panel.reading_job = null;
   if (undated) panel.checked_at = null;
+  Object.assign(panel.drift_view, { unsettled: false, unsettled_count: 0 });
   panel.drift_view.stale = null;
   if (departure) {
     panel.drift_view.pill = { source: "analysis", level: "high", so_far: false };
     panel.drift_view.departures = ["goal"];
-    panel.drift_view.lines = [{ key: "goal", clause: "Keep the payment API", state: "departs" }];
+    panel.drift_view.lines = [{ key: "goal", state: "departs", clause: "Keep the payment API" }];
   }
   snapshot = await rpc.get("panel")!(target) as typeof snapshot;
   await display(compact);
@@ -151,8 +152,11 @@ async function open(provider = "claude", compact = false, departure = true, unda
 function text() {
   return view.root.findAll(n => String(n.type) === "Text").map(n => n.props.children).join(" ");
 }
-function button(accessibilityLabel: string) {
-  return view.root.findByProps({ accessibilityRole: "button", accessibilityLabel }).props;
+function control(accessibilityLabel: string) {
+  return view.root.findByProps({ accessibilityRole: "button", accessibilityLabel });
+}
+function button(label: string) {
+  return control(label).props;
 }
 function posts(path = "/api/correction/copied") {
   return fake.requests.filter(r => r.path === path).map(r => JSON.parse(r.raw));
@@ -213,6 +217,61 @@ function answerSave(body: object, status = 200) {
   const fallback = fake.answer;
   fake.answer = path => path === "/api/annotate" ? { status, body } : fallback(path);
 }
+
+function expectSetupWithoutCheck() {
+  expect(text()).toContain("Choose a CLI provider on the Compass board");
+  expect(view.root.findAll(n => n.props.accessibilityRole === "button" &&
+    n.props.accessibilityLabel.startsWith("Check progress"))).toHaveLength(0);
+  expect(posts("/api/reading")).toHaveLength(0);
+}
+
+async function loseDestination() {
+  Object.assign(panel.reading_route!, { words_destination: undefined, destination: undefined,
+    disclosure: "Compass cannot name the destination." });
+  await pollPanel();
+  expectSetupWithoutCheck();
+}
+
+it.each(["saved goal", "draft"])("The reader can edit and save a %s after the destination disappears", async kind => {
+  panel = structuredClone(examples[kind === "draft" ? 2 : 1].body);
+  panel.reading_job = null;
+  snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+  await display();
+  await loseDestination();
+  await press("Edit goal");
+  act(() => goalEditor().onChangeText("Keep this goal"));
+  answerSave({ ok: true, persisted: true, outcome: "stored", saved_revision: 2 });
+  await press("Save goal");
+  expect(posts("/api/annotate")).toMatchObject([{ goal: "Keep this goal" }]);
+  panel.session.annotation_goal = "Keep this goal";
+  panel.session.annotation_revision = 2;
+  panel.draft = null;
+  await pollPanel();
+  expectSetupWithoutCheck();
+});
+
+it("The reader can keep a fully reviewed goal after the destination disappears", async () => {
+  panel = structuredClone(examples[12].body);
+  panel.keep_goal = JSON.parse(readFileSync(new URL("./fixtures/keep-goal.json", import.meta.url), "utf8"));
+  panel.drift_view.unsettled_count = panel.keep_goal!.messages.length;
+  snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+  await display();
+  await loseDestination();
+  answerSave({ ok: true, persisted: true, outcome: "stored" });
+  await press("Keep goal");
+  expect(posts("/api/annotate")).toEqual([panel.keep_goal!.request]);
+  await pollPanel();
+  expectSetupWithoutCheck();
+});
+
+it.each(["Copy", "Put in composer"])("The reader can use %s after the destination disappears", async label => {
+  await open();
+  await loseDestination();
+  await press(label);
+  expect(label === "Copy" ? clipboard : composer.insertText).toHaveBeenCalledWith(starter);
+  expect(posts()).toHaveLength(1);
+  expectSetupWithoutCheck();
+});
 
 it.each(["claude", "codex"])("The reader saves the first %s goal with proof only for Claude Code", async harness => {
   const id = harness === "claude" ? examples[1].body.session.resume_id : examples[11].body.session.sid;
@@ -321,6 +380,59 @@ it.each(["open", "closed", "closing"])("The reader sees a CI reading change befo
   expect(text()).toContain("Check settings changed. Review What is sent");
   await press("Check progress again");
   expect(posts("/api/reading")).toHaveLength(1);
+});
+
+it.each(["race", "scripted409", "missing", "beforeRead"])(
+  "The reader reviews newly enabled CI before retrying a refused check (%s)", async mode => {
+    await open("claude", false, false);
+    const enabled = structuredClone(panel.reading_route!);
+    disableCi();
+    if (mode === "missing") delete panel.reading_route!.consent_token;
+    else panel.reading_route!.consent_token = "a".repeat(64);
+    await pollPanel();
+    await press("What is sent");
+    expect(text()).toContain(panel.reading_route!.disclosure);
+    expect(text()).not.toContain("GitHub or GitLab:");
+    await press("What is sent");
+
+    const fallback = fake.answer;
+    fake.answer = path => {
+      if (path !== "/api/reading") return fallback(path);
+      panel.reading_route = enabled;
+      const requests = posts(path);
+      const token = requests.at(-1).consent_token;
+      if (!token) return { status: 400, body: { reason: "page-outdated" } };
+      if (mode === "scripted409" ? requests.length === 1 : token !== enabled.consent_token) {
+        return { status: 409, body: { reason: "send-settings-changed" } };
+      }
+      return { status: 202, body: { ok: true, job: examples[1].body.reading_job } };
+    };
+    if (mode === "beforeRead") panel.reading_route = enabled;
+    await press("Check progress again");
+    expect(text()).toContain("When the panel reloads");
+    const count = mode === "beforeRead" ? 0 : 1;
+    expect(posts("/api/reading")).toHaveLength(count);
+    await pollPanel();
+    await press("Check progress again");
+    expect(posts("/api/reading")).toHaveLength(count);
+    expect(text()).toContain("Check settings changed. Review What is sent");
+    expect(text()).toContain("GitHub or GitLab:");
+    await press("Check progress again");
+    expect(posts("/api/reading")).toHaveLength(count + 1);
+    expect(posts("/api/reading").at(-1).consent_token).toBe(enabled.consent_token);
+  },
+);
+
+it("The reader leaves a refused check's disclosure behind when switching boards", async () => {
+  await open("claude", false, false);
+  await press("What is sent");
+  disableCi();
+  await press("Check progress again");
+  expect(text()).toContain("When the panel reloads");
+  const other = await rpc.get("panel")!(target) as typeof snapshot;
+  act(() => push({ ...other, port: other.port + 1 }));
+  expect(text()).not.toContain("Check settings changed");
+  expect(text()).not.toContain(other.panel.reading_route!.disclosure);
 });
 
 it.each(["Copy", "Put in composer"])("The reader can use %s after CI reading changes before the next poll", async label => {
@@ -484,7 +596,7 @@ for (const provider of ["claude", "codex"]) {
       expect(clipboard).not.toHaveBeenCalled();
       expect(composer.insertText).not.toHaveBeenCalled();
       await settle();
-      expect(register.mock.calls).toEqual([[{ ...target, binding: snapshot.binding, revision: 1,
+      expect(register.mock.calls).toEqual([[{ ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel), revision: 1,
         checked_at: panel.checked_at, ...(provider === "claude" && { text: starter }) }]]);
       expect(posts()).toEqual([{ ...key, ...(provider === "codex" ? { receipt } : { text: starter }) }]);
       if (label === "Copy") {
@@ -501,7 +613,7 @@ for (const provider of ["claude", "codex"]) {
         expect(text()).toContain(note);
       }
     });
-    it.each(["work", "intent", "withdrawn", "revision_read"])(
+    it.each(["work-revision", "intent", "withdrawn", "revision_read", "unsettled", "no-departures"])(
       `The reader cannot use ${label} for ${provider} after Compass marks the displayed check out of date (%s)`, async kind => {
         await open(provider);
         markStale(kind);
@@ -888,11 +1000,17 @@ it("The reader ignores a timeline reply that arrives after leaving the panel", a
 });
 
 function markStale(kind: string) {
+  if (kind === "work-revision" || kind === "unsettled" || kind === "no-departures") {
+    if (kind === "work-revision") panel.revision_read = 0;
+    panel.drift_view.unsettled = kind === "unsettled";
+    if (kind === "no-departures") panel.drift_view.departures = [];
+    kind = "work";
+  }
   if (kind === "revision_read") panel.revision_read = 0;
   else panel.drift_view.stale = { kind, before: panel.checked_at };
 }
 
-it.each(["work", "intent", "withdrawn", "revision_read"])(
+it.each(["work-revision", "intent", "withdrawn", "revision_read", "unsettled", "no-departures"])(
   "The reader gets a fresh read instead of a stale preview (%s)", async kind => {
     const preview = rpc.get("correction")!;
     rpc.set("correction", input => {
@@ -914,9 +1032,9 @@ it("The reader can still copy after new entries alone", async () => {
 });
 
 for (const name of ["correction", "register"]) {
-  it.each(["revision", "checked_at"])(`The reader cannot request ${name} without the displayed %s`, async missing => {
+  it.each(["revision", "checked_at", "evidence"])(`The reader cannot request ${name} without the displayed %s`, async missing => {
     await open();
-    const input: Record<string, unknown> = { ...target, binding: snapshot.binding, revision: 1, checked_at: panel.checked_at,
+    const input: Record<string, unknown> = { ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel), revision: 1, checked_at: panel.checked_at,
       ...(name === "register" ? { text: starter } : { time_zone: "UTC", utc_offset_minutes: 0 }) };
     delete input[missing];
     const requests = fake.requests.length;
@@ -931,7 +1049,7 @@ it("The reader can copy while another client is waiting for its Codex preview", 
   const wait = new Promise<void>(done => { release = done; });
   const answer = fake.answer;
   fake.answer = path => path === "/api/correction" ? { ...answer(path), wait } : answer(path);
-  const other = rpc.get("correction")!({ ...target, binding: snapshot.binding, revision: 1,
+  const other = rpc.get("correction")!({ ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel), revision: 1,
     checked_at: panel.checked_at, time_zone: "UTC", utc_offset_minutes: 0 });
   pending.pop(); // Settle this second client's request separately.
   try {
@@ -945,11 +1063,12 @@ it("The reader can copy while another client is waiting for its Codex preview", 
   }
 });
 
-it.each(["revision", "time"])("The reader needs a new Codex receipt after a change of %s", async field => {
+it.each(["revision", "time", "evidence"])("The reader needs a new Codex receipt after a change of %s", async field => {
   await open("codex");
   if (field === "revision") panel.session.annotation_revision = panel.revision_read = 2;
+  else if (field === "evidence") panel.drift_view.lines![0].clause = "A different task";
   else panel.checked_at = 9999;
-  const result = await rpc.get("register")!({ ...target, binding: snapshot.binding,
+  const result = await rpc.get("register")!({ ...target, binding: snapshot.binding, evidence: departureEvidence(panel),
     revision: panel.session.annotation_revision, checked_at: panel.checked_at });
   expect(result).toEqual({ state: "registration-refused" });
   expect(posts()).toEqual([]);
@@ -1154,4 +1273,203 @@ it("The reader can still start a new check when the old one is out of date", asy
   await press("Check progress again");
   expect(posts("/api/reading")).toHaveLength(1);
   expect(button("Cancel").disabled).toBe(false);
+});
+
+it.each(["claude", "codex"])("The reader can preview and copy from an earlier %s check after new work", async provider => {
+  await open(provider, false, false);
+  markStale("work");
+  panel.drift_view.unsettled = false;
+  panel.drift_view.departures = ["goal"];
+  panel.drift_view.lines = [{ key: "goal", state: "departs", clause: "Keep the API" }];
+  await pollPanel();
+  expect(text()).toMatch(/Out of date.*From the earlier check.*Keep the API.*Steer back/);
+  expect(text()).toContain(starter);
+  await press("Copy");
+  expect(clipboard).toHaveBeenCalledWith(starter);
+  expect(posts()).toHaveLength(1);
+});
+
+const invalidReadings = ["missing reading", "malformed", "withheld", "refused", "inaccurate"] as const;
+
+function invalidateReading(state: typeof invalidReadings[number]) {
+  switch (state) {
+    case "missing reading": panel.drift_view.reading = false; break;
+    case "malformed": panel.drift_view.malformed = "invalid"; break;
+    case "withheld": panel.drift_view.latest_check_withheld = true; break;
+    case "refused": panel.session.annotation_reading_refused = true; break;
+    case "inaccurate": panel.session.annotation_not_accurate = true; break;
+  }
+}
+
+for (const age of ["current", "earlier"]) {
+  for (const label of ["Copy", "Put in composer"]) {
+    it.each(invalidReadings)(
+      `The reader cannot use ${label} when the ${age} check becomes invalid before the next poll (%s)`, async state => {
+        await open();
+        if (age === "earlier") markStale("work");
+        invalidateReading(state);
+        await press(label);
+        expect(posts()).toHaveLength(0);
+        expect(clipboard).not.toHaveBeenCalled();
+        expect(composer.insertText).not.toHaveBeenCalled();
+        expect(watchStarted).toHaveBeenCalledTimes(2);
+        await pollPanel();
+        if (age === "earlier") expect(text()).toContain("Out of date");
+        expect(text()).not.toContain("Steer back");
+      });
+  }
+}
+
+it.each(invalidReadings)("The reader gets no preview when the current check becomes invalid (%s)", async state => {
+  const preview = rpc.get("correction")!;
+  rpc.set("correction", input => {
+    invalidateReading(state);
+    return preview(input);
+  });
+  await open();
+  expect(posts("/api/correction")).toHaveLength(0);
+  expect(text()).not.toContain(starter);
+  expect(watchStarted).toHaveBeenCalledTimes(2);
+});
+
+it("The reader keeps the suggestion when new work arrives between preview and Copy", async () => {
+  await open();
+  markStale("work");
+  await pollPanel();
+  expect(text()).toMatch(/From the earlier check.*Steer back/);
+  expect(posts("/api/correction")).toHaveLength(1);
+  await press("Copy");
+  expect(clipboard).toHaveBeenCalledWith(starter);
+});
+
+it("The reader keeps the earlier level without a steering preview for an unsettled message", async () => {
+  await open();
+  markStale("unsettled");
+  panel.drift_view.earlier_level = { level: "high", read_at: Date.now() / 1000 };
+  await pollPanel();
+  expect(watchStarted).toHaveBeenCalledOnce();
+  expect(text()).toContain("Earlier level: Off course");
+  expect(text()).toContain("Settle your message first.");
+  expect(text()).not.toMatch(/Steer back|Check progress again/);
+});
+
+it("The reader gets Refresh without Check progress again after an earlier suggestion is refused", async () => {
+  await open();
+  markStale("work");
+  await pollPanel();
+  registered = { ok: false, registered: false };
+  await press("Copy");
+  expect(text()).toContain(refusal);
+  expect(button("Refresh").disabled).toBe(false);
+  expect(text()).not.toContain("Check progress again");
+});
+
+it.each(["Check progress", "Check progress again"])("The reader needs a fresh %s press after a provider change", async label => {
+  await open("claude", false, false);
+  if (label === "Check progress") {
+    panel = structuredClone(examples[2].body);
+    snapshot = await rpc.get("panel")!(target) as typeof snapshot;
+    await display();
+  }
+  await press("What is sent");
+  const held = control(label);
+  const route = panel.reading_route!;
+  panel.reading_route = { ...examples[route.provider === "claude" ? 2 : 1].body.reading_route, harness: route.harness };
+  await pollPanel();
+  if (held === control(label)) await press(label);
+  expect(posts("/api/reading")).toEqual([]);
+  expect(control(label) === held).toBe(false);
+  await press(label);
+  expect(posts("/api/reading").map(post => post.provider)).toEqual([panel.reading_route!.provider]);
+});
+
+it.each(["key", "clause", "subject", "result", "summary", "citation id"])("The reader gets fresh controls and a new preview when a departure changes %s", async field => {
+  await open();
+  const fact = { fact_id: "fact", subject: "check", result: "passed", type: "tool_result", summary: "npm test" };
+  panel.citations = [fact];
+  const line = panel.drift_view.lines![0];
+  line.cites = ["fact"];
+  await pollPanel();
+  await press("What is sent");
+  const labels = ["Check progress again", "Copy", "Put in composer"];
+  const held = labels.map(control);
+  correction = { ok: true, parts: ["Use the new rule."] };
+  if (field === "key") {
+    line.key = "replacement";
+    panel.drift_view.departures = ["replacement"];
+  } else if (field === "citation id") {
+    fact.fact_id = "other";
+    line.cites = ["other"];
+  } else if (field === "subject") fact.subject = "command";
+  else if (field === "result") fact.result = "failed";
+  else if (field === "summary") fact.summary = "make check";
+  else line.clause = "Keep the new API";
+  await pollPanel();
+  if (control(labels[0]) === held[0]) await press(labels[0]);
+  expect(posts("/api/reading")).toEqual([]);
+  expect(clipboard).not.toHaveBeenCalled();
+  expect(composer.insertText).not.toHaveBeenCalled();
+  expect(text()).toContain("Use the new rule.");
+  labels.forEach((label, i) => expect(control(label) === held[i]).toBe(false));
+  expect(posts("/api/correction")).toHaveLength(3);
+  expect(posts()).toEqual([]);
+});
+
+for (const harness of ["claude", "codex"]) {
+  for (const label of ["Copy", "Put in composer"]) {
+    it.each(["replacement", "empty key"])(`The reader cannot use ${label} when the ${harness} departure changes (%s)`, async change => {
+      await open(harness);
+      const key = change === "replacement" ? "goal" : "";
+      panel.drift_view.departures = [key];
+      panel.drift_view.lines = [{ key, state: "departs", clause: "A different task" }];
+      await press(label);
+      expect(posts()).toEqual([]);
+      expect(clipboard).not.toHaveBeenCalled();
+      expect(composer.insertText).not.toHaveBeenCalled();
+      expect(button("Refresh").disabled).toBe(false);
+    });
+    it.each([{ keys: [] }, { keys: ["missing"] }, { keys: ["missing"], earlier: true }])(
+      `The reader cannot use ${label} after ${harness} loses the matching departure (%j)`, async ({ keys, earlier }) => {
+        await open(harness);
+        if (earlier) markStale("work");
+        panel.drift_view.departures = keys;
+        await press(label);
+        expect(posts()).toEqual([]);
+        expect(clipboard).not.toHaveBeenCalled();
+        expect(composer.insertText).not.toHaveBeenCalled();
+      });
+  }
+}
+
+it.each(["departure keys", "revision", "check time"])("The reader needs a fresh check press after a change to %s without a preview", async field => {
+  await open("claude", false, false);
+  const held = control("Check progress again");
+  if (field === "revision") panel.session.annotation_revision = panel.revision_read = panel.drift_view.revision = 2;
+  else if (field === "check time") panel.checked_at! += 600;
+  else panel.drift_view.departures = ["unmatched"];
+  await pollPanel();
+  if (control("Check progress again") === held) await press("Check progress again");
+  expect(posts("/api/reading")).toEqual([]);
+  expect(control("Check progress again") === held).toBe(false);
+});
+
+it.each(["removed", "replaced", "provider", "session"])("The reader cannot start a check before the watch reports a change (%s)", async change => {
+  await open();
+  await press("What is sent");
+  if (change === "removed") panel.drift_view.departures = [];
+  if (change === "replaced") panel.drift_view.lines![0].clause = "A different task";
+  if (change === "provider") panel.reading_route = { ...examples[2].body.reading_route, harness: "claude" };
+  if (change === "session") panel.session.resume_id = panel.session.resume_id!.slice(0, -1) + "2";
+  await press("Check progress again");
+  expect(posts("/api/reading")).toEqual([]);
+});
+
+it("The reader cannot preview a replacement departure before the watch arrives", async () => {
+  await open();
+  panel.drift_view.lines![0].clause = "A different task";
+  const result = await rpc.get("correction")!({ ...target, binding: snapshot.binding,
+    evidence: departureEvidence(snapshot.panel), revision: 1, checked_at: panel.checked_at,
+    time_zone: "UTC", utc_offset_minutes: 0 });
+  expect(result).toEqual({ state: "out-of-date" });
+  expect(posts("/api/correction")).toHaveLength(1);
 });

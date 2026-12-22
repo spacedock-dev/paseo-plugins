@@ -17,8 +17,9 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Needs nothing from GITHUB_TOKEN: every read and write goes through the App token below.
-    permissions: {}
+    # GITHUB_TOKEN only opens the reminder issue: the release goes through the App token below.
+    permissions:
+      issues: write
     steps:
       # A token from the organization's release GitHub App, limited to this repository, so the
       # release pull requests it opens trigger CI like any other pull request (a GITHUB_TOKEN
@@ -33,8 +34,25 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # The Paseo registry never picks up a Git plugin's release on its own.
+      - name: open a reminder to submit each release
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          tags="$(jq -r '. as $release | .paths_released | fromjson[] | $release["\(.)--tag_name"] // error("no tag for \(.)")' <<< "$RELEASE")"
+          for tag in $tags; do
+            gh issue create --title "Submit $tag to the Paseo registry" --body "The listing stays on the previous version until this release is submitted.
+
+          1. On an up-to-date \`main\`, run \`node .github/scripts/registry-submit.mjs ${tag%-v*}\` to see the submission. It posts nothing.
+          2. On the owner's yes, run \`node .github/scripts/registry-submit.mjs --submit $tag\`. An agent does both with the \`paseo-registry\` skill.
+          3. Close this issue when https://paseo.sh/plugins shows the new version."
+          done

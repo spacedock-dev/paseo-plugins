@@ -78,23 +78,42 @@ function stopped(reason: string, action: "Refresh" | "Reload goal" | "retry" = "
   return session({ kind: "stopped", reason, action });
 }
 const unchecked = session({ kind: "unchecked" });
+const keepAdvice = "You sent a later message. If it changes your goal, edit the goal to include it. If it doesn't, keep the goal. Then check progress again.";
+
+const boardKeepAdvice = keepAdvice.replace("keep the goal.", "keep the goal on the Compass board.");
+const unsettledCheck: Check = {
+  kind: "result", answer: "absence", word: "Can't tell", checkedAgo: "6 min ago",
+  why: "A later direction of yours is unsettled.",
+};
+function keepAtLimit(next: string) {
+  return session(unsettledCheck, {
+    unsettled: true, keepError: "The list changed.",
+    step: { control: "goal-editor", destination: "board", boardReview: true, sentence: boardKeepAdvice },
+    blocked: { dailyCap: true, reason: "Daily check limit reached.", next },
+    reading: { limit: 100, used: 100 },
+  });
+}
 
 export const states = {
   off: session(off),
-  slightly: session({ ...off, level: "Slightly off course" }),
+  slightly: session({
+    ...stored, entriesSince: 14, level: "Slightly off course", departures: [],
+    why: "The record contradicts what the agent said.",
+  }, { step: { control: "check-progress", sentence: "Ask the agent to back up what it said with a check, then check progress again." } }),
   way: session({ ...off, level: "Way off course" }),
-  ontrack: session(on, early),
+  ontrack: session({ ...on, soFar: true }, early),
   unchecked,
   checking: session(checking),
   canttell: session({
     kind: "result", answer: "absence", word: "Can't tell", checkedAgo: "6 min ago",
+    lean: "Leaning: in line with your goal · low confidence",
     why: "The record so far is mostly setup and reading files. There is not enough work yet to compare against the goal.",
     next: "Wait for the agent to finish a turn.",
   }, { files: { count: 0 }, activity: { note, events: events.slice(0, 2) } }),
   vague: {
     ...session({
       kind: "result", answer: "absence", word: "Goal too vague to check", checkedAgo: "2 min ago",
-      why: 'The goal does not say which copy, or what "tidy" means, so Compass cannot tell what done looks like.',
+      why: 'Give the goal a specific outcome Compass can check.',
       next: { edit: true },
     }, {
       sid: "a3-7f3c2e", goal: { ...goal, text: "Tidy up the copy.", time: "11:05", history: [], revision: 1 },
@@ -110,14 +129,29 @@ export const states = {
     goal: { ...goal, revision: 4, text: "Add country, region and postcode fields. Leave all payment files alone.",
       source: "Edited by you", time: "just now", history: [goal, ...goal.history] },
   }),
-  "work-stale": session({ kind: "stale", checkedAgo: "6 min ago", stale: "work" }),
+  "work-stale": session({
+    kind: "stale", stale: "work", earlierLevel: "Earlier level: Off course · read 11:00",
+    departures: off.departures, steer: off.steer,
+  }),
   withdrawn: session({ kind: "stale", checkedAgo: "6 min ago", stale: "withdrawn" }),
   codex: { ...session({ ...off, level: undefined }, { route: routes.codex }), provider: "codex" },
   "codex-clear": { ...session({ ...on, level: undefined }, { ...early, route: routes.codex }), provider: "codex" },
+  "codex-no-line": {
+    ...session({ ...stored, evidenceUnavailable: true, departures: [], why: "Compass found 1 departure." }, { route: routes.codex }),
+    provider: "codex",
+  },
+  "keep-goal": session(unsettledCheck, {
+    unsettled: true,
+    step: { kind: "edit-goal", control: "goal-editor", destination: "board", sentence: boardKeepAdvice },
+    keep: {
+      sentence: keepAdvice, messages: [{ fact_id: "message", at: 1, text: "Add postcode validation." }],
+      request: { harness: "claude", sid: base.sid, expected_revision: goal.revision, settle_through: 1, paseo_keep: "0".repeat(64) },
+    },
+  }),
   unsupported: { ...problem("Compass can't check this kind of session yet.", "Open a Claude Code or Codex session."), provider: "gemini" },
   "first-press": session({ ...checking, notice: routes.claude.disclosure }),
   privacy: { ...session(off), privacyOpen: true },
-  live: session(on, { ...early, liveOn: true }),
+  live: session({ ...on, estimate: "Live monitor" }, early),
   history: { ...session(off), historyOpen: true },
   edit: { ...unchecked, edit: { text: goal.text } },
   composer: { ...session(off), correction: "composer" },
@@ -131,9 +165,24 @@ export const states = {
   "board-old": problem("This version of Compass is too old for the plugin.", "Update Compass on the computer running Paseo."),
   "plugin-old": problem("This board needs a newer plugin.", "Update the Compass plugin in Paseo."),
   starting: problem("The agent is starting.", "Compass will look for the session when the agent is ready."),
-  missing: problem("Compass has not found this session.", "Check that this session appears on the Compass board."),
-  paused: blocked("AI use is paused.", "Resume AI use on the Compass board.", base.reading),
-  "daily-cap": blocked("You reached the daily limit for checks.", "Wait until tomorrow for another check.", { limit: 100, used: 100 }),
+  missing: { ...follow, problem: { reason: "Compass has not found this session.",
+    next: "Check that this session appears on the Compass board.", destination: "board" } },
+  paused: session(off, { blocked: { reason: "AI use is paused.",
+    next: "Resume AI use on the Compass board.", destination: "board" }, reading: base.reading }),
+  "keep-at-limit": keepAtLimit("You can check progress again at 14:35."),
+  "keep-at-limit-no-reset": keepAtLimit("Wait for the next update."),
+  "restart-checks": session({ kind: "unchecked" }, {
+    blocked: { reason: "Checks are turned off for this run.",
+      next: "Model calls are off for this run. Restart without --no-observer-model or its alias --no-harness-usage to allow a reading." },
+    reading: undefined,
+  }),
+  "first-pause": session({ kind: "unchecked" }, {
+    blocked: { reason: "AI use is paused.", next: "Resume AI use on the Compass board.", destination: "board" },
+  }),
+  "daily-cap": blocked("You reached the daily limit for checks.", "You can check progress again at 14:35.", { limit: 100, used: 100 }),
+  "daily-cap-no-reset": session({ kind: "unchecked" }, {
+    blocked: { reason: "Daily check limit reached.", next: "Wait for the next update." },
+  }),
   failed: stopped("The check timed out."),
   cancelled: stopped("Check cancelled."),
   conflict: {
@@ -153,5 +202,5 @@ export const states = {
   "store-unavailable": blocked("Compass can't show the number of daily checks left.", "Check that Compass can read its saved settings."),
   "run-disabled": blocked("Checks are turned off for this run.", "Restart Compass with checks enabled."),
   unknown: session({ kind: "result", answer: "stored", level: "On track", why: on.why, departures: [] }, { ...early, reading: undefined }),
-  withheld: stopped("Compass withheld the latest check."),
+  withheld: stopped("The latest progress check did not produce a reading."),
 } satisfies Record<string, PanelData>;

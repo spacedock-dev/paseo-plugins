@@ -1,3 +1,4 @@
+import { boardRecovery } from "./problems";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, type ReactNode } from "react";
@@ -71,4 +72,13 @@ export function Next({ children, heading = true }: { children: ReactNode; headin
       {typeof children === "string" ? <Text style={s.small}>{children}</Text> : children}
     </View>
   );
+}
+
+const direction = "Open the Compass board on the computer running this session.";
+
+export function BoardDirection({ advice, required = false }: { advice: (string | undefined)[]; required?: boolean }) {
+  const s = useStyles();
+  if (!required && !advice.some(boardRecovery)) return null;
+  if (advice.some(sentence => sentence?.includes(direction))) return null;
+  return <Text style={s.why}>{direction}</Text>;
 }

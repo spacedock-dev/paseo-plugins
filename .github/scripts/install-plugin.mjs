@@ -6,7 +6,7 @@
 //    it. This works from a shallow checkout such as actions/checkout's default.
 // 2. Reads the minimum Paseo version from `requirements.paseo` in the clone's paseo-plugin.json
 //    (it must be ">=X.Y.Z"), so an uncommitted edit cannot change it, and installs that version of
-//    @getpaseo/cli into a temporary folder.
+//    @getpaseo/cli, or the one named on the command line, into a temporary folder.
 // 3. Starts a daemon in a temporary home on a free loopback port, with plugins on and the relay
 //    off, installs the plugin folder of the clone there and passes only when `paseo plugin ls` shows the plugin
 //    `running` with no error. On any failure after setup it prints `paseo plugin logs <id>` and the
@@ -14,7 +14,7 @@
 // 4. Stops the daemon and deletes the temporary folders. It never reads or writes ~/.paseo: every
 //    command gets an explicit --home, and PASEO_* variables are removed from its environment.
 //
-// Usage: node install-plugin.mjs <plugin-folder>
+// Usage: node install-plugin.mjs <plugin-folder> [paseo-version]
 // Exits 0 when the plugin runs, 1 otherwise.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -101,6 +101,7 @@ function installCli(version, prefix) {
 /**
  * Installs `pluginDir` into a throwaway daemon. Returns { ok, row, output }: `row` is the plugin's
  * `paseo plugin ls --json` row (or undefined), `output` everything printed, which a caller can search.
+ * `options.version` tests against that @getpaseo/cli version or tag instead of the plugin's minimum.
  * `options.cli` uses that Paseo CLI instead of installing one (the tests pass a stand-in).
  */
 export async function installCheck(pluginDir, options = {}) {
@@ -120,7 +121,8 @@ export async function installCheck(pluginDir, options = {}) {
   try {
     copy = cloneAtHead(dir, join(work, "repo"));
     manifest = readManifest(copy);
-    version = minimumPaseo(manifest.requirements?.paseo);
+    const minimum = minimumPaseo(manifest.requirements?.paseo);
+    version = options.version ?? minimum;
     id = manifest.id;
     if (typeof id !== "string" || id === "") throw new Error(`${dir}/paseo-plugin.json has no id`);
   } catch (error) {
@@ -204,13 +206,13 @@ function daemonLogTail(log) {
 }
 
 async function main() {
-  const pluginDir = process.argv[2];
+  const [pluginDir, version] = process.argv.slice(2);
   if (!pluginDir) {
-    console.error("Usage: node install-plugin.mjs <plugin-folder>");
+    console.error("Usage: node install-plugin.mjs <plugin-folder> [paseo-version]");
     process.exit(2);
   }
   try {
-    const { ok } = await installCheck(pluginDir);
+    const { ok } = await installCheck(pluginDir, { version });
     process.exit(ok ? 0 : 1);
   } catch (error) {
     console.error(`FAIL: ${error.message}`);

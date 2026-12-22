@@ -167,6 +167,41 @@ test("installCheck passes a running row", async () => {
   }
 });
 
+for (const [name, options, expected] of [
+  ["the plugin's minimum Paseo", {}, "0.0.1"],
+  ["the Paseo version it is given", { version: "latest" }, "latest"],
+]) {
+  test(`installCheck installs ${name}`, async () => {
+    const { root, plugin } = pluginRepo({
+      "plugin/paseo-plugin.json": JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.0.1" } }),
+    });
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const cli = fakeCli(root, { lsJson: '[{"id":"fixture","status":"running"}]' });
+    // A stand-in npm: `npm install --prefix <dir> ... <package>` records the package.
+    writeFileSync(
+      join(bin, "npm"),
+      `#!/bin/sh
+for last; do :; done
+echo "$last" > '${join(root, "installed")}'
+mkdir -p "$3/node_modules/.bin"
+cp '${cli}' "$3/node_modules/.bin/paseo"
+`,
+    );
+    chmodSync(join(bin, "npm"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const { ok, output } = await installCheck(plugin, options);
+      assert.equal(ok, true, output);
+      assert.equal(readFileSync(join(root, "installed"), "utf8"), `@getpaseo/cli@${expected}\n`);
+    } finally {
+      process.env.PATH = path;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test("installCheck parses plugin ls stdout alone, so a warning on stderr does not fail it", async () => {
   const { root, plugin } = pluginRepo({
     "plugin/paseo-plugin.json": JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.0.1" } }),

@@ -217,14 +217,13 @@ describe("the registry overview", () => {
     }
   });
 
-  it("The reader learns every destination Compass can name and what goes when it can't name one", () => {
+  it("The reader learns every destination Compass can name and how to set one up when a check is blocked", () => {
     for (const destination of NAMED_DESTINATIONS) expect(prose, destination).toContain(destination);
     expect(sentence(/Amazon Bedrock/).join(" ")).toMatch(/host you configured/);
     expect(sentence(/Anthropic[^.]*OpenAI/).join(" ")).toMatch(/by default/i);
     const unnamed = sentence(/cannot name/).join(" ");
-    expect(unnamed).toMatch(/goal/);
-    expect(unnamed).toMatch(/no tool output/);
-    expect(unnamed).toMatch(/agent's messages may quote it/);
+    expect(unnamed).toMatch(/cannot name the destination, the check won't start/);
+    expect(sentence(/CLI provider/).join(" ")).toContain("Compass board");
   });
 
   it("The reader learns which session words, tool output and CLI details a check sends", () => {

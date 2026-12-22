@@ -7,6 +7,8 @@ calls through the plugin's one request function. It must refuse redirects. ESLin
 CONTRIBUTING.md is the human guide to the same process. Keep the two in step. Adding a
 plugin follows its "Adding a plugin" steps, which `.github/scripts/plugins.test.mjs` enforces.
 
+Before you write, change or review plugin code, read `.claude/skills/paseo-plugin-lessons/SKILL.md`.
+
 ## Checks
 
 - In the plugin folder, run `npm ci` and `npm run ci` (typecheck, lint without warnings,
@@ -14,6 +16,7 @@ plugin follows its "Adding a plugin" steps, which `.github/scripts/plugins.test.
   Compass CI also runs the offline capture tests. Screenshots stay manual.
 - From the root after committing, run `node .github/scripts/install-plugin.mjs <folder>`.
   It clones HEAD and starts a temporary loopback daemon at the minimum Paseo version.
+  Add `latest` to test the latest Paseo. CI runs both.
   During a burndown, run it once under the suite lock before hand-back.
 - From the root, run `node --test '.github/scripts/*.test.mjs'`. CI runs it on every pull
   request; it also checks each plugin's wiring and the registry rules a script can check.
@@ -33,4 +36,5 @@ plugin follows its "Adding a plugin" steps, which `.github/scripts/plugins.test.
   Merging a Release Please PR is a release. Leave it to the owner and never enable auto-merge.
 - After a release, run the `paseo-registry` skill (`.claude/skills/paseo-registry`). The Paseo
   registry never picks up a Git plugin's release on its own, so each one is submitted to
-  getpaseo/plugins, on the owner's yes, and followed until the listing moves.
+  getpaseo/plugins, on the owner's yes, and followed until the listing moves. The release
+  workflow opens an issue as a reminder.

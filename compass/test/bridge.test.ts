@@ -1,3 +1,5 @@
+import { departureEvidence, type Panel } from "../shared/compass";
+import { project, type Snapshot } from "../client/project";
 import fs from "node:fs/promises";
 import { nodeSignal } from "../server/request";
 import { createHash } from "node:crypto";
@@ -8,17 +10,26 @@ import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ZodType } from "zod";
+import { problem } from "../client/problems";
 import contribute from "../index.server";
 import { board, unchangedCopy, type Reply } from "./board";
 
-// spacedock-dev/compass 6d056424fe6330b81e05d68163751d7863a252f6
+// spacedock-dev/compass 89f45aee8b28d8a9d6f120f9621577b0010c9349
 const source = readFileSync(new URL("./fixtures/paseo-session-v1.json", import.meta.url));
 const examples = JSON.parse(source.toString());
 const claude = examples[1].body;
 const codex = examples[2].body;
 const claudeProof = { expected_resume_id: claude.session.resume_id };
-const claudeCheck = { revision: claude.session.annotation_revision, checked_at: claude.checked_at };
-const codexCheck = { revision: codex.session.annotation_revision ?? 0, checked_at: codex.checked_at };
+const storedCodex = examples[11].body;
+const evidence = { departures: ["goal"], lines: [{ key: "goal", state: "departs", clause: "Keep the API" }] };
+const checkedClaude = { status: 200, body: { ...claude, reading_job: null,
+  drift_view: { ...claude.drift_view, ...evidence },
+} };
+const checkedCodex = { status: 200, body: { ...storedCodex,
+  drift_view: { ...storedCodex.drift_view, ...evidence, stale: null, unsettled: false, unsettled_count: 0 },
+} };
+const claudeCheck = { evidence: departureEvidence(checkedClaude.body), revision: claude.session.annotation_revision, checked_at: claude.checked_at };
+const codexCheck = { evidence: departureEvidence(checkedCodex.body), revision: storedCodex.session.annotation_revision, checked_at: storedCodex.checked_at };
 const job = claude.reading_job;
 const idle = { status: 200, body: { ...claude, reading_job: null } };
 const target = { agentId: "a", workspaceId: "w" };
@@ -58,6 +69,10 @@ async function call(name = "panel", input: object = target) {
   return result as Record<string, unknown>;
 }
 async function bound() {
+  const { binding, panel } = await call();
+  return { ...target, binding, revision: 1, evidence: departureEvidence(panel as Panel) };
+}
+async function goalInput() {
   const { binding } = await call();
   return { ...target, binding, revision: 1 };
 }
@@ -110,7 +125,7 @@ afterEach(async () => {
 });
 
 it("The reader gets the 15 pinned board answers, including the two forbidden query refusals", async () => {
-  expect(createHash("sha256").update(source).digest("hex")).toBe("c95227d985af26b5b67d3f22067bb2f10de609937cdb894ff3f61105543b2fe5");
+  expect(createHash("sha256").update(source).digest("hex")).toBe("dbc3f655e609c00fbf9aaf3ea4c05dcdd0f21c1206a3307eb0fc81d6c6dae586");
   expect(examples).toHaveLength(15);
   for (const example of examples) {
     read = example;
@@ -124,8 +139,14 @@ it("The reader gets the 15 pinned board answers, including the two forbidden que
     // Replay invalid-request without ever sending the forbidden flag.
     expect(fake.requests.at(-1)?.path).toBe(example.path.replace(/&(refresh|observer_model)=1$/, ""));
     if (example.status !== 200) expect(result).toEqual({ state: example.body.reason });
-    else if (!batch) expect(result).toMatchObject({ state: "panel", panel: example.body, port: fake.port });
-    else expect(result).toEqual({ state: "badges", checks: example.body.checks.map(
+    else if (!batch) {
+      const panel = structuredClone(example.body);
+      if (panel.reading_job) {
+        delete panel.keep_goal;
+        expect(result).not.toHaveProperty("panel.keep_goal");
+      }
+      expect(result).toMatchObject({ state: "panel", panel, port: fake.port });
+    } else expect(result).toEqual({ state: "badges", checks: example.body.checks.map(
       ({ session: _session, sid: _sid, ...check }: Record<string, unknown>, i: number) =>
         ({ ...check, agentId: String(i), workspaceId: "work" + i })) });
   }
@@ -200,11 +221,36 @@ it("The reader gets only stored answers in batches of at most fifty", async () =
   expect(await call("badges", {})).toEqual({ state: "unavailable" });
 });
 
+it("The reader sends the consent token from the displayed route with a check", async () => {
+  const token = "b".repeat(64);
+  read = { status: 200, body: { ...idle.body, reading_route: { ...claude.reading_route, consent_token: token } } };
+  expect((await call("press", await bound())).state).toBe("running");
+  expect(posts()[0][1]).toHaveProperty("consent_token", token);
+});
+
+it("The reader can check progress without sending a token on an older board", async () => {
+  const route = { ...claude.reading_route };
+  delete route.consent_token;
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  expect((await call("press", await bound())).state).toBe("running");
+  expect(posts()[0][1]).not.toHaveProperty("consent_token");
+});
+
+it.each([[400, "page-outdated"], [409, "send-settings-changed"]] as const)(
+  "The reader is asked to review What is sent after a %i %s refusal", async (status, reason) => {
+    action = { status, body: { reason } };
+    const result = await call("press", await bound());
+    expect(result.state).toBe("changed");
+    expect(problem(String(result.state)).next).toBe("When the panel reloads, review What is sent before pressing Check progress again.");
+    expect(posts()).toHaveLength(1);
+  },
+);
+
 it("The reader starts one job with the board key, route and displayed revision", async () => {
   const input = await bound();
   expect(await call("press", input)).toEqual({ state: "running", job, notice: job.notice });
   expect(posts()).toEqual([["/api/reading", { harness: "claude", sid: "4a1c9e7d", provider: "claude",
-    model: claude.reading_route.model, press: true, observer_model: 1, expected_revision: 1 }]]);
+    model: claude.reading_route.model, consent_token: claude.reading_route.consent_token, press: true, observer_model: 1, expected_revision: 1 }]]);
 });
 it("The reader adopts exactly the Codex draft, even on a different check provider", async () => {
   agents = [agent("codex", codex.session.sid)];
@@ -213,7 +259,7 @@ it("The reader adopts exactly the Codex draft, even on a different check provide
     expect((await call("press", { ...await bound(), revision: 0, adopt: true })).state).toBe("running");
     expect(posts().at(-1)).toEqual(["/api/reading", {
       harness: "codex", sid: codex.session.sid, press: true, observer_model: 1, expected_revision: 0,
-      provider, ...(provider === "claude" && { model: codex.reading_route.model }),
+      consent_token: codex.reading_route.consent_token, provider, ...(provider === "claude" && { model: codex.reading_route.model }),
       adopt: "first-prompt", expected_prompt: "Review the queue", expected_prompt_at: codex.draft.at, prompt_fact: "u1",
     }]);
   }
@@ -238,6 +284,9 @@ it("The reader cannot act on a stale workspace, route, revision, board or sessio
 });
 it.each(([
   [403, null, "forbidden"], [400, null, "invalid-request"],
+  [403, { reason: "page-outdated" }, "forbidden"],
+  [400, { reason: "send-settings-changed" }, "invalid-request"],
+  [409, { reason: "unrelated" }, "failed"],
   [403, { reading: { reason: "model-calls-paused" } }, "model-calls-paused"],
   [429, { reading: { reason: "daily-cap" } }, "daily-cap"],
   [503, { reading: { reason: "store-unavailable" } }, "store-unavailable"],
@@ -287,7 +336,7 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
     const panel = structuredClone(examples[answer === "Goal too vague to check" ? 13 : 12].body);
     if (answer === "Too early to tell") panel.drift_view.analysis.reasons = ["outcome-not-reached"];
     read = { status: 200, body: panel };
-    const input = await bound();
+    const input = await goalInput();
     read = { status: 200, body: { ...panel, reading_job: job } };
     action = { status: 200, body: { ok: true, persisted: true, outcome: "stored", saved_revision: 2 } };
     const result = await call("save", { ...input, ...claudeProof, goal: "Keep the payment API" });
@@ -296,20 +345,20 @@ it.each(["Can't tell", "Too early to tell", "Goal too vague to check"])(
   });
 it.each(["", "bad id", false, 123])("The daemon rejects malformed transcript proof %j before posting", async proof => {
   read = idle;
-  await expect(call("save", { ...await bound(), goal: "First", revision: 0, expected_resume_id: proof })).rejects.toThrow();
+  await expect(call("save", { ...await goalInput(), goal: "First", revision: 0, expected_resume_id: proof })).rejects.toThrow();
   expect(posts()).toEqual([]);
 });
 it("The daemon ignores Claude proof on a Codex save", async () => {
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
   action = { status: 200, body: { ok: true, persisted: true, outcome: "stored", saved_revision: 1 } };
-  expect(await call("save", { ...await bound(), ...claudeProof, revision: 0, goal: "First" })).toEqual({ state: "saved", revision: 1 });
+  expect(await call("save", { ...await goalInput(), ...claudeProof, revision: 0, goal: "First" })).toEqual({ state: "saved", revision: 1 });
   expect(posts()).toEqual([["/api/annotate", { harness: "codex", sid: codex.session.sid, goal: "First", expected_revision: 0 }]]);
 });
 it("The reader cannot save to a replacement transcript under the same short Claude Code ID", async () => {
   agents = [agent("claude", claude.session.sid)];
   read = idle;
-  const input = { ...await bound(), goal: "My edit", expected_resume_id: claude.session.resume_id };
+  const input = { ...await goalInput(), goal: "My edit", expected_resume_id: claude.session.resume_id };
   read = { status: 200, body: { ...idle.body, session: { ...claude.session, resume_id: claude.session.sid + "-other" } } };
   expect(await call("save", input)).toMatchObject({ state: "save-refused" });
   expect(posts()).toEqual([]);
@@ -322,7 +371,7 @@ it.each([
 ] as const)("The reader verifies a %s goal receipt before accepting a save (case %#)", async (outcome, persisted, saved_revision, revision, state) => {
   read = idle;
   action = { status: 200, body: { ok: true, outcome, persisted, saved_revision, revision } };
-  const result = await call("save", { ...await bound(), ...claudeProof, goal: "編輯" });
+  const result = await call("save", { ...await goalInput(), ...claudeProof, goal: "編輯" });
   expect(result.state).toBe(state);
   if (state === "saved") expect(result.revision).toBe(saved_revision);
   if (state === "revision-changed") expect(result.revision).toBe(2);
@@ -330,6 +379,7 @@ it.each([
     expected_revision: 1, expected_resume_id: claude.session.resume_id }]]);
 });
 it("The reader registers the actual Claude words for either copy or insertion", async () => {
+  read = checkedClaude;
   const { binding } = await bound();
   const who = { ...target, ...claudeCheck, binding };
   action = { status: 200, body: { ok: true, parts: ["Follow ", { entry: "a" }, "this"], starter: "Fix" } };
@@ -341,6 +391,7 @@ it("The reader registers the actual Claude words for either copy or insertion", 
     ["/api/correction/copied", { harness: "claude", sid: "4a1c9e7d", text: "Fix this" }]]);
 });
 it("The reader can repeat a pending Claude copy even after the plugin reloads", async () => {
+  read = checkedClaude;
   const input = { ...await bound(), ...claudeCheck, text: "Fix this" };
   action = { status: 200, body: { ok: true, registered: true } };
   expect(await call("register", input)).toEqual({ state: "registered" });
@@ -354,6 +405,7 @@ it.each([
   { ok: true, registered: false }, { ...unchangedCopy, unchanged: false }, { ...unchangedCopy, unchanged: "true" },
   { ok: true }, { ok: true, unchanged: true }, { ...unchangedCopy, registered: null }, { ...unchangedCopy, ok: false },
 ])("The reader cannot reuse an earlier Claude success when the board replies %j", async body => {
+  read = checkedClaude;
   const input = { ...await bound(), ...claudeCheck, text: "Fix this" };
   action = { status: 200, body: { ok: true, registered: true } };
   expect(await call("register", input)).toEqual({ state: "registered" });
@@ -361,9 +413,17 @@ it.each([
   expect(await call("register", input)).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(2);
 });
-it("The reader needs both confirmations for Codex and never receives the board receipt", async () => {
+it("The reader cannot steer from a Codex draft with no check time or reading", async () => {
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
+  const who = { ...target, revision: 0, checked_at: null, evidence: departureEvidence(codex), binding: (await call()).binding };
+  expect(await call("correction", { ...who, ...clock })).toEqual({ state: "out-of-date" });
+  expect(await call("register", who)).toEqual({ state: "out-of-date" });
+  expect(posts()).toHaveLength(0);
+});
+it("The reader needs both confirmations for Codex and never receives the board receipt", async () => {
+  agents = [agent("codex", codex.session.sid)];
+  read = checkedCodex;
   const who = { ...target, ...codexCheck, binding: (await call()).binding };
   expect((await call("register", who)).state).toBe("registration-refused");
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "a".repeat(64) } };
@@ -376,6 +436,7 @@ it("The reader needs both confirmations for Codex and never receives the board r
   }
 });
 it.each(["nothing", "too-long"])("The reader sees why a correction was refused (%s)", async reason => {
+  read = checkedClaude;
   action = { status: 200, body: { ok: false, reason } };
   expect(await call("correction", { ...target, ...claudeCheck, binding: (await call()).binding, ...clock })).toEqual({ state: reason });
 });
@@ -453,7 +514,7 @@ it("The reader receives a failed or cancelled check only when the board says it 
 });
 
 it("The reader cannot spend against unreadable goals or a missing route", async () => {
-  for (const changes of [{ annotate_unreadable: "unreadable" }, { annotate: false }, { reading_route: null },
+  for (const changes of [{ goals_off: true }, { annotate_unreadable: "unreadable" }, { annotate: false }, { reading_route: null },
     { session: { ...claude.session, annotation_goal_unreadable: true } }]) {
     read = { status: 200, body: { ...claude, ...changes } };
     expect((await call("press", await bound())).state).toBe("unavailable");
@@ -465,10 +526,11 @@ it("The reader cannot cancel a replacement job or reuse a stale correction recei
   const who = { ...target, binding: (await call()).binding };
   check = stored("claude:" + claude.session.resume_id, "unrelated");
   expect(await call("cancel", { ...who, job: "different" })).toEqual({ state: "ambiguous" });
+  read = checkedClaude;
   expect(await call("register", { ...who, ...claudeCheck })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
   agents = [agent("codex", codex.session.sid)];
-  read = examples[2];
+  read = checkedCodex;
   const next = { ...target, ...codexCheck, binding: (await call()).binding };
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "b".repeat(64) } };
   await call("correction", { ...next, ...clock });
@@ -548,16 +610,16 @@ it("The reader cannot substitute the draft or send an invalid clock", async () =
   expect((await call("press", input)).state).toBe("failed");
   read = { status: 200, body: { ...codex, draft: { ...codex.draft, text: "Changed" } } };
   expect((await call("press", { ...input, adopt: true })).state).toBe("changed");
-  const who = { ...target, ...codexCheck, binding: input.binding };
+  const who = { ...input, checked_at: codex.checked_at };
   for (const utc_offset_minutes of [-961, 961, 1.1]) {
     await expect(call("correction", { ...who, ...clock, utc_offset_minutes })).rejects.toThrow();
   }
-  await expect(call("save", { ...input, ...claudeProof, goal: "x".repeat(1001) })).rejects.toThrow();
+  await expect(call("save", { ...target, binding: input.binding, revision: 0, ...claudeProof, goal: "x".repeat(1001) })).rejects.toThrow();
   await expect(call("register", { ...who, text: "x".repeat(9701) })).rejects.toThrow();
   expect(posts()).toHaveLength(0);
 });
 it("The reader never mistakes a refusal for a completed action", async () => {
-  read = idle;
+  read = checkedClaude;
   const input = await bound();
   const who = { ...target, binding: input.binding };
   check = stored("claude:" + claude.session.resume_id, claude.session.sid);
@@ -565,7 +627,7 @@ it("The reader never mistakes a refusal for a completed action", async () => {
     action = { status, body: { ok: false } };
     for (const [name, args, fallback] of [
       ["cancel", { ...who, job: job.id }, "failed"],
-      ["save", { ...input, ...claudeProof, goal: "draft" }, "save-refused"],
+      ["save", { ...who, revision: input.revision, ...claudeProof, goal: "draft" }, "save-refused"],
       ["correction", { ...who, ...claudeCheck, ...clock }, "correction-refused"],
       ["register", { ...who, ...claudeCheck, text: "change" }, "registration-refused"],
     ] as const) {
@@ -578,7 +640,7 @@ it.each(["save", "register"])("The reader's %s never leaves after the verified s
   read = idle;
   if (name === "register") {
     agents = [agent("codex", codex.session.sid)];
-    read = examples[2];
+    read = checkedCodex;
   }
   const who = { ...target, binding: (await call()).binding };
   if (name === "register") {
@@ -595,7 +657,7 @@ it.each(["save", "register"])("The reader's %s never leaves after the verified s
 });
 it.each(["pid", "started", "marker"])("The reader sends no goal after the last lookup changes the board's %s", async field => {
   read = idle;
-  const input = await bound();
+  const input = await goalInput();
   const ref = paseo.agents.ref;
   let count = 0;
   vi.spyOn(paseo.agents, "ref").mockImplementation(id => ({ refresh: async () => {
@@ -832,6 +894,7 @@ it("The reader cannot cancel after the session mapping or board changes", async 
 });
 
 it("The reader needs explicit confirmation before copying or inserting Claude words", async () => {
+  read = checkedClaude;
   const who = { ...target, ...claudeCheck, binding: (await call()).binding };
   expect(await call("register", { ...who, text: "  " })).toEqual({ state: "registration-refused" });
   expect(posts()).toHaveLength(0);
@@ -846,10 +909,10 @@ it("The reader needs explicit confirmation before copying or inserting Claude wo
 it("The reader sees a revision conflict on discard only when there was a revision", async () => {
   read = idle;
   action = { status: 200, body: { ok: true, persisted: false, outcome: "refused", revision: null, saved_revision: null } };
-  expect(await call("save", { ...await bound(), ...claudeProof, goal: "edit" })).toEqual({ state: "revision-changed", revision: 0 });
+  expect(await call("save", { ...await goalInput(), ...claudeProof, goal: "edit" })).toEqual({ state: "revision-changed", revision: 0 });
   agents = [agent("codex", codex.session.sid)];
   read = examples[2];
-  expect(await call("save", { ...await bound(), goal: "edit", revision: 0 })).toEqual({ state: "save-refused" });
+  expect(await call("save", { ...await goalInput(), goal: "edit", revision: 0 })).toEqual({ state: "save-refused" });
   expect(posts()).toHaveLength(2);
 });
 
@@ -870,7 +933,7 @@ it("The reader gets documented evidence and route limits without private additio
     reading_route: { ...route, learned_context: { limit_tokens: 321, learned_at: 123 } }, drift_view: view } });
   expect(JSON.stringify(result)).not.toContain("private");
   action = { status: 202, body: { ok: true, job: extendedJob, notice: extendedJob.notice } };
-  const started = await call("press", { ...target, binding: result.binding, revision: 1 });
+  const started = await call("press", { ...target, binding: result.binding, evidence: departureEvidence(result.panel as Panel), revision: 1 });
   expect(started).toMatchObject({ state: "running", job: { id: job.id }, notice: job.notice });
   expect(JSON.stringify(started)).not.toContain("private");
 });
@@ -886,9 +949,11 @@ it("The reader sees only known reasons when Compass withholds a check", async ()
 
 it.each([
   ["the provider", { provider: "codex" }],
+  ["only the CLI provider label", { label: "Claude CLI" }],
   ["the model", { model: "another" }],
   ["the destination", { destination: "other" }],
   ["the destination for words", { words_destination: "other" }],
+  ["the consent token", { consent_token: "a".repeat(64) }],
   ["CI reading", { ci_read: "on" }],
   ["tool output", { tool_output: "Tool output is excluded." }],
   ["the disclosure", { disclosure: "Only the goal is sent." }],
@@ -900,7 +965,7 @@ it.each([
   const input = await bound();
   read = { status: 200, body: { ...idle.body, reading_route: { ...route, ...change } } };
   const result = await call("press", input);
-  expect(posts()).toEqual([]);
+  expect(posts()).toHaveLength(0);
   expect(result).toEqual({ state: "changed" });
   expect((await call("press", await bound())).state).toBe("running");
   expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
@@ -921,6 +986,44 @@ it.each(["", undefined, "   ", " \t\n "])("The reader cannot start a check with 
   expect(result).toEqual({ state: "unavailable" });
 });
 
+it.each([undefined, "", " \t\n ", "\u200b", "\u2060", "\u200c", "\u200d", "\u200c\u200d", "\u00ad", " \u0085\u202e ",
+  "\u2800", "\u3164"])("The reader cannot start a check with a disclosure alone when both destination names are %j", async name => {
+  const route = { ...claude.reading_route, words_destination: name, destination: name,
+    disclosure: "Compass cannot name where your settings send your goal and messages." };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  const result = await call("press", await bound());
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
+it("The reader cannot adopt a Codex draft to start a check without a destination", async () => {
+  agents = [agent("codex", codex.session.sid)];
+  const route = { ...codex.reading_route, words_destination: undefined, destination: undefined,
+    disclosure: "Compass cannot name the destination." };
+  read = { status: 200, body: { ...codex, reading_route: route } };
+  const result = await call("press", { ...await bound(), revision: 0, adopt: true });
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
+it("The reader cannot check a saved goal through an unnamed fallback route", async () => {
+  const route = { ...claude.reading_route, words_destination: "", destination: "", fallback: true,
+    disclosure: "Compass cannot name the destination." };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  const result = await call("press", await bound());
+  expect(posts()).toHaveLength(0);
+  expect(result).toEqual({ state: "unavailable" });
+});
+
+it.each(["words_destination", "destination"])("The reader can start one check when only %s names the recipient", async field => {
+  const route = { ...claude.reading_route, words_destination: "\u200b", destination: " ", [field]: "Anthropic" };
+  read = { status: 200, body: { ...idle.body, reading_route: route } };
+  const snapshot = await call() as Snapshot;
+  expect(project(snapshot, target, "Alpha")).toMatchObject({ session: { blocked: undefined, route: { destination: "Anthropic" } } });
+  expect((await call("press", { ...target, binding: snapshot.binding, evidence: departureEvidence(snapshot.panel as Panel), revision: 1 })).state).toBe("running");
+  expect(posts().map(([path]) => path)).toEqual(["/api/reading"]);
+});
+
 it("The reader cannot spend without a goal, a known provider and a Claude model", async () => {
   for (const change of [{ provider: "other" }, { model: null }]) {
     read = { status: 200, body: { ...claude, reading_route: { ...claude.reading_route, ...change } } };
@@ -939,7 +1042,7 @@ it("The reader sees no running job when Compass sends a job but refuses the pres
 
 it("The reader cannot register a malformed Codex receipt", async () => {
   agents = [agent("codex", codex.session.sid)];
-  read = examples[2];
+  read = checkedCodex;
   const who = { ...target, ...codexCheck, binding: (await call()).binding };
   for (const copy_receipt of ["a".repeat(63), "a".repeat(65), "z".repeat(64), 7]) {
     action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt } };
@@ -950,7 +1053,7 @@ it("The reader cannot register a malformed Codex receipt", async () => {
 });
 
 it("The reader can register only the hundred most recent Codex corrections", async () => {
-  read = examples[2];
+  read = checkedCodex;
   action = { status: 200, body: { ok: true, parts: ["Check"], copy_receipt: "a".repeat(64) } };
   const views = [];
   for (let i = 0; i <= 100; i++) {
@@ -1044,13 +1147,13 @@ it("The reader needs a matching agent and harness even when session keys coincid
 });
 
 it("The reader cannot use a success body on the wrong HTTP status or without acknowledgement", async () => {
-  read = idle;
+  read = checkedClaude;
   const input = await bound();
   const who = { ...target, binding: input.binding };
   check = stored("claude:" + claude.session.resume_id, claude.session.sid);
   for (const [name, args, status, body, state] of [
     ["cancel", { ...who, job: job.id }, 202, { cancelling: true }, "failed"],
-    ["save", { ...input, ...claudeProof, goal: "draft" }, 200, { persisted: true, saved_revision: 2, outcome: "stored" }, "save-refused"],
+    ["save", { ...who, revision: input.revision, ...claudeProof, goal: "draft" }, 200, { persisted: true, saved_revision: 2, outcome: "stored" }, "save-refused"],
     ["correction", { ...who, ...claudeCheck, ...clock }, 200, { parts: ["Check"] }, "correction-refused"],
     ["register", { ...who, ...claudeCheck, text: "change" }, 200, { registered: true }, "registration-refused"],
     ["press", input, 202, { job }, "failed"],
@@ -1082,6 +1185,7 @@ it("The reader cannot act on malformed IDs, revisions, adoption choices or clock
 });
 
 it("The reader never gets a correction without usable parts", async () => {
+  read = checkedClaude;
   const args = { ...target, ...claudeCheck, binding: (await call()).binding, ...clock };
   for (const parts of [[], [42], null]) {
     action = { status: 200, body: { ok: true, parts } };
@@ -1192,7 +1296,7 @@ it("The reader receives the explicit no departure signal and cannot retry past a
   read = { status: 200, body: { ...examples[12].body, no_departure_cited: true } };
   const { panel, binding } = await call();
   expect(panel).toMatchObject({ no_departure_cited: true });
-  const input = { ...target, binding, revision: 1 };
+  const input = { ...target, binding, evidence: departureEvidence(panel as Panel), revision: 1 };
   expect(await call("press", input)).toEqual({ state: "changed" });
   read = { status: 200, body: { ...idle.body, session: { ...claude.session,
     reading_eligibility: { ...claude.session.reading_eligibility, ok: false } } } };
@@ -1262,7 +1366,7 @@ it("The reader cannot keep after a different goal, revision, board, missing offe
     { session: { ...panel.session, annotation_goal: "New words" } },
     { session: { ...panel.session, annotation_revision: 2 } },
     { session: { ...panel.session, annotation_goal: null }, draft: codex.draft },
-    { annotate: false }, { annotate_unreadable: "offline" },
+    { goals_off: true }, { annotate: false }, { annotate_unreadable: "offline" },
     { session: { ...panel.session, annotation_goal_unreadable: true } },
     { session: { ...panel.session, annotation_goal_unreadable: null } },
     { drift_view: { ...panel.drift_view, state: "unavailable" } },
@@ -1356,12 +1460,19 @@ it("The reader spends no check when a fresh read cannot confirm a saved retry be
   expect(posts()).toHaveLength(1);
 });
 
-it("The reader can still check stale work when the board offers Check progress despite a later message", async () => {
+it("The reader cannot pay for a stale check until a later message is settled", async () => {
   const p = structuredClone(examples[12].body);
   p.next_step = examples[11].body.next_step;
   p.drift_view.stale = { kind: "work", before: p.checked_at };
+  Object.assign(p.drift_view, { unsettled: false, unsettled_count: 0 });
   read = { status: 200, body: p };
   const input = await bound();
+  for (const change of [{ unsettled: true }, { unsettled_count: 1 }]) {
+    read = { status: 200, body: { ...p, drift_view: { ...p.drift_view, ...change } } };
+    expect(await call("press", input)).toEqual({ state: "changed" });
+  }
+  expect(posts()).toEqual([]);
+  read = { status: 200, body: p };
   expect(await call("press", input)).toMatchObject({ state: "running" });
   expect(posts()).toHaveLength(1);
 });
@@ -1372,4 +1483,117 @@ it("The reader receives no blank or non-text Keep refusal reason", async () => {
     action = { status: 200, body: { ok: false, outcome: "refused", reason: { message } } };
     expect(await call("keep", input)).toEqual({ state: "keep-refused", reason: undefined });
   }
+});
+
+it("The reader receives the daily retry time from a fresh read or a refused check", async () => {
+  const retry_at = 1900000000;
+  const input = await bound();
+  read = { status: 200, body: { ...claude, reading_reason: "daily-cap", retry_at } };
+  expect(await call("press", input)).toEqual({ state: "daily-cap", retry_at });
+  expect(posts()).toHaveLength(0);
+  read = { status: 200, body: claude };
+  const limit = { reason: "daily-cap", retry_at };
+  for (const body of [limit, { reading: limit, retry_at: 1 }]) {
+    action = { status: 429, body };
+    expect(await call("press", input)).toEqual({ state: "daily-cap", retry_at });
+  }
+});
+
+it.each([0, -1, 8.64e12 + 1])("The reader receives no invalid retry time (%s) from the panel or a refused press", async retry_at => {
+  read = { status: 200, body: { ...claude, reading_reason: "daily-cap", retry_at } };
+  const result = await call();
+  expect(result.panel).toMatchObject({ reading_reason: "daily-cap" });
+  expect(result.panel).not.toHaveProperty("retry_at", retry_at);
+  read = idle;
+  action = { status: 429, body: { reading: { reason: "daily-cap", retry_at } } };
+  expect(await call("press", await bound())).toEqual({ state: "daily-cap" });
+});
+
+it("The reader receives no daily retry time when AI use is paused", async () => {
+  read = { status: 200, body: { ...claude, reading_reason: "model-calls-paused", retry_at: 1900000000 } };
+  expect(await call("press", await bound())).toEqual({ state: "model-calls-paused" });
+});
+
+it("The reader receives no unrelated retry time when the nested daily limit omits it", async () => {
+  action = { status: 429, body: { reading: { reason: "daily-cap" }, retry_at: 1900000000 } };
+  expect(await call("press", await bound())).toEqual({ state: "daily-cap" });
+});
+
+it("The reader gets optional board explanations and action kinds through the daemon", async () => {
+  const additions = { goal_messages_only: true, explanation: "Only messages.",
+    next_step: { kind: "name-result", sentence: "Name a result.", control: "goal-editor" },
+    drift_view: { ...claude.drift_view, estimate: { source: "live", source_line: "Live source.", reasons: ["failed-check"] } } };
+  read = { status: 200, body: { ...idle.body, ...additions } };
+  expect((await call()).panel).toMatchObject(additions);
+});
+
+it("The reader cannot start a first check after the board withdraws the offer", async () => {
+  const body = { ...idle.body, drift_view: { ...claude.drift_view, reading: false, pill: null } };
+  read = { status: 200, body: { ...body,
+    next_step: { kind: "check-progress", control: null, sentence: "Read the record." } } };
+  const input = await bound();
+  read = { status: 200, body: { ...body, next_step: { kind: "wait", control: null, sentence: "Unavailable in this build." } } };
+  expect(await call("press", input)).toEqual({ state: "changed" });
+  expect(posts()).toEqual([]);
+});
+
+it("The reader can tell when the estimate raised the monitor level", async () => {
+  const live_monitor = { level: { level: "high", floor_applied: true } };
+  read = { status: 200, body: { ...idle.body, live_monitor } };
+  expect((await call()).panel).toMatchObject({ live_monitor });
+});
+
+it("The reader keeps the board step when optional explanations and sources are malformed", async () => {
+  read = { status: 200, body: { ...idle.body, goal_messages_only: "yes", explanation: 42,
+    next_step: { kind: false, sentence: "Review the result.", control: null },
+    live_monitor: { level: { level: "high", reason: [], floor_applied: "yes" } },
+    drift_view: { ...claude.drift_view, goal_messages_only: 1,
+      estimate: { source: "live", source_line: {}, reasons: ["failed-check", null] } } } };
+  expect((await call()).panel).toMatchObject({
+    goal_messages_only: undefined, explanation: undefined,
+    next_step: { kind: undefined, sentence: "Review the result." },
+    live_monitor: { level: { reason: undefined, floor_applied: undefined } },
+    drift_view: { goal_messages_only: undefined,
+      estimate: { source: "live", source_line: undefined, reasons: undefined } },
+  });
+});
+
+it("The reader gets the fallback when the board explanation is blank", async () => {
+  read = { status: 200, body: { ...idle.body, explanation: "  " } };
+  expect((await call()).panel).toMatchObject({ explanation: undefined });
+});
+
+it.each([false, true])("The reader gets only the selected first refusal until all gates pass (high monitor %s)", async monitor => {
+  const body = { ...idle.body, checked_at: null, revision_read: null,
+    drift_view: { ...claude.drift_view, reading: false, analysis: null, lines: [],
+      pill: monitor ? { source: "monitor", level: "high", so_far: true } : null,
+      estimate: monitor ? { source: "monitor", level: "high" } : null } };
+  for (const sentence of [
+    "Progress checks are unavailable in this build because the required accuracy check has not been recorded. It waits on a later release. Nothing in this panel lifts it.",
+    "Reading availability has not been read, so no reading can be offered. Compass asks again with the next update.",
+  ]) {
+    read = { status: 200, body: { ...body,
+      session: { ...claude.session, reading_eligibility: { ok: false, reason: null, until: null, sentence } },
+      next_step: { kind: "wait", control: null, sentence } } };
+    const snapshot = await call() as Snapshot;
+    expect(project(snapshot, target, "Alpha")).toMatchObject({ session: { blocked: { reason: sentence, next: "" } } });
+    expect(await call("press", await bound())).toEqual({ state: "changed" });
+    expect(posts()).toEqual([]);
+  }
+  // The route clears the expired hold when every gate passes.
+  read = { status: 200, body: { ...body, next_step: { kind: "check-progress", control: null,
+    sentence: "Check progress to read the record against your goal." } } };
+  expect(project(await call() as Snapshot, target, "Alpha")).toMatchObject({ session: { blocked: undefined } });
+  await call("press", await bound());
+  expect(posts()).toHaveLength(1);
+});
+
+it("The reader cannot register a departure with an empty key even when the displayed evidence matches", async () => {
+  const body = structuredClone(checkedClaude.body);
+  body.drift_view.departures = [""];
+  body.drift_view.lines[0].key = "";
+  read = { status: 200, body };
+  const input = { ...await bound(), checked_at: body.checked_at, text: "Fix this" };
+  expect(await call("register", input)).toEqual({ state: "out-of-date" });
+  expect(posts()).toEqual([]);
 });

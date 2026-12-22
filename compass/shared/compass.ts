@@ -23,6 +23,7 @@ const flag = z.boolean();
 const strings = z.array(text);
 const count = revision.nullable();
 const time = number.nullable();
+const retryAt = number.positive().max(8.64e12).optional().catch(undefined);
 export const notice = z.object({
   kind: text, provider: text, destination: text, content: number, tool_output: text, at: number,
 }).partial();
@@ -48,7 +49,7 @@ const capacity = z.object({
 }).partial();
 const route = z.object({
   label: text, vendor: text, reason: text, note: text, disclosure: text, disclosure_parts: strings,
-  fallback: flag, destination: text, tool_output: text, words_destination: text, ci_read: text,
+  fallback: flag, destination: text, tool_output: text, words_destination: text, ci_read: text, consent_token: text,
   capacity, notice_due: flag, learned_context: z.object({ limit_tokens: number, learned_at: number }),
 }).partial().extend({ harness, provider: text.nullable(), model: text.nullable() });
 const line = z.object({
@@ -59,19 +60,22 @@ const drift = z.object({
   state: text,
   annotate: flag, reading: flag, malformed: text, unsettled: flag, unsettled_count: number,
   drafted: flag, limited: flag, entry_count: count, window_count: count, lines: z.array(line),
-  departures: strings, cited: strings,
+  departures: strings, cited: strings, goal_messages_only: flag.optional().catch(undefined),
   priors: z.array(z.object({ key: text, read_at: time, answer: text, cites: strings,
     numbers: strings, clause: text, detail: text }).partial()),
   live_on: flag, revision: count, so_far: flag, latest_check_withheld: flag, failed_check: flag,
   analysis: z.object({ level: text, reasons: strings, withheld: flag }).nullable(),
-  estimate: z.object({ level: text, source: text, save: flag }).partial().nullable(),
-  pill: z.object({ level: text, source: text, so_far: flag }).nullable(),
+  estimate: z.object({ level: text, source: text, save: flag,
+    reasons: strings.optional().catch(undefined), source_line: text.optional().catch(undefined) }).partial().nullable(),
+  pill: z.object({ level: text, source: text, so_far: flag.optional() }).nullable(),
+  earlier_level: z.object({ level: text, read_at: number }).nullish().catch(undefined),
   stale: z.object({ kind: text, before: time }).nullable(),
 }).partial().extend({ harness, sid });
 const monitor = z.object({
   on: flag, episode: count, started_at: time, banner_due_at: time, deadline: time, confirm_by: time,
   visible: flag, last_end: z.object({ reason: text, at: number }).nullable(),
-  level: z.object({ level: text, at: number, reasons: strings }).partial().nullable(),
+  level: z.object({ level: text, at: number, reasons: strings,
+    floor_applied: flag.optional().catch(undefined), reason: text.optional().catch(undefined) }).partial().nullable(),
   label: text, destination: text.nullable(), notice_due: flag, disclosure: text.nullable(),
   model: text.nullable(), interval_sec: number, now: number,
 }).partial();
@@ -89,7 +93,7 @@ const keepGoal = z.strictObject({
   }),
 });
 
-const step = z.object({ sentence: text, control: text.nullable() });
+const step = z.object({ kind: text.optional().catch(undefined), sentence: text, control: text.nullable() });
 export const panel = z.object({
   selection: z.object({ selected_entries: count }).nullish(),
   next_step: step.nullable(), line_steps: z.record(text, step),
@@ -108,24 +112,41 @@ export const panel = z.object({
   }),
   // An incomplete optional offer must leave the ordinary board step usable.
   keep_goal: keepGoal.optional().catch(undefined),
+  goal_messages_only: flag.optional().catch(undefined), explanation: words.optional().catch(undefined),
   no_departure_cited: flag.optional().catch(undefined),
   start_to_last_activity_seconds: count.catch(null).optional(),
   running_for_seconds: count.optional(), files_changed: count.optional(),
-  annotate: flag, annotate_unreadable: text,
+  annotate: flag, annotate_unreadable: text, goals_off: flag.optional().catch(undefined),
   goal_history: z.array(z.object({ goal: text, source: text, at: time, source_at: time })).nullable(),
   draft: z.object({ source: text, text, at: number, fact_id: text.optional(), cut: flag.optional() }).nullable(),
   citations: z.array(citation), drift_view: drift, checked_at: time, entries_since: count.optional(),
   revision_read: count, prompt_size: z.object({ prompt_bytes: number, maximum_prompt_bytes: number }).nullable(),
   reading_route: route.nullable(), reading_job: job.nullable(), checks_left: count,
-  reading_reason: text.nullable(), live_monitor: monitor.nullable(),
+  reading_reason: text.nullable(), retry_at: retryAt, live_monitor: monitor.nullable(),
 });
 export type Panel = z.infer<typeof panel>;
+
+export function nonblank(value?: string) {
+  return value?.trim() ? value : "";
+}
+
+// A vendor can serve several destinations. Use only the names bound to the press.
+export function routeDestination(route: Panel["reading_route"]) {
+  // Ignore formatting, controls, whitespace and blank glyphs when looking for a name.
+  const visible = /[^\p{Cf}\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]/u;
+  return [route?.words_destination, route?.destination].find(name => name && visible.test(name)) ?? "";
+}
+
+// Technical details and the press must agree even when the board omits the label.
+export function cliProvider(route: Panel["reading_route"]) {
+  return route?.label || route?.provider || undefined;
+}
 
 // Check the whole review at display time and again before a write. Equal
 // times are legitimate, so the last timestamp alone cannot identify the set.
 export function keepReview({ keep_goal: offer, session: s, drift_view: d, annotate,
-  annotate_unreadable, reading_job }: Panel) {
-  if (!offer || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable !== false ||
+  goals_off, annotate_unreadable, reading_job }: Panel) {
+  if (!offer || goals_off || !annotate || annotate_unreadable || reading_job || s.annotation_goal_unreadable !== false ||
       !s.annotation_goal?.trim() || d.state === "unavailable" || !d.unsettled) return;
   const { request, messages } = offer;
   if (request.harness !== s.harness || request.sid !== s.sid || request.expected_revision !== s.annotation_revision ||
@@ -136,9 +157,21 @@ export function keepReview({ keep_goal: offer, session: s, drift_view: d, annota
   return offer;
 }
 
-// Other steps (including stale work) can explicitly request a check even
-// with open messages. A second action beside Edit needs positive evidence.
-export function retryBlocked({ next_step, drift_view: d, session: s }: Panel) {
+// A stored analysis may still describe a message the reader has since settled.
+export function hasOpenMessages(d: Panel["drift_view"]) {
+  return d.unsettled === true || (d.unsettled_count ?? 0) > 0;
+}
+
+// A wait with a check control asks for more work. A first-check refusal has no control.
+export function firstCheckRefused({ drift_view: d, next_step: step }: Panel) {
+  return !d.reading && !d.pill && (step?.kind === "restart-model-calls" ||
+    step?.kind === "resume-ai" || (step?.kind === "wait" && !step.control));
+}
+
+export function retryBlocked(panel: Panel) {
+  const { next_step, drift_view: d, session: s } = panel;
+  if (hasOpenMessages(d) || firstCheckRefused(panel)) return true;
+  // A second action beside Edit needs positive evidence.
   return next_step?.control === "goal-editor" && (s.reading_eligibility?.ok !== true ||
     !s.annotation_goal?.trim() || d.unsettled !== false || d.unsettled_count !== 0 ||
     d.analysis?.reasons.includes("later-direction") !== false);
@@ -150,6 +183,41 @@ export function staleReason({ drift_view, revision_read, session }: Panel) {
   const kind = drift_view.stale?.kind;
   if (kind === "withdrawn" || kind === "intent" || kind === "work") return kind;
   if (revision_read != null && revision_read !== session.annotation_revision) return "intent";
+}
+
+function usableReading({ session, drift_view: d }: Panel) {
+  return d.reading && !d.malformed && !d.latest_check_withheld &&
+    !session.annotation_reading_refused && !session.annotation_not_accurate;
+}
+
+// Only new work leaves the same goal and its saved evidence usable.
+export function earlierCheck(panel: Panel) {
+  const { session, revision_read, drift_view: d } = panel;
+  return d.stale?.kind === "work" && (revision_read == null || revision_read === session.annotation_revision) &&
+    usableReading(panel);
+}
+
+export function departureLines(drift: Panel["drift_view"]) {
+  return (drift.lines ?? []).filter(line => line.key && drift.departures?.includes(line.key));
+}
+
+// Bind the raw matches and the cited entries behind the sentence and quotes.
+// Unrelated entries and changes to provider disclosure do not replace a preview.
+export function departureEvidence({ drift_view: drift, citations }: Panel) {
+  const lines = departureLines(drift);
+  const facts = new Map(citations.map(fact => [fact.fact_id, fact]));
+  const cited = new Set(lines.flatMap(line => line.cites ?? []));
+  const entries = Array.from(cited, id => {
+    const fact = facts.get(id);
+    return fact && [fact.entry_id, fact.type, fact.subject, fact.result, fact.at, fact.summary, fact.number];
+  });
+  return JSON.stringify([drift.departures, lines, entries]);
+}
+
+export function canSteer(panel: Panel) {
+  if (!departureLines(panel.drift_view).length) return false;
+  if (!staleReason(panel)) return usableReading(panel);
+  return earlierCheck(panel) && !panel.drift_view.unsettled;
 }
 
 export const badge = z.discriminatedUnion("status", [
@@ -168,7 +236,7 @@ export const failure = z.object({
     "adoption-refused", "save-refused", "keep-refused", "failed", "cancelled", "retry",
     "nothing", "too-long", "out-of-date", "correction-refused", "registration-refused",
   ]),
-  revision: revision.optional(), reason: z.string().optional(),
+  retry_at: retryAt, revision: revision.optional(), reason: z.string().optional(),
 });
 export type Failure = z.infer<typeof failure>;
 
@@ -186,7 +254,7 @@ export const badgesRpc = defineRpc({
   })]),
 });
 export const pressRpc = defineRpc({
-  name: "press", input: bound.extend({ revision, adopt: z.boolean().optional() }),
+  name: "press", input: bound.extend({ evidence: text, revision, adopt: z.boolean().optional() }),
   output: z.union([failure,
     z.object({ state: z.literal("running"), job, notice: notice.optional() }),
     z.object({ state: z.literal("in-flight"), job: job.optional() }),
@@ -212,7 +280,7 @@ export const correction = z.object({
   starter: z.string().optional(),
 });
 export const correctionLimit = 9700;
-const displayed = bound.extend({ revision, checked_at: time });
+const displayed = bound.extend({ evidence: text, revision, checked_at: time });
 export const correctionRpc = defineRpc({
   name: "correction", input: displayed.extend({
     time_zone: z.string().max(128), utc_offset_minutes: z.int().min(-960).max(960),

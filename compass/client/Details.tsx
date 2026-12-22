@@ -48,12 +48,13 @@ export function Activity({ session }: { session: Session }) {
 function Facts({ data }: { data: Reading }) {
   const s = useStyles();
   const { board, route, workspace, sid, goal, check, reading } = data.session;
-  const rows = [
-    ["Board", `Port ${board.port} · newest healthy board`],
-    ["Check model", route.model],
-  ];
+  const { port } = board;
+  const rows = Number.isInteger(port) && port >= 1 && port <= 65535 ?
+    [["Board", `Port ${port} · newest healthy board`], ["Board address", `http://127.0.0.1:${port}`]] :
+    [["Board", "Port unavailable"]];
+  rows.push(["Check model", route.model]);
   const { agentId, resumeId, numbered, checksLeft } = data.session;
-  if (route.signIn) rows.push(["Sign-in", route.signIn]);
+  if (route.cliProvider) rows.push(["CLI provider", route.cliProvider]);
   if (numbered != null) rows.push(["Numbered entries", String(numbered)]);
   if (check.kind === "result") {
     if (!check.entriesRead && agentId && !check.estimate) rows.push(["Entries read", data.session.selected?.toString() ?? "Selection unavailable"]);
@@ -97,7 +98,7 @@ export function Details({ data }: { data: Reading }) {
         {technical && <Facts data={data} />}
       </View>
       {route.disclosure && <View style={{ gap: 6 }}>
-        <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination || "the selected AI provider"}.</Text>
+        {!!route.destination && <Text style={s.font(s.sm, s.c.foregroundMuted, 1.5)}>A progress check sends your goal and session activity to {route.destination}.</Text>}
         <Button kind="privacy" label="What is sent" expanded={privacy}
           icon={privacy ? "ChevronDown" : "ChevronRight"} onPress={data.actions?.togglePrivacy ?? (() => setLocalPrivacy(!privacy))} />
         {privacy && <Text style={s.notice}>{route.disclosure}</Text>}

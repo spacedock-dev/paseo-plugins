@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { correctionLimit, correctionRpc, registerRpc, sessionBinding } from "../shared/compass";
 import { Panel } from "./Panel";
 import type { Snapshot, Target } from "./project";
-import type { Reading, Result } from "./types";
+import type { Check, Reading, Result } from "./types";
 
 type PanelView = typeof Panel;
 type Props = ComponentProps<PanelView>;
@@ -63,16 +63,17 @@ function useSent(paseo: PluginPaseoApi, agentId: string, draft?: Draft) {
 type Stored = Extract<Result, { answer: "stored" }>;
 type Offer = Props & {
   data: Reading;
-  check: Stored;
+  check: Stored | Extract<Check, { kind: "stale" }>;
   target: Target;
   binding: string;
+  evidence: string;
   revision: number;
   checked_at: number | null;
   scope: string;
   onStale?: () => void;
 };
 
-function SteerBack({ data, check, target: { agentId, workspaceId }, binding, revision, checked_at, scope, onStale, ...props }: Offer) {
+function SteerBack({ data, check, target: { agentId, workspaceId }, binding, evidence, revision, checked_at, scope, onStale, ...props }: Offer) {
   const compose = useRpc(correctionRpc);
   const register = useRpc(registerRpc);
   const paseo = usePaseo();
@@ -100,7 +101,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
   useEffect(() => {
     if (draft && !draft.retryCopy) return;
     async function preview() {
-      const answer = await compose({ workspaceId, agentId, binding: previewBinding, revision, checked_at, ...clock() });
+      const answer = await compose({ workspaceId, agentId, binding: previewBinding, evidence, revision, checked_at, ...clock() });
       if (!active.current) return;
       if (answer.state === "out-of-date") onStale?.();
       if (answer.state !== "correction") return;
@@ -115,7 +116,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
     }
     // A missing preview leaves the rest of the check available.
     void preview().catch(() => {});
-  }, [compose, workspaceId, agentId, previewBinding, revision, checked_at, draft, onStale]);
+  }, [compose, workspaceId, agentId, previewBinding, evidence, revision, checked_at, draft, onStale]);
 
   async function copySuggestion(text: string) {
     // The host can't cancel a clipboard write. Only the race reports its outcome.
@@ -137,7 +138,7 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
     busy.current = true;
     setPending(true);
     try {
-      const answer = await register({ workspaceId, agentId, binding, revision, checked_at,
+      const answer = await register({ workspaceId, agentId, binding, evidence, revision, checked_at,
         ...(data.provider === "claude" && { text: suggestion }) }).catch(() => undefined);
       if (!active.current) return;
       if (answer?.state !== "registered") {
@@ -189,12 +190,14 @@ function SteerBack({ data, check, target: { agentId, workspaceId }, binding, rev
 export function LivePanel({ data, snapshot, target, ...props }: Props & { snapshot?: Snapshot; target: Target; onStale?: () => void }) {
   if (snapshot && "session" in data && !data.edit && !data.session.blocked && data.session.goal.kind === "saved") {
     const { check, goal } = data.session;
-    if (check.kind === "result" && check.answer === "stored" && !check.estimate && check.departures.length) {
+    const earlier = check.kind === "stale" && !snapshot.panel.drift_view.unsettled;
+    const stored = check.kind === "result" && check.answer === "stored" && !check.estimate;
+    if ((earlier || stored) && check.departures?.length && data.evidenceKey) {
       const { binding, panel } = snapshot;
       const revision = goal.revision ?? 0;
-      const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at]);
+      const scope = JSON.stringify([sessionBinding(binding), revision, panel.checked_at, data.evidenceKey]);
       return <SteerBack key={scope} scope={scope} {...props} data={data} check={check}
-        target={target} binding={binding} revision={revision} checked_at={panel.checked_at} />;
+        target={target} binding={binding} evidence={data.evidenceKey} revision={revision} checked_at={panel.checked_at} />;
     }
   }
   return <Panel {...props} data={data} />;

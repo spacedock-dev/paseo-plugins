@@ -15,9 +15,11 @@ export type BadgeBatch = {
 type Follow = {
   provider: string;
   title: string;
-  state?: "Working" | "Quiet" | "Waiting on you" | "Ended";
+  state?: "Working" | "Quiet · Helper working" | "Quiet" | "Waiting on you" | "Ended";
 };
-export type Problem = { reason: string; next: string; paused?: boolean; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
+type BoardAdvice = { destination?: "board" };
+export type Step = NonNullable<Panel["next_step"]> & BoardAdvice & { boardReview?: boolean };
+export type Problem = BoardAdvice & { reason: string; next: string; paused?: boolean; dailyCap?: boolean; setup?: "home-missing" | "no-board"; choice?: "docker" | "second-host" | "not-installed" };
 type Revision = { text: string; source: string; time: string };
 export type Goal =
   | { kind: "none" | "refused"; bindingWhy?: string }
@@ -30,21 +32,23 @@ export type Departure = {
 export type Result = {
   kind: "result";
   why: string;
-  estimate?: boolean;
+  sourceLine?: string;
+  estimate?: "Live estimate" | "Live monitor";
+  soFar?: boolean;
   checkedAgo?: string;
   entriesSince?: number;
   revisionRead?: number;
   entriesRead?: readonly number[];
   capacity?: { promptKB: number; maximumKB: number };
 } & (
-  | { answer: "absence"; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
-  | { answer: "stored"; level?: Level; departures: Departure[]; steer?: string }
+  | { answer: "absence"; lean?: string; retryBesideEdit?: boolean; word: "Can't tell" | "Goal too vague to check" | "Too early to tell"; next?: string | { edit: true } }
+  | { answer: "stored"; level?: Level; evidenceUnavailable?: boolean; retryBlocked?: boolean; departures: Departure[]; steer?: string }
 );
 export type Check =
   | { kind: "unchecked" }
   | { kind: "job"; phase: string; notice?: string }
   | { kind: "stopped"; reason: string; action: "Refresh" | "Reload goal" | "retry" }
-  | { kind: "stale"; stale: Stale; checkedAgo?: string; reason?: string }
+  | { kind: "stale"; stale: Stale; checkedAgo?: string; reason?: string; earlierLevel?: string; departures?: Departure[]; steer?: string }
   | Result;
 
 export type Session = {
@@ -55,17 +59,18 @@ export type Session = {
   numbered?: number;
   selected?: number;
   checksLeft?: number;
-  step?: { sentence: string; control: string | null };
+  step?: Step;
   keep?: Panel["keep_goal"];
   keepError?: string;
-  lines?: { clause: string; sentence: string }[];
+  lines?: (BoardAdvice & { clause: string; sentence: string })[];
   board: { port: number };
   goal: Goal;
   check: Check;
-  route: { signIn?: string; destination: string; model: string; disclosure: string };
+  route: { cliProvider?: string; destination: string; model: string; disclosure: string };
   reading?: { limit: number; used: number };
   blocked?: Problem;
-  liveOn?: boolean;
+  destinationSetup?: Problem;
+  unsettled?: boolean;
   runningFor: string;
   startToLastActivity?: string;
   files: { count: number | string; additions?: number; deletions?: number };
@@ -97,6 +102,8 @@ export type PanelData = Follow & (
       technicalOpen?: boolean;
       privacyOpen?: boolean;
       privacyChanged?: boolean;
+      checkKey?: string;
+      evidenceKey?: string;
       correction?: "composer" | "sent";
       steerRefusal?: "copy" | "composer";
     }

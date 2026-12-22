@@ -28,7 +28,11 @@ setups apart from a missing folder or an unanswered request.
 
 Set `PASEO_COMPASS_HOME` in the daemon's environment to override its
 `COMPASS_HOME` or the default `~/.compass`. Open Show technical details
-to see the port of the newest healthy board.
+to see the port and address of the newest healthy board. For example,
+if the port is 8742, type `http://127.0.0.1:8742` in a browser on the
+computer running the session. The address is plain text because you
+may be reading Paseo on another device. If the port is unavailable,
+the panel omits the address.
 
 ## 1. What it is and for whom
 
@@ -43,9 +47,9 @@ for either value the board omits or withholds. A count of zero means
 the board found no writes.
 
 Check progress uses AI. Open What is sent to see what Compass shares and
-with whom. If Compass can't name the destination, the panel says “the
-selected AI provider”. If the disclosure is missing or contains only
-whitespace, neither the panel nor a paired app can start a check.
+with whom. If Compass can't name the destination, the panel shows how to
+set up a CLI provider on the Compass board. Neither the panel nor a paired
+app can start a check without a named destination and a nonblank disclosure.
 
 The first check keeps its original notice while it runs, even if you
 change whether future checks read CI results or include tool output.
@@ -56,6 +60,10 @@ opens it without starting a check. If Compass detects the change only
 when you press, it asks you to wait for the panel to reload. Review What
 is sent and press Check progress again.
 
+If the provider or the departures change while you hold Check progress,
+release the button and press again to check the updated session.
+Compass checks again on release in case the panel hasn’t updated yet.
+
 Only a press starts a check. Cancel names that job. Closing Explorer leaves it running.
 Checking a draft saves it as the goal. If another reader saves first, compare
 the new goal with your edit and reload before saving again.
@@ -65,17 +73,74 @@ typing and Save goal until the check ends.
 While a save is pending, the editor disables typing and Cancel. A different
 board or session cannot inherit those words or the previous check's Cancel.
 
+"So far" marks a provisional answer, even when the board gives no level.
+A running session can show “So far” on the level while the departure
+sentence describes a completed check.
+Under "Can't tell", the panel shows which way the model leaned, with low
+confidence, only if every goal row says it can't tell and leans the same way.
+
+If the reader thought your goal looked done but cited only the agent’s
+messages, Compass explains why it still says “Can't tell”. Choose Edit
+goal to name a recorded result, such as a created issue, a merged pull
+request or a file. If the goal is an excerpt, fill in what done looks like.
+
+“Quiet · Helper working” means the session itself is idle while a linked
+helper is active. The next step applies to the parent session.
+
+If Compass cannot run a first check, the panel shows why. You can see a
+short wait alongside the instruction to resume AI use or the local time
+when the daily limit lifts. If the latest check produced no reading,
+the panel shows that summary with any additional detail from Compass.
+
 A cited departure stays visible even when Compass gives no level. The
 panel distinguishes “Too early to tell”, “Can't tell” and “Goal too vague
 to check”. If a check fails after the goal or work changes, the panel
 shows the reason alongside “Out of date”.
 
+If new work alone makes a check out of date, the panel shows the earlier
+level and when Compass read it, if available. You can still read departures
+from that check and use Steer back, even without a level.
+
 If you sent more messages after saving your goal, read them in the panel.
 Choose Edit goal if they change what you want. Otherwise choose Keep goal.
 If Compass cannot show every message in full, review them on the board.
+While a message is unsettled, the panel asks you to settle it first and
+hides Check progress. The daemon checks again before starting a check.
+For a changed goal or later work, the panel says the check describes
+earlier work or an earlier goal. A withdrawn check has its own notice.
+
+Above On track, the panel shows why Compass chose the level and the
+board’s next step when available. A claim can contradict the record
+without being a departure. A live estimate uses test and build results
+and file paths. It does not read your goal.
+
+When only a passing check is missing, the board can offer a first
+Check progress under “Not checked yet”. If a check cannot start, the
+panel explains why. After a stopped turn, follow the board’s advice
+to ask the agent to continue in the composer, respond to a pending
+request or review the result of an ended session. The panel sends nothing.
+
+A level marked “Live monitor” comes from the Compass board. Viewing a
+session in Paseo does not keep the monitor running. If the live estimate
+raises the monitor’s level, the panel shows the estimate’s reasons when
+available. It omits the model’s explanation of the lower level.
+
+If Compass reports that goals are off, restart Compass without
+`--no-annotations` to turn them back on. If Compass cannot read the
+goal store, the panel shows the board’s recovery instructions when available.
+
+When a check finds departures, the panel gives the board’s count and
+names up to two cited entries with their local times when available.
+For more entries, it gives the number cited and a time range if every
+entry has a time. The reading’s detail follows. If Compass gives only
+the reason, the panel reports a departure without a count.
+If Compass counts a Codex departure but provides no matching line, the
+panel shows the count and says “Departure evidence unavailable”. You
+can check again when checks are available. Steer back needs a matching line.
 
 When a check shows a departure, Steer back can suggest a message. Choose
-Copy or Put in composer. The draft goes into that agent's composer on
+Copy or Put in composer. If the previewed departures change or disappear,
+neither action changes your clipboard or composer. The draft goes into that agent's composer on
 this device, even if a file covers the conversation. On a wide screen
 Paseo focuses the composer. On a phone, close Explorer to edit the draft.
 Only you can send it. “Sent” means the agent's next user message appeared
@@ -87,11 +152,15 @@ reached the daily limit, follow that step even when a saved check says
 choose Edit goal on the goal card after either result. If the next step
 offers Edit goal, the button appears there only. Follow
 directions about AI use, prompt size or outcome lines on the Compass board.
-Technical details show the port, model, sign-in, session and workspace IDs,
-and daily checks left when available. For Claude Code, this section also
-explains how Compass uses the short session ID to match the goal. If the
-draft changed before a check could start, the Goal row still shows the
-board's current note when available.
+Each card that sends you there tells you once where to open the board.
+If a paused check asks you to sign in or continue in the Paseo composer,
+follow that instruction. You don’t need the board for either step.
+Technical details show the port, model, CLI provider, session and workspace IDs,
+and daily checks left when available. The provider name cannot identify your
+account. If the name changes, review the check settings and press again.
+For Claude Code, this section also explains how Compass uses the short
+session ID to match the goal. If the draft changed before a check could
+start, the Goal row still shows the board's current note when available.
 
 A count of numbered entries cannot tell you which entries went into a
 prompt. The panel marks the selection unavailable until Compass publishes it.
@@ -110,6 +179,16 @@ the last saved check and shows one next step. For an out-of-date check,
 the panel explains why and shows when it ran. If the board gives no
 time, the panel says “Check time unavailable”.
 When AI use is paused, the resume step follows that summary.
+At the daily limit, the panel shows the next check time in your local
+time, including when you reach the limit as you press Check progress.
+If the limit lifts the next day, the time includes “tomorrow”.
+If the board gives no reset time, wait for the next update. This also
+applies when a saved check asks you to check a later direction again.
+If Keep goal fails at the limit, the panel shows what went wrong and
+how to review your messages on the board. The wait comes last.
+
+If checks are off for this run, the panel shows the board's restart
+instruction once, even on older boards.
 
 A failed or cancelled check shows the board's advice when available.
 Only you can start another check. If a check is already running, you
@@ -131,7 +210,23 @@ is visible and Compass is active. A new watch reads immediately on return,
 after a disconnect and shortly after a running agent goes idle. The
 [view mapping](client/project.ts) uses Compass's session words and joins
 citations by fact ID. A later entry adds to the count. A changed goal or a
-stale or withdrawn check hides the level. Codex never shows a level.
+withdrawn check hides the level. Only the board's earlier level can appear
+under "Out of date". Codex never shows a level.
+
+When Compass withholds a level, the panel uses the board's explanation.
+A changed record takes priority over an unsettled direction. Either
+takes priority over missing evidence for the goal. The panel also shows
+independent reasons, such as an incomplete scan, once each. It refers
+to the goal alone only when the board lists the rows and neither the
+rows nor the steps indicate a saved outcome line. The board supplies
+the next step and any advice for individual lines.
+
+The [reason table](client/reasons.ts) covers the board’s
+[published vocabulary](shared/levelReasons.ts). To compare it with a
+Compass checkout, set `COMPASS_VOCABULARY` to the absolute path of
+`frontend/test/fixtures/vocabulary.json` when running `npm run ci`.
+The board chooses the action in `next_step.kind`. Older boards can
+still send just the sentence and control.
 
 The [workspace row badge](client/Badge.tsx) shares one read for every row
 on a host. The [badge order and shared read](client/badges.ts) start when
@@ -182,11 +277,12 @@ displayed revision.
 clock. Each press registers the displayed words for Claude Code or the
 daemon's receipt for Codex. Registration opens the Codex hold on later
 user messages until the next successful stored check. The daemon verifies
-the board, agent, goal revision and check time. Before either preview or
-registration, it checks again for an out-of-date or withdrawn result.
-If the result is stale, the panel reads the board again. New entries alone
-leave the suggestion available. A second app can request a Codex preview
-while the first app uses its receipt for that check.
+the board, agent, goal revision and check time. Before preview or registration,
+it checks the reading again. If the reading is missing, malformed, withheld,
+refused or marked inaccurate, the panel reloads without changing your clipboard
+or composer. A changed goal or withdrawn check also makes the panel reload.
+New work alone leaves the suggestion available. A second app can request a
+Codex preview while the first app uses its receipt for that check.
 
 Each press requires HTTP 200 with `ok: true` and `registered: true`.
 For Claude Code, Compass can also confirm that the exact words are still
@@ -210,7 +306,9 @@ position, the panel leaves the draft note in place.
 
 The [approved design](design/README.md)
 covers 49 states. The [capture harness](design/capture/) opens those states
-and a missing installation example in Paseo
+and examples of a missing installation, missing Codex evidence, a first
+pause, a restart, a daily limit without a reset time and a Keep goal
+offer or refusal in Paseo
 with [synthetic sessions](design/states.ts) in a temporary copy. It captures
 desktop, narrow and phone layouts in both themes. A second command captures
 the workspace badge. Both commands write only inside their own output folder
@@ -274,6 +372,7 @@ panel is visible and active. Share one badge read every 30 seconds.
 
 ## 7. Changelog
 
+- Explained levels, unverified goals and the next step after a stopped turn.
 - Kept the Claude Code short ID note in technical details and removed it from the goal card.
 - Connected Running for and Files changed to the board's session data.
 - Added Copy and Put in composer for Steer back in Claude Code and Codex.

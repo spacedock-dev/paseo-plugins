@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { createElement } from "react";
 import { ActivityIndicator } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
@@ -81,12 +83,12 @@ for (const state of Object.keys(words) as (keyof typeof words)[]) {
       expect(icons).toContain(icon.props.name);
     }
     const meter = root.findAllByProps({ testID: "meter" });
-    const level = levels.findIndex(([word]) => words[state].some(section => section.includes(word)));
+    const level = levels.findIndex(([word]) => words[state].some(section => section.includes(word) && !section.includes("Earlier level:")));
     if (level >= 0) {
       expect(meter[0].props.accessibilityElementsHidden).toBe(true);
       expect(meter[0].props.importantForAccessibility).toBe("no-hide-descendants");
       const [title, color] = levels[level];
-      expect(textStyle(title).color).toBe(color);
+      expect(textStyle(state === "ontrack" ? "So far: " + title : title).color).toBe(color);
       const bars = meter[0].findAll(n => n.props.style?.backgroundColor);
       expect(bars.map(bar => bar.props.style.backgroundColor))
         .toEqual([0, 1, 2, 3].map(i => i <= level ? color : colors.surface2));
@@ -254,4 +256,13 @@ it("The reader sees the departure without correction controls when there is no s
   for (const accessibilityLabel of ["Put in composer", "Copy"]) {
     expect(view.root.findAllByProps({ accessibilityLabel })).toHaveLength(0);
   }
+});
+
+it("The reader sees Live monitor inside the mockup check card before the level", () => {
+  const html = readFileSync(new URL("../design/mockup.html", import.meta.url), "utf8");
+  const script = html.split("<script>")[1].split("function goalCard")[0];
+  const card = runInNewContext(script + "setScene(); checkCard(SESSIONS[active]);", {
+    URLSearchParams, location: { search: "?state=live" }, document: { documentElement: { dataset: {} } },
+  });
+  expect(card).toMatch(/Is it on track\?[\s\S]*Live monitor[\s\S]*On track/);
 });

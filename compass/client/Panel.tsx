@@ -5,7 +5,7 @@ import { CheckCard } from "./Check";
 import { Setup } from "./Setup";
 import { Activity, Details } from "./Details";
 import type { PanelData, Reading } from "./types";
-import { Appearance, Button, Next, styles, useStyles, type Theme } from "./ui";
+import { Appearance, BoardDirection, Button, Next, styles, useStyles, type Theme } from "./ui";
 
 function Follow({ data }: { data: PanelData }) {
   const s = useStyles();
@@ -34,7 +34,10 @@ function GoalCard({ data, edit }: { data: Reading; edit?: () => void }) {
       <View style={s.card}>
         <Text style={s.body}>{empty ? "No goal yet" : "The draft changed. Compass didn't start a check."}</Text>
         {!(empty && blocked) && <>
-          {empty && data.session.step && <Next>{data.session.step.sentence}</Next>}
+          {empty && data.session.step && <>
+            <Next>{data.session.step.sentence}</Next>
+            {data.session.step.destination && <BoardDirection required advice={[data.session.step.sentence]} />}
+          </>}
           <View style={s.actions}>
             {empty ? <Button label="Edit goal" onPress={check.kind === "job" ? undefined : edit} /> :
               <Button label="Reload goal" onPress={data.actions?.refresh} />}
@@ -68,7 +71,7 @@ function GoalCard({ data, edit }: { data: Reading; edit?: () => void }) {
 
 function SessionBody({ data }: { data: Reading }) {
   const s = useStyles();
-  const { goal, liveOn, check, blocked } = data.session;
+  const { goal, check, blocked } = data.session;
   const saved = "text" in goal ? goal.text : "";
   const [local, setDraft] = useState(data.edit?.text);
   const draft = data.actions ? data.edit?.text : local;
@@ -95,7 +98,10 @@ function SessionBody({ data }: { data: Reading }) {
           style={{ ...s.body, minHeight: 130, textAlignVertical: "top", backgroundColor: s.c.surface0,
             borderWidth: 1, borderColor: s.c.border, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10 }} />
         {check.kind === "job" && <Text style={s.why}>A check is running. You can edit again when it finishes.</Text>}
-        {data.edit?.error && <Text style={s.why}>{data.edit.error}</Text>}
+        {data.edit?.error && <>
+          <Text style={s.why}>{data.edit.error}</Text>
+          <BoardDirection advice={[data.edit.error]} />
+        </>}
         {conflict ? <View style={s.actions}><Button label="Reload goal" onPress={data.actions?.refresh} /></View> :
           <View style={[s.actions, { justifyContent: "flex-end", gap: 8 }]}>
             <Button kind="ghost" label="Cancel" onPress={data.edit?.pending ? undefined : data.actions?.discard ?? (() => setDraft(undefined))} />
@@ -106,7 +112,6 @@ function SessionBody({ data }: { data: Reading }) {
   }
   return <>
     <GoalCard data={data} edit={edit} />
-    {liveOn && <Text style={s.label}>Live monitor is on. Compass checks progress while you view this session.</Text>}
     {("text" in goal || check.kind === "job" || (goal.kind === "none" && blocked)) && <CheckCard data={data} edit={edit} />}
     <Activity session={data.session} />
     <Details data={data} />
