@@ -109,8 +109,8 @@ export const showReviewTool = defineAgentTool({
       } catch (error) {
         const reason = error instanceof Error ? error.message : "Publishing failed.";
         const stopped = create === true
-          ? " Local file kept. No confirmed receipt for this call. Do not retry on another path."
-          : " Local file kept. No new link was created. Do not retry without expectedUrl.";
+          ? " Local file kept. No confirmed receipt for this call. Do not resend an uncertain upload on another path."
+          : " Local file kept. No new link was created. Updates always require expectedUrl.";
         return { isError: true, text: reason + stopped };
       }
       shareUrl = published.shareUrl;

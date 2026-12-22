@@ -6,6 +6,8 @@ import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushCards, showReviewTool } from "../server/card-tool";
+import { REVIEW_ORIGIN } from "../shared/review";
 import { credentialPath } from "../server/credential";
 import { listHome } from "../server/home";
 import { processStart } from "../server/lock";
@@ -24,11 +26,11 @@ let doc: string;
 let work: string;
 let output: string[];
 
-async function placeCredential(bound = true) {
+async function placeCredential(bound = true, origin = ORIGIN) {
   const dir = join(state.dir, "subspace", "relay");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
-  await writeFile(credentialPath(ORIGIN), JSON.stringify(VALID), { mode: 0o600 });
+  await writeFile(credentialPath(origin), JSON.stringify(VALID), { mode: 0o600 });
   if (bound) mock.bound.set(VALID.deviceId, "demo@example.com");
 }
 
@@ -118,6 +120,7 @@ describe("an explicit first upload", () => {
     await expect(create()).rejects.toThrow(/already has a review/);
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-01T00:00:00Z"));
     await expect(create()).rejects.toThrow(/already has a review/);
+    await expect(publishMarkdown(doc, undefined, ORIGIN, first.shareUrl)).rejects.toThrow(/expired.*fresh file path/);
     expect(await readPublishRecords()).toMatchObject([{ shareUrl: first.shareUrl }]);
     expect(publishes()).toHaveLength(1);
     expect(revises()).toEqual([]);
@@ -155,6 +158,80 @@ describe("a revision with an expected link", () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-16T00:00:00Z"));
   });
 
+  it("routes the agent's first upload and pinned revision, and queues their exact receipts", async () => {
+    await mock.stop();
+    vi.unstubAllGlobals();
+    mock = new MockReview(REVIEW_ORIGIN);
+    await mock.start();
+    await placeCredential(true, REVIEW_ORIGIN);
+    const agent = { id: "review-delivery" };
+    const show = (args: object) => showReviewTool.execute(showReviewTool.input.parse({ path: doc, ...args }), { agent } as never);
+    const first = await show({ create: true });
+    const shareUrl = [...mock.rooms.values()][0].shareUrl;
+    expect(first).toMatchObject({ structuredContent: { shareUrl, published: true, revised: false, version: 1 } });
+    expect(await show({ create: true })).toMatchObject({ isError: true });
+    expect(await show({ expectedUrl: REVIEW_ORIGIN + "/r/aaaaaaaaaaaaaaaa" })).toMatchObject({ isError: true });
+    await writeFile(doc, "# Updated");
+    expect(await show({ expectedUrl: shareUrl })).toMatchObject({
+      structuredContent: { shareUrl, published: true, revised: true, version: 2 },
+    });
+    const rows: unknown[] = [];
+    await flushCards(agent.id, async row => { rows.push(row.data); });
+    expect(rows).toMatchObject([
+      { shareUrl, receipt: { revised: false, version: 1 } },
+      { shareUrl, receipt: { revised: true, version: 2 } },
+    ]);
+    expect(publishes()).toHaveLength(1);
+    expect(revises()).toHaveLength(1);
+  });
+
+  it("keeps an undocumented 202 pending and refuses a changed proof before retry", async () => {
+    await placeCredential();
+    mock.on("POST /api/briefing", () => ({ status: 202, body: {} }));
+    const create = () => createMarkdown(doc, undefined, ORIGIN);
+    await expect(create()).rejects.toThrow(/Not sure/);
+    const file = join(state.dir, "paseo-spacedock-review", "publishing", (await txnFiles()).find(n => n.endsWith(".json"))!);
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...saved, proof: "invalid" }));
+    await expect(create()).rejects.toThrow(/unconfirmed/);
+    expect(publishes()).toHaveLength(1);
+  });
+
+  it("stops when a saved upload cannot be parsed", async () => {
+    await placeCredential();
+    const dir = join(state.dir, "paseo-spacedock-review", "publishing");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "broken.json"), "{");
+    await expect(createMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/unconfirmed/);
+    expect(publishes()).toEqual([]);
+  });
+
+  it("does not replace a mapping that changed while the server answered", async () => {
+    await placeCredential();
+    const { shareUrl } = await createMarkdown(doc, undefined, ORIGIN);
+    mock.on("POST /api/room/:id/briefing", async () => {
+      await writeFile(join(state.dir, "paseo-spacedock-review", "publishes.json"), "[]");
+      return undefined;
+    });
+    await expect(publishMarkdown(doc, undefined, ORIGIN, shareUrl)).rejects.toThrow(/record changed/);
+    expect(await readPublishRecords()).toEqual([]);
+    expect(await txnFiles()).toHaveLength(2);
+  });
+
+  it("reports uncertain delivery and stops before retrying if the draft changes after a 503", async () => {
+    await placeCredential();
+    const { shareUrl } = await createMarkdown(doc, undefined, ORIGIN);
+    mock.on("POST /api/room/:id/briefing", async () => {
+      await writeFile(doc, "# Edited");
+      return { status: 503, body: {} };
+    });
+    const update = () => publishMarkdown(doc, undefined, ORIGIN, shareUrl);
+    await expect(update()).rejects.toThrow(/Not sure.*\/review/);
+    await expect(update()).rejects.toThrow(/unconfirmed.*\/review/);
+    expect(revises()).toHaveLength(1);
+    expect(await txnFiles()).toHaveLength(2);
+  });
+
   it("requires the original file and exact link even for identical bytes", async () => {
     await placeCredential();
     const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
@@ -186,7 +263,7 @@ describe("a revision with an expected link", () => {
     await placeCredential();
     const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);
     for (const room of mock.rooms.values()) room.gone = "revoked";
-    await expect(publishMarkdown(doc, undefined, ORIGIN, shareUrl)).rejects.toThrow(/no longer available/);
+    await expect(publishMarkdown(doc, undefined, ORIGIN, shareUrl)).rejects.toThrow(/no longer available.*fresh file path/);
     expect(revises()).toHaveLength(1);
     expect(publishes()).toHaveLength(1);
     expect(await readPublishRecords()).toMatchObject([{ shareUrl, version: 1 }]);

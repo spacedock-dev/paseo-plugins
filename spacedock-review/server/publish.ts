@@ -160,7 +160,8 @@ async function dropRecord(origin: string, path: string): Promise<void> {
   });
 }
 
-const PENDING = "An earlier upload is unconfirmed. Its saved request was kept. Check the original file, question, link and device before retrying.";
+const RECOVER = " To settle a saved request manually, /review <file.md> may also publish the current edits. Only use it with the user's approval.";
+const PENDING = "An earlier upload is unconfirmed. Its saved request was kept. Check the original file, question, link and device before retrying." + RECOVER;
 
 async function pendingFor(origin: string, path: string, strict = false): Promise<Transaction | null> {
   let names: string[];
@@ -408,7 +409,13 @@ async function send<R extends { status: number; retryAfter: number | null }>(
     const left = (txn.notBefore ?? 0) - Date.now();
     if (left > PUBLISH_TIMING.maxInlineWaitMs) throw new ReviewError(askedToWait(left));
     if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
-    await check?.(txn, body);
+    try {
+      await check?.(txn, body);
+    } catch (error) {
+      // A previous attempt might already have reached the service.
+      if (attempt > 1) throw new ReviewError(UNSURE);
+      throw error;
+    }
     let reply: R | null;
     try {
       reply = await call({
@@ -444,7 +451,7 @@ function askedToWait(ms: number): string {
 }
 
 const UNSURE =
-  "Not sure the upload reached Spacedock Review. The request was kept. Retry with the same file, question, link and device to confirm it.";
+  "Not sure the upload reached Spacedock Review. The request was kept. Retry with the same file, question, link and device to confirm it." + RECOVER;
 
 /** Reads the service's record of an accepted Briefing; null when it says it has none. */
 async function acceptance(origin: string, credential: DeviceCredential, briefingId: string): Promise<Acceptance | null> {
@@ -635,18 +642,25 @@ interface SendGuard {
   check: BeforeSend;
 }
 
+const SEPARATE = " Only if the user requests a separate review, use create: true with a fresh file path.";
+const UNAVAILABLE = "The original review is no longer available." + SEPARATE;
+
 async function checkedTarget(origin: string, path: string, expectedUrl: string | null): Promise<PublishRecord | null> {
   const records = await readRecordsForChange().catch(() => {
     throw new ReviewError(MISMATCH);
   });
   const matches = records.filter((r) => r.origin === origin && r.path === path);
+  const [record] = matches;
+  if (matches.length === 1 && (expectedUrl === null || record.shareUrl === expectedUrl) &&
+      typeof record.expiresAt === "string" && Date.parse(record.expiresAt) <= Date.now()) {
+    throw new ReviewError("This path already has a review that expired." + SEPARATE);
+  }
   if (expectedUrl === null) {
     if (matches.length) {
-      throw new ReviewError("This path already has a review. Find its original link in the conversation and use expectedUrl to update it.");
+      throw new ReviewError("This path already has a review. Use expectedUrl only if the original is still available." + SEPARATE);
     }
     return null;
   }
-  const [record] = matches;
   if (matches.length !== 1 || record.shareUrl !== expectedUrl ||
       !/^room_[a-z2-7]+$/.test(record.roomId) || typeof record.briefingId !== "string" || !record.briefingId.trim() ||
       !Number.isSafeInteger(record.version) || record.version < 1 ||
@@ -711,7 +725,7 @@ async function sendExplicit(
     await checkTarget();
   };
   const done = await complete(txn, credential, { target, check });
-  if (done === "gone") throw new ReviewError("The original review is no longer available.");
+  if (done === "gone") throw new ReviewError(UNAVAILABLE);
   return result(done, kind === "revise");
 }
 
