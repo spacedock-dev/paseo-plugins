@@ -72,6 +72,7 @@ function all(node: ReactNode): El[] {
   return [node as El, ...all((node as El).props.children)];
 }
 const DEMO = {
+  receipt: undefined as { revised: boolean; version: number } | undefined,
   shareUrl: SHARE,
   title: "Demo question?",
   question: "Demo question?",
@@ -170,6 +171,18 @@ beforeEach(() => {
 });
 
 describe("the chat Review card", () => {
+  it.each([true, false])("keeps the receipt distinct from the current Room (compact %s)", (compact) => {
+    const draw = (version: number, revised: boolean) => {
+      const tree = card({ receipt: { revised, version }, version: 6 }, "a1", compact);
+      expect(buttonsOf(tree).map((b) => b.primary)).toEqual([true, false, false, false]);
+      return all(tree).map((el) => el.props.children).filter((c) => typeof c === "string").join(" ");
+    };
+    expect(draw(5, true)).toContain(`Sent v5 · Original review link ${SHARE}`);
+    expect(draw(5, true)).toContain("Current v6");
+    expect(draw(1, false)).toContain(`Sent v1 · New review link ${SHARE}`);
+    expect(draw(6, true).match(/v6/g)).toHaveLength(1);
+  });
+
   it("has Open in panel, Open in browser, Copy link and I've responded", () => {
     expect(buttons().map((b) => [b.label, b.icon])).toEqual([
       ["Open in panel", "PanelRightOpen"],

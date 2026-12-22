@@ -12,8 +12,15 @@ import {
 } from "../shared/review";
 import { SHARE_PREFIX } from "../shared/review-paths";
 import { RESPONDED_PREFIX } from "../shared/responded";
-import { publishMarkdown } from "./publish";
+import { createMarkdown, publishMarkdown } from "./publish";
 import { countsNow, FAILURE_REASONS, failureKind, type FailureKind, openReview } from "./relay";
+
+const REVISION_GUIDANCE =
+  "For updates, find the original link in this conversation first. Use the original `path` and full `expectedUrl`. " +
+  "If missing or mismatched, stop and ask for the original. Never turn an update into a new review. " +
+  "Use `path` with `create: true` only for a first upload or a requested separate review on a fresh path. " +
+  "Path alone stops. Without this call's structured receipt (published=true), claim no success or version. " +
+  "Use its version only. An update needs revised=true and the original shareUrl. Ignore later reads for delivery.";
 
 /**
  * Appended to every agent's system prompt with the tool, so an agent knows when to call it even where
@@ -21,25 +28,21 @@ import { countsNow, FAILURE_REASONS, failureKind, type FailureKind, openReview }
  */
 export const REVIEW_CARD_INSTRUCTIONS = [
   "# Documents for the person to read: Spacedock Review",
-  "Spacedock Review is how the person reads and decides on your documents on their own time. When you " +
-    "hand over a finished Markdown document for them to read, review, approve or reflect on (a briefing, " +
-    "plan, spec, report, write-up, release notes, options to choose from, a plan to approve before work is " +
-    "dispatched), or you have a Spacedock Review share link (https://review.spacedock.md/r/...), call the " + // check-api: not-a-route
-    "`spacedock_review_show` tool with `path` (an absolute path) or `url` (the link), even when they do not " +
-    "say \"review\". When what you hand over is a document for them to read or approve (such as a plan " +
+  "Call `spacedock_review_show` with an absolute `path` for a finished Markdown document to read, review, " +
+    "approve or reflect on (briefing, plan, spec, report, release notes, options, plan to approve before work is " +
+    "dispatched), even without the word review. Open a share link with `url`. " +
+    "For a document for them to read or approve (such as a plan " +
     "they will approve), write it to a .md file and show it with the card, not inline; show it again " +
     "after each revision. Do not ask where to show it. Checks or skills they asked for run first; this " +
     "covers only the handover.",
-  "Showing a `path` uploads the document to Spacedock Review, where anyone with the link can read it until " +
+  "Creating or revising uploads the document to Spacedock Review, where anyone with the link can read it until " +
     "it expires. Before the first upload of a document, ask once, in one short line, whether to upload " +
     "it, and wait for the answer. Do not ask again for revisions of that document. Do not ask at all when " +
     "they asked for review: to review, approve (\"draft ... for me to approve\"), comment on, send or " +
     "share it; show the card at once. Nor for a share link (`url` uploads nothing).",
-  "Give any Spacedock Review share link as a card: call `spacedock_review_show` with the link, and " +
-    "never paste it. Do not give a bare file path, or render the document with File(), Snippet() or " +
-    "Draft() instead. After a successful call, reply briefly, naming the document by its title, " +
-    "without its path or link. If the call fails, say what failed; you may then give the local path. " +
-    "`path` takes a Markdown file; a share link works for any review.",
+  REVISION_GUIDANCE,
+  "Never paste the link or substitute a path, File(), Snippet() or Draft(). After a successful call, reply " +
+    "briefly with the title, without its path or link. If the call fails, say what failed; you may then give the local path.",
   `When the person's message starts with "${RESPONDED_PREFIX}", they pressed I've responded on a card for ` +
     "the link in the message (not another review in this chat). Call `spacedock_review_read` with " +
     "that link first. If its version is newer than the one the message names, say a newer version is out " +
@@ -49,8 +52,7 @@ export const REVIEW_CARD_INSTRUCTIONS = [
     "`subspace-relay-client feedback <link>` shows; it gives no version, so act on binding: yes only after " +
     "they confirm. Without either, say you cannot read it here and ask them to paste or summarize their " +
     "decision.",
-  "If your tools are deferred (listed by name only), load a tool by name first (it may carry a prefix, " +
-    "such as `mcp__paseo__spacedock_review_show`).",
+  "Load deferred tools by name first (prefix may be `mcp__paseo__`).",
   "Do not use it for code, logs, data files, images, config files, a short answer, or when asked to " +
     "edit a file or run commands: answer those as usual.",
 ].join("\n");
@@ -65,37 +67,60 @@ export const showReviewTool = defineAgentTool({
     "options to choose from, a plan to approve before work is dispatched), even when they do not say " +
     "\"review\", and again after each revision; and for any Spacedock Review share link. A document for " +
     "them to read or approve (such as a plan they will approve) goes to a .md file and this card, not " +
-    "inline. `path` (an absolute path to a Markdown file) uploads it to Spacedock Review (this computer must be paired; if it is not, the call says so), where " +
+    "inline. Creating or revising from an absolute Markdown `path` uploads it to Spacedock Review (this computer must be paired; if it is not, the call says so), where " +
     "anyone with the link can read it until it expires: before a document's first upload, ask once in one " +
     "short line, unless they asked for review (to review, approve, e.g. \"draft ... for me to approve\", " +
-    "comment on, send or share it), then show it at once; revisions need no new ask, and showing the same path again sends it as the next version of the same link. `url` (a share " +
+    "comment on, send or share it), then show it at once; revisions need no new ask. " +
+    REVISION_GUIDANCE + " `url` (a share " +
     "link, https://review.spacedock.md/r/...) uploads nothing. Use it instead of " + // check-api: not-a-route
     "pasting the link, giving a file path, or rendering the document inline with File(), Snippet() or " +
     "Draft(). If it fails, say so; you may give the local path. Not for code, logs, data files, images, " +
     "config, short answers, edits or running commands.",
   input: z.object({
     url: z.string().optional().describe("Share link: https://review.spacedock.md/r/<id>"), // check-api: not-a-route
-    path: z.string().optional().describe("Absolute path to a .md file to publish, instead of url"),
+    path: z.string().optional().describe("Absolute Markdown path. Requires expectedUrl or create: true to upload"),
+    expectedUrl: z.string().optional().describe("With path, revise this exact original share link or stop"),
+    create: z.literal(true).optional().describe("First upload of a fresh path only. Never use for an update"),
     title: z.string().max(200).optional().describe("Card title; defaults to the document's question or name"),
     question: z.string().max(500).optional().describe("Question for reviewers when publishing a path"),
   }),
-  async execute({ url, path, title, question }, { agent }) {
+  async execute({ url, path, expectedUrl, create, title, question }, { agent }) {
+    if (create !== undefined && (create !== true || url !== undefined || expectedUrl !== undefined || !path)) {
+      return { isError: true, text: "create: true requires path and excludes url and expectedUrl. Nothing was sent." };
+    }
+    if (expectedUrl !== undefined && (typeof expectedUrl !== "string" || url !== undefined || !path)) {
+      return { isError: true, text: "expectedUrl requires path and cannot be combined with url. Nothing was sent." };
+    }
     let shareUrl = url?.trim().replace(/#.*$/, "") ?? "";
     let published: Awaited<ReturnType<typeof publishMarkdown>> | null = null;
     if (!shareUrl) {
-      if (!path) return { isError: true, text: "Give url (a share link) or path (a Markdown file)." };
+      if (!path || (expectedUrl === undefined && create !== true)) {
+        return {
+          isError: true,
+          text: "Nothing was sent. Local file kept. For an update, find the original link in this conversation and give " +
+            "the original path and expectedUrl. If missing, ask for it. Never switch an update to create. " +
+            "Only for an authorized first upload, use path with create: true. To open a link, give url.",
+        };
+      }
       try {
-        published = await publishMarkdown(path, question);
+        published = create === true
+          ? await createMarkdown(path, question)
+          : await publishMarkdown(path, question, undefined, expectedUrl);
       } catch (error) {
-        return { isError: true, text: error instanceof Error ? error.message : "Publishing failed." };
+        const reason = error instanceof Error ? error.message : "Publishing failed.";
+        const stopped = create === true
+          ? " Local file kept. No confirmed receipt for this call. Do not resend an uncertain upload on another path."
+          : " Local file kept. No new link was created. Updates always require expectedUrl.";
+        return { isError: true, text: reason + stopped };
       }
       shareUrl = published.shareUrl;
     }
     if (!hasShareShape(shareUrl)) return { isError: true, text: `Not a Spacedock Review share link: ${shareUrl}` };
-    if (!(await countsNow(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
+    if (!published && !(await countsNow(shareUrl))) return { isError: true, text: notReviewOriginMessage(shareUrl) };
 
     const data: ReviewCardData = {
       shareUrl,
+      ...(published ? { receipt: { revised: published.revised, version: published.version } } : {}),
       title: title ?? null,
       question: question ?? null,
       documentName: null,
@@ -127,13 +152,18 @@ export const showReviewTool = defineAgentTool({
         `${
           published
             ? published.revised
-              ? `Sent ${path} as version ${published.version} of ${shareUrl}. `
-              : `Published ${path} as ${shareUrl}. `
-            : ""
+              ? `Sent ${path} as version ${published.version} on the original link ${shareUrl}. `
+              : `Published ${path} as version ${published.version} of a new review ${shareUrl}. `
+            : "Opened the link only. Nothing was published or updated. "
         }` +
         "A Spacedock Review card will appear in the chat under your reply when this turn ends; the person " +
         "can press Open in panel to read and comment. Do not also paste the link.",
-      structuredContent: { shareUrl, published: published !== null, version: published?.version ?? null },
+      structuredContent: {
+        shareUrl,
+        published: published !== null,
+        version: published?.version ?? null,
+        ...(published ? { revised: published.revised } : {}),
+      },
     };
   },
 });
