@@ -48,7 +48,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE: ${{ toJSON(steps.release.outputs) }}
         run: |
-          tags="$(jq -r '. as $release | .paths_released | fromjson[] | $release["\(.)--tag_name"]' <<< "$RELEASE")"
+          tags="$(jq -r '. as $release | .paths_released | fromjson[] | $release["\(.)--tag_name"] // error("no tag for \(.)")' <<< "$RELEASE")"
           for tag in $tags; do
             gh issue create --title "Submit $tag to the Paseo registry" --body "The listing stays on the previous version until this release is submitted.
 

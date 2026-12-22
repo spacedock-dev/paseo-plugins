@@ -5,11 +5,11 @@ description: Use when writing, changing, fixing or reviewing the code of a Paseo
 
 # Paseo plugin lessons
 
-For how a plugin is built, read Paseo's own plugin documentation. This page holds only what went wrong here and is easy to repeat.
+For how a plugin is built, read Paseo's own plugin documentation. This page holds only what went wrong in Session Credentials and Spacedock Review and is easy to repeat.
 
 1. **Wait for the host's state to change, never for a fixed time.** Saving a setting settles before the screen receives the new document. Session Credentials waited 50 ms after a save, and an edit made right after another was lost. Compare the revision until it moves, with an upper limit.
 2. **Show people fixed sentences, never another program's output.** An error from a command, a parser or a service can quote its input. In Session Credentials, a JSON parse error could have carried imported secrets into the settings screen.
-3. **Keep secrets out of query and mutation inputs and results.** The cache outlives the screen that filled it. Session Credentials kept imported values for five minutes after the dialog closed. Hold them in a ref, pass nothing to `mutate`, and set `gcTime: 0`.
+3. **Keep secrets out of query and mutation inputs and results.** The cache outlives the screen that filled it. Session Credentials kept imported values for five minutes after the dialog closed. Keep them in component state, read them inside `mutationFn` and pass nothing to `mutate`. Set `gcTime: 0` where an input or a result could still hold one.
 4. **Try the change in a real Paseo, and on a phone when it has a screen.** Unit tests replace the host, the operating system and the keyboard, which is where these were:
    - The 1Password command ignored values that Node sent over its usual stdin, and read them only from a real pipe.
    - The approval window ignored Escape.
