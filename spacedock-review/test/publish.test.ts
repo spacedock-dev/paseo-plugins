@@ -269,6 +269,22 @@ describe("a revision with an expected link", () => {
     expect(await readPublishRecords()).toMatchObject([{ shareUrl, version: 1 }]);
   });
 
+  it("reports the saved revision if the draft changes during the next pairing check", async () => {
+    await placeCredential();
+    const { shareUrl } = await createMarkdown(doc, undefined, ORIGIN);
+    const update = () => publishMarkdown(doc, undefined, ORIGIN, shareUrl);
+    mock.lose.set("POST /api/room/:id/briefing", 3);
+    await expect(update()).rejects.toThrow(/Not sure/);
+    const before = await txnFiles();
+    mock.on("GET /api/device/binding", async () => {
+      await writeFile(doc, "# Edited during pairing");
+      return undefined;
+    });
+    await expect(update()).rejects.toThrow(/unconfirmed.*\/review/);
+    expect(revises()).toHaveLength(3);
+    expect(await txnFiles()).toEqual(before);
+  });
+
   it("keeps an unconfirmed revision until the exact draft and question return", async () => {
     await placeCredential();
     const { shareUrl } = await publishMarkdown(doc, undefined, ORIGIN);

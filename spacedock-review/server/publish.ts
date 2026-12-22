@@ -696,7 +696,7 @@ async function sendExplicit(
     const device = await loadCredential(origin);
     if (current.real !== real || !current.bytes.equals(bytes) || device?.deviceId !== credential.deviceId ||
         device.secret !== credential.secret || !sameJson(await checkedTarget(origin, real, target?.shareUrl ?? null), target)) {
-      throw new ReviewError(MISMATCH);
+      throw new ReviewError(pending ? PENDING : MISMATCH);
     }
   };
   await checkTarget();
