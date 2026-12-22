@@ -200,7 +200,7 @@ describe("a revision with an expected link", () => {
   it("stops when a saved upload cannot be parsed", async () => {
     await placeCredential();
     const dir = join(state.dir, "paseo-spacedock-review", "publishing");
-    await mkdir(dir, { recursive: true });
+    await mkdir(dir, { recursive: true, mode: 0o700 });
     await writeFile(join(dir, "broken.json"), "{");
     await expect(createMarkdown(doc, undefined, ORIGIN)).rejects.toThrow(/unconfirmed/);
     expect(publishes()).toEqual([]);
