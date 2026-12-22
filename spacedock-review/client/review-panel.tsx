@@ -2,20 +2,25 @@ import {
   openExternalUrl,
   type PluginWorkspacePanelProps,
   useRpc,
+  useSubscription,
   useTabState,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
 import { copyText, Icon, Loading, Markdown, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, type ScrollView as NativeScrollView, Pressable, Text, View } from "react-native";
+import { AppState, type LayoutChangeEvent, type ScrollView as NativeScrollView, Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import {
+  cachedReviewRpc,
   commentRpc,
   isBlankQuote,
   openReviewRpc,
   QUOTE_TOO_LONG,
+  type LinkRefusal,
   refusalOfMessage,
+  refusalSubscription,
+  type StoredDocument,
   type ReviewComment,
   type ReviewSnapshot,
 } from "../shared/review";
@@ -30,6 +35,7 @@ import { useComposerInset, useComposerScroll } from "./keyboard";
 import { claimRequest, markOwnTab, nextTabState, registerSharedTab, requestReview, sharedTabCount, usePendingReview } from "./pending";
 import { afterSend, type Focus, isComposing, revealOffset, tapBubble } from "./scroll";
 import { sentAgo } from "./sent";
+import { dismissUpdated, EMPTY_SWAP, hasUnsent, receive, settle, type Swap, takeWaiting } from "./swap";
 import { ago, Button, gutterFor, type Look, lookOf, Pill, READING_WIDTH, SPACE, Segmented, Toolbar } from "./ui";
 
 /**
@@ -269,6 +275,59 @@ function Gutter({ look, count, selected, onPress }: { look: Look; count: number;
   );
 }
 
+/** The stored document as a snapshot with nothing reader-dependent: no comments, decision or reviewer. Older than any fresh read. */
+function storedSnapshot(doc: StoredDocument): ReviewSnapshot {
+  return {
+    ...doc,
+    fetchedAt: "",
+    reviewerName: "",
+    publisherAccess: false,
+    commentSource: "session",
+    publisherReadError: null,
+    decideUrl: null,
+    comments: [],
+    decision: null,
+  };
+}
+
+/** How often an open panel looks for a new version or comments. */
+const REFRESH_MS = 60_000;
+const UPDATED_NOTICE_MS = 6_000;
+
+/** A quiet one-line notice under the toolbar, with at most one action. */
+function NoticeBar(props: { look: Look; text: string; tone?: "bad"; action?: string; onAction?(): void }) {
+  const c = props.look.theme.colors;
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: SPACE.md,
+        paddingHorizontal: SPACE.lg,
+        paddingVertical: SPACE.sm,
+        borderBottomWidth: 1,
+        borderBottomColor: c.border,
+      }}
+    >
+      <Text style={{ flex: 1, color: props.tone === "bad" ? c.statusDanger : c.foregroundMuted, fontSize: 13 }}>{props.text}</Text>
+      {props.action && props.onAction ? <Button look={props.look} label={props.action} onPress={props.onAction} /> : null}
+    </View>
+  );
+}
+
+/** When each reply's request began, keyed by the reply itself. */
+const began = new WeakMap<object, number>();
+function started<I, O extends object>(call: (input: I) => Promise<O>): (input: I) => Promise<O> {
+  return async (input) => {
+    const at = Date.now();
+    const result = await call(input);
+    began.set(result, at);
+    return result;
+  };
+}
+const beganAt = (reply: object, landed: number) => began.get(reply) ?? landed;
+
 export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: PluginWorkspacePanelProps) {
   const [tabState, setTabState] = useTabState(paseoTab, tabStateSchema, { history: [], shared: true, seen: 0 });
   const mountedAt = useRef(Date.now());
@@ -292,6 +351,12 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const shareUrl = tabState.history.at(-1) ?? HOME;
   const canGoBack = tabState.history.length > 1;
   const workspaceLayout = useWorkspaceLayout(workspaceId);
+  // Only a tab that is shown looks for news: the focused one, or the selected tab of any visible pane
+  // (a side pane beside the chat is shown without being focused); a tab kept open underneath another does not.
+  const visible = useWorkspaceLayout(
+    workspaceId,
+    (state) => state.focusedTabId === paseoTab.id || state.panes.some((pane) => pane.activeTabId === paseoTab.id),
+  );
   const look = useMemo(() => lookOf(theme), [theme]);
   const c = theme.colors;
   const pad = gutterFor(layout.compact);
@@ -313,15 +378,94 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   const [name, setName] = useState<string | null>(null);
   const [zoom, setZoom] = useState<ShownImage | null>(null);
 
-  const query = useQuery({
-    queryKey: ["spacedock-review", shareUrl],
-    queryFn: () => openReview({ shareUrl }),
+  const readStored = useRpc(cachedReviewRpc);
+  // What was shown last time comes from this computer's own store, with no request to Review.
+  const stored = useQuery({
+    queryKey: ["spacedock-review-stored", shareUrl],
+    queryFn: () => started(readStored)({ shareUrl }),
     enabled: shareUrl.length > 0,
-    staleTime: 30_000,
+    // Read again on every open: who may see the stored copy can change between two opens.
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+    retry: false,
   });
-  const snapshot = query.data;
+  // Who reads the review now, as the stored read just answered. The fresh read is keyed by it, so a read that
+  // another account's panel left pending is never the one this panel waits for.
+  const identity = stored.data?.identity ?? null;
+  // Every open reloads in the background (a fresh entry in this client's cache does not skip it), and an
+  // open panel looks again every minute. A reload never blocks the screen.
+  const query = useQuery({
+    queryKey: ["spacedock-review", shareUrl, identity ?? ""],
+    queryFn: () => started(openReview)({ shareUrl }),
+    enabled: shareUrl.length > 0 && !stored.isPending,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchInterval: visible ? REFRESH_MS : false,
+  });
+  // What this panel shows: the stored snapshot, then each fresh one, a new version held back while the
+  // person has something unsent. The panel keeps its own, so two panels on a link can differ.
+  const [swap, setSwap] = useState<Swap>(EMPTY_SWAP);
+  // Whatever this client's cache holds from before this panel opened the link, or from before a refusal, may
+  // belong to another account or session: only what arrived since counts.
+  const viewStart = useMemo(() => (shareUrl ? Date.now() : 0), [shareUrl]);
+  // A refusal belongs to the link it was given for: another link in this panel is not refused by it.
+  const [refusedAt, setRefusedState] = useState<{ link: string; at: number; refusal: LinkRefusal } | null>(null);
+  const refusedState = refusedAt?.link === shareUrl ? refusedAt : null;
+  const floor = Math.max(viewStart, refusedState?.at ?? 0);
+  // A reply counts by when its request began, not when it landed: one begun before a refusal never repaints.
+  const storedDoc = stored.data && beganAt(stored.data, stored.dataUpdatedAt) >= floor ? stored.data.document : null;
+  const freshData = query.data && beganAt(query.data, query.dataUpdatedAt) >= floor ? query.data : undefined;
+  // What the person had written, kept when the passage it was on is gone from a new version.
+  const [anchorSource, setAnchorSource] = useState<string | null>(null);
+  // The quote as the tap set it, to tell an edited one.
+  const quoteAtTap = useRef("");
+  const [draftKept, setDraftKept] = useState<{ quote: string; body: string } | null>(null);
+  // The focus as of now, for a send that finishes after the reader moved to another passage.
+  const focusNow = useRef<Focus>(null);
+  useEffect(() => {
+    focusNow.current = focus;
+  }, [focus]);
+  const comment = useMutation({
+    // `quote` is the exact quote to send, measured and checked as it is.
+    mutationFn: (sent: { key: string; quote: string }) =>
+      sendComment({
+        shareUrl,
+        briefingId: snapshot?.briefingId ?? "",
+        quote: sent.quote,
+        body,
+        name: name ?? snapshot?.reviewerName ?? "",
+      }),
+    onSuccess: (result, sent) => {
+      toast.show(`Comment sent as ${result.as}`, { variant: "success" });
+      // Only the passage that was sent on closes its composer and drops its draft.
+      if (isComposing(focusNow.current, sent.key)) setBody("");
+      setFocus((now) => afterSend(now, sent.key));
+      void queryClient.invalidateQueries({ queryKey: ["spacedock-review", shareUrl] });
+    },
+  });
+
+  const unsent = hasUnsent(focus, body, comment.isPending, quote !== quoteAtTap.current);
+  // What is shown is worked out in this render, from what this panel showed and what has arrived, so a new
+  // read never waits a frame; the effect keeps it for the next render. Receiving the same read twice changes nothing.
+  const folded = useMemo(() => {
+    let next = swap;
+    if (storedDoc) next = receive(next, storedSnapshot(storedDoc), unsent);
+    if (freshData) next = receive(next, freshData, unsent);
+    // What was unsent is sent or dropped: a version that waited shows now.
+    return settle(next, unsent);
+  }, [swap, storedDoc, freshData, unsent]);
+  useEffect(() => setSwap(folded), [folded]);
+  const snapshot = folded.shown?.shareUrl === shareUrl ? folded.shown : null;
+  // The stored document stands in until the fresh read lands; what depends on who reads comes only from that.
+  const storedOnly = Boolean(snapshot) && !freshData;
+  const commentsLoading = storedOnly && !query.isError;
   const blocks = useMemo(() => splitBlocks(snapshot?.document ?? ""), [snapshot?.document]);
-  const selected = focus ? (blocks.find((b) => b.key === focus.key) ?? null) : null;
+  // The passage a draft is on is found by its text: a new version that put another passage at the same
+  // position does not select it.
+  const selected = focus ? (blocks.find((b) => b.key === focus.key && b.source === anchorSource) ?? null) : null;
   // Worked out once per document and comment list, not on every keystroke in the composer.
   const listed = useMemo(() => commentsByBlock(blocks, snapshot?.comments ?? []), [blocks, snapshot?.comments]);
   const openCount = selected ? (listed.get(selected.key)?.length ?? 0) : 0;
@@ -370,29 +514,61 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
   // The composer's own ScrollView keeps the focused field in view as the keyboard shrinks it.
   const fields = useComposerScroll(keyboard.native, Boolean(selected && focus?.composing));
 
-  // The focus as of now, for a send that finishes after the reader moved to another passage.
-  const focusNow = useRef<Focus>(null);
   useEffect(() => {
-    focusNow.current = focus;
-  }, [focus]);
-  const comment = useMutation({
-    // `quote` is the exact quote to send, measured and checked as it is.
-    mutationFn: (sent: { key: string; quote: string }) =>
-      sendComment({
-        shareUrl,
-        briefingId: snapshot?.briefingId ?? "",
-        quote: sent.quote,
-        body,
-        name: name ?? snapshot?.reviewerName ?? "",
-      }),
-    onSuccess: (result, sent) => {
-      toast.show(`Comment sent as ${result.as}`, { variant: "success" });
-      // Only the passage that was sent on closes its composer and drops its draft.
-      if (isComposing(focusNow.current, sent.key)) setBody("");
-      setFocus((now) => afterSend(now, sent.key));
-      void queryClient.invalidateQueries({ queryKey: ["spacedock-review", shareUrl] });
+    if (folded.updatedTo === null) return;
+    const timer = setTimeout(() => setSwap(dismissUpdated), UPDATED_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [folded.updatedTo]);
+  // A document with another passage where the selected one was: follow the passage if it moved, else keep
+  // what was written and let the person pick where it goes.
+  useEffect(() => {
+    if (!focus || anchorSource === null || selected) return;
+    const moved = blocks.filter((b) => b.source === anchorSource);
+    if (moved.length === 1) {
+      setFocus({ key: moved[0].key, composing: focus.composing });
+      return;
+    }
+    setFocus(null);
+    // What was written, the edited quote with it, stays recoverable.
+    if (body.trim() !== "" || quote !== quoteAtTap.current) setDraftKept({ quote, body });
+  }, [focus, anchorSource, selected, blocks, body, quote]);
+  // Coming back to a shown tab, or to the app, looks again.
+  const { refetch } = query;
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    if (visible && !wasVisible.current && shareUrl) void refetch();
+    wasVisible.current = visible;
+  }, [visible, refetch, shareUrl]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active" && shareUrl) void refetch();
+    });
+    return () => sub.remove();
+  }, [refetch, shareUrl]);
+  // A refusal that cannot pass ends what was stored and what this panel shows.
+  const current = query.isError ? refusalOfMessage(String(query.error?.message ?? "")) : null;
+  // It stays until a read newer than it arrives: a later failed refresh does not bring the document back.
+  const refusal = current?.stop ? current : (refusedState?.refusal ?? null);
+  const refused = Boolean(refusal?.stop);
+  const refuseHere = useCallback(
+    (link: string, found: LinkRefusal) => {
+      setRefusedState((now) => (now?.link === link ? now : { link, at: Date.now(), refusal: found }));
+      setSwap(EMPTY_SWAP);
     },
+    [],
+  );
+  useEffect(() => {
+    if (current?.stop) refuseHere(shareUrl, current);
+  }, [current, shareUrl, refuseHere]);
+  // Another panel's read found the link refused: this one stops showing it at once, without its own check.
+  useSubscription(refusalSubscription, {}, (event) => {
+    const found = refusalOfMessage(event.message);
+    if (found?.stop && event.link === shareUrl) refuseHere(shareUrl, found);
   });
+  // A newer read than the refusal ends it.
+  useEffect(() => {
+    if (refusedState && freshData && !current?.stop) setRefusedState(null);
+  }, [refusedState, freshData, current]);
 
   const go = (url: string) => {
     setFocus(null);
@@ -430,7 +606,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       </View>
     );
   }
-  if (query.isPending) {
+  if (!refused && !(query.isError && !snapshot) && !snapshot) {
     return (
       <View style={{ flex: 1, backgroundColor: c.surface0 }}>
         <Toolbar look={look} crumb="Reviews" title="Opening…" refreshing onBack={goBack} onHome={goHome} />
@@ -440,8 +616,7 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
       </View>
     );
   }
-  if (query.isError || !snapshot) {
-    const refusal = refusalOfMessage(String(query.error?.message ?? ""));
+  if (refused || !snapshot) {
     return (
       <View style={{ flex: 1, backgroundColor: c.surface0 }}>
         <Toolbar
@@ -485,14 +660,23 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
 
   const pickRow = (block: DocBlock, index: number) => {
     setRow(index);
-    setQuote(rowQuote(blocks, block, index).exact);
+    const exact = rowQuote(blocks, block, index).exact;
+    quoteAtTap.current = exact;
+    setQuote(exact);
   };
   const tap = (block: DocBlock) => {
+    // Nothing is written on a document whose comments have not arrived yet.
+    if (storedOnly) return;
     const next = tapBubble(focus, block.key);
     if (next) {
+      setAnchorSource(block.source);
+      setDraftKept(null);
       // A table comment is on one row, the first under the header until another is picked.
       if (block.kind === "table") pickRow(block, Math.min(1, tableRows(block).length - 1));
-      else setQuote(defaultQuote(block));
+      else {
+        quoteAtTap.current = defaultQuote(block);
+        setQuote(quoteAtTap.current);
+      }
       // A draft still being sent belongs to the passage it was written on, not to this one.
       if (comment.isPending && next.key !== focus?.key) setBody("");
       comment.reset();
@@ -529,6 +713,30 @@ export function ReviewPanel({ theme, layout, workspaceId, tab: paseoTab }: Plugi
         onCopyLink={() => void copyShareLink(shareUrl, copyText, toast)}
         onNewTab={() => openBeside(snapshot.shareUrl)}
       />
+
+      {folded.waiting ? (
+        <NoticeBar look={look} text={`v${folded.waiting.version} available`} action="Show" onAction={() => setSwap(takeWaiting)} />
+      ) : folded.updatedTo !== null ? (
+        <NoticeBar look={look} text={`Updated to v${folded.updatedTo}`} />
+      ) : null}
+      {draftKept && !focus ? (
+        <NoticeBar
+          look={look}
+          text="Your draft is kept; its passage is not in this version. Tap a passage to continue it."
+          action="Copy draft"
+          onAction={() => void copyText(draftKept.body.trim() === "" ? draftKept.quote : `${draftKept.quote}\n\n${draftKept.body}`)}
+        />
+      ) : null}
+      {commentsLoading ? <NoticeBar look={look} text="Loading comments…" /> : null}
+      {query.isError ? (
+        <NoticeBar
+          look={look}
+          tone="bad"
+          text={String(query.error?.message ?? "Could not refresh the review.")}
+          action="Try again"
+          onAction={() => void query.refetch()}
+        />
+      ) : null}
 
       <ScrollView
         ref={scrollRef}

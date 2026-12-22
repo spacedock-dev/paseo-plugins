@@ -2,7 +2,7 @@
 // computer's rr device published the Briefing. Every credential stays in this file's process: the
 // Room session cookie and CSRF token, and the device secret. None of them is logged, returned to
 // the client, or put in an error message.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -543,7 +543,23 @@ export function imagesOf(list: unknown): ReviewImage[] {
   return out;
 }
 
+/**
+ * An opaque digest of who reads `link` now: the device ids at its origin and its Room's origin and the session
+ * cookie (never the secrets). Null with no session. The panel keys its fresh read by it, so a read begun
+ * under another pairing or session is never the one a panel waits for.
+ */
+export async function identityOf(link: string): Promise<string | null> {
+  const session = (await loadSessions()).get(link);
+  if (!session) return null;
+  const linkOrigin = new URL(link).origin;
+  const roomOrigin = new URL(roomUrl(link, session)).origin;
+  const ids = [(await deviceCredential(linkOrigin))?.deviceId ?? null, (await deviceCredential(roomOrigin))?.deviceId ?? null, session.cookie];
+  return createHash("sha256").update(JSON.stringify(ids)).digest("hex");
+}
+
 export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
+  // When this read began: replies to overlapping reads are ordered by it, not by when each one finished.
+  const startedAt = new Date().toISOString();
   const { answer, link, origin } = await enter(shareUrl);
   // Only the answer to entering has `read`; from here on `answer` is that shape.
   if (!names(answer, "read") || !isThere(answer.read)) throw new ReviewError("Review answered without the document.");
@@ -639,7 +655,7 @@ export async function openReview(shareUrl: string): Promise<ReviewSnapshot> {
     decision:
       publisher?.decision ??
       (isThere(answer.decided) ? { decision: answer.decided.decision!, reason: null, by: null, at: null } : null),
-    fetchedAt: new Date().toISOString(),
+    fetchedAt: startedAt,
   };
 }
 
