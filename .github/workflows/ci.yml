@@ -82,7 +82,8 @@ jobs:
             exit 1
           fi
       # typecheck, lint, unit tests, and the package/bundle check
-      - run: npm run ci
+      - id: check
+        run: npm run ci
       # Installs the plugin as committed (a git clone of HEAD, as a Git install gets it) into a
       # throwaway Paseo daemon at the plugin's minimum Paseo version; passes when it runs.
       - name: install into Paseo
@@ -90,6 +91,14 @@ jobs:
         env:
           PLUGIN: ${{ matrix.plugin }}
         run: node .github/scripts/install-plugin.mjs "$PLUGIN"
+      # Runs even when the minimum failed, so one run shows whether the plugin or one Paseo version
+      # is at fault.
+      - name: install into the latest Paseo
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        working-directory: .
+        env:
+          PLUGIN: ${{ matrix.plugin }}
+        run: node .github/scripts/install-plugin.mjs "$PLUGIN" latest
 
   # The install test's own check: plugins that must not load (a server entry that throws, one that
   # imports a devDependency) fail it. Runs when a pull request changes .github/.
